@@ -410,8 +410,9 @@ const Regions = {
       const l = f.lora, r = l && g.regions[l.region];
       if (r && l.regTags?.length) { const rm = new Set(l.regTags.map(N)); r.prompt = PromptUI.split(r.prompt).filter(t => !rm.has(N(t))).join(', '); }
     });
-    const free = () => g.regions.filter((r, k) => !used.has(k)).length;
     const used = new Set(), slot = new Map();
+    // Bereiche, die einer anderen LoRA gehören, sind tabu
+    g.loras.forEach(l => { if (l.region != null && g.regions[l.region] && !figs.some(f => f.lora === l)) used.add(l.region); });
     // 1. LoRA war schon einem Bereich zugeordnet → dort bleiben
     figs.forEach(f => { const k = f.lora?.region; if (k != null && g.regions[k] && !used.has(k)) { used.add(k); slot.set(f, k); } });
     // 2. Bereiche, in denen schon der Name steht (z. B. „Frieren“), behalten ihre Figur
@@ -425,18 +426,25 @@ const Regions = {
     figs.forEach(f => {
       if (slot.has(f)) return;
       let i = g.regions.findIndex((r, k) => !used.has(k) && !r.prompt.trim());
-      if (i < 0 && free() === 0 && g.regions.length < 4) { g.regions.push({ x: .3, y: .3, w: .4, h: .4, prompt: '' }); i = g.regions.length - 1; }
+      if (i < 0 && g.regions.length < 4) { i = this.addColumn(g); }
       if (i < 0) i = g.regions.findIndex((r, k) => !used.has(k));
       if (i < 0) return;
       used.add(i); slot.set(f, i);
     });
+    const lost = figs.filter(f => !slot.has(f));
+    if (lost.length) toast(`Kein freier Bereich mehr (max. 4) für: ${lost.map(f => f.name).join(', ')}`, 'err');
     figs.splice(0, figs.length, ...figs.filter(f => slot.has(f)));
+    if (!figs.length) return;
     figs.forEach(f => {
       const r = g.regions[slot.get(f)];
-      if (f.lora) f.lora.regTags = f.tags.slice();
-      const old = PromptUI.split(r.prompt);
+      let old = PromptUI.split(r.prompt);
+      // 1girl/1boy vorn in den Bereich – steht dort schon eins, gilt die eigene Angabe (und rückt nach vorn)
+      const own = old.find(t => /^1(girl|boy)$/.test(N(t)));
+      const sex = own ? [own] : [this.sexOf(f.lora) === 'boy' ? '1boy' : '1girl'];
+      if (own) old = old.filter(t => t !== own);
+      if (f.lora) f.lora.regTags = own ? [...f.tags] : [...sex, ...f.tags];
       const seen = new Set(), out = [];
-      [...f.tags, ...old].forEach(t => { if (!seen.has(N(t))) { seen.add(N(t)); out.push(t); } });
+      [...sex, ...f.tags, ...old].forEach(t => { if (!seen.has(N(t))) { seen.add(N(t)); out.push(t); } });
       r.prompt = out.join(', ');
     });
     // Regional LoRA: jede Charakter-LoRA wirkt nur in ihrem Bereich
@@ -445,11 +453,44 @@ const Regions = {
     const moved = new Set(figs.flatMap(f => f.tags.map(N)));
     PromptUI.removeTags(id, [...moved]);
     g.loras.forEach(l => { if (l.inserted) l.inserted = l.inserted.filter(t => !moved.has(N(t))); });
-    const main = PromptUI.split(PromptUI.get(id)).map(N);
-    if (!main.some(t => /^\d\+?(girl|boy|other)s?$|^multiple /.test(t) && !/^1(girl|boy|other)$/.test(t))) PromptUI.addTags(id, [`${Math.max(2, g.regions.filter(r => r.prompt.trim()).length)}girls`], { forceKey: 'charakter' });
-    PromptUI.removeTags(id, ['solo', '1girl', '1boy'].filter(t => main.includes(t)));
+    this.fixCount(id);
     promptChanged(id);
     toast(`Figuren verteilt: ${figs.map((f, i) => `${f.name} → Bereich ${slot.get(f) + 1}`).join(', ')}. Im Hauptprompt bleibt die Szene.`, 'ok');
+  },
+  /* Neuer Bereich für eine weitere Figur: waren die Bereiche gleich breite Spalten, wird neu aufgeteilt. */
+  addColumn(g) {
+    const n = g.regions.length, eq = (a, b) => Math.abs(a - b) < .01;
+    const cols = g.regions.every((r, k) => eq(r.x, k / n) && eq(r.w, 1 / n) && eq(r.y, 0) && eq(r.h, 1));
+    g.regions.push({ x: .3, y: .3, w: .4, h: .4, prompt: '' });
+    if (cols) g.regions.forEach((r, k) => Object.assign(r, { x: k / (n + 1), y: 0, w: 1 / (n + 1), h: 1 }));
+    return n;
+  },
+  /* Geschlecht einer Charakter-LoRA aus ihren Tags (1boy / male focus …), sonst Mädchen. */
+  sexOf(l) {
+    const a = l?.act; if (!a) return 'girl';
+    const tags = [...(a.core || []), ...(a.variants || []).flatMap(v => v.tags), ...(l.trainedWords || []).flatMap(w => PromptUI.split(w))]
+      .map(PromptUI.norm);
+    const boy = tags.some(t => /^(\d\+?boys?|male focus|male|boy|otoko no ko)$/.test(t));
+    const girl = tags.some(t => /^(\d\+?girls?|female|girl)$/.test(t));
+    return boy && !girl ? 'boy' : 'girl';
+  },
+  /* Personenzahl im Hauptprompt aus den gefüllten Bereichen: 1girl/1boy steht vorn im Bereich
+     (dort änderbar) → z. B. „1boy, 1girl“, „2girls“ oder „2boys, 1girl“. */
+  fixCount(id) {
+    const g = GEN[id], N = PromptUI.norm;
+    const sexes = g.regions.map(r => {
+      const s = PromptUI.split(r.prompt).map(N);
+      if (!s.length) return null;
+      return s.includes('1boy') ? 'boy' : 'girl';
+    }).filter(Boolean);
+    if (sexes.length < 2) return;
+    const b = sexes.filter(s => s === 'boy').length, w = sexes.length - b;
+    const want = [b ? (b === 1 ? '1boy' : `${b}boys`) : null, w ? (w === 1 ? '1girl' : `${w}girls`) : null].filter(Boolean);
+    const isCount = t => /^(\d\+?(girl|boy)s?|solo|multiple (girls|boys))$/.test(N(t));
+    const old = PromptUI.split(PromptUI.get(id)).filter(isCount);
+    if (old.map(N).sort().join() === want.slice().sort().join()) return;
+    PromptUI.removeTags(id, old);
+    PromptUI.addTags(id, want, { forceKey: 'charakter' });
   },
   /* Beim Ausschalten: Bereichs-Tags zurück in den Hauptprompt, damit nichts verloren geht. */
   gather(id) {
@@ -496,6 +537,8 @@ const Regions = {
       if (lab) lab.textContent = t.value.slice(0, 40);
       $(`#${id}-reg`).classList.toggle('on', g.regOn && g.regions.some(r => r.prompt.trim()));
     });
+    // 1girl ↔ 1boy im Bereich geändert → Personenzahl im Hauptprompt nachziehen
+    $$(`#${id}-reg-list textarea`).forEach(t => t.onchange = () => { if (g.regOn) { this.fixCount(id); promptChanged(id); } });
     $$(`#${id}-reg-list [data-ch]`).forEach(b => b.onclick = () => CHARS.open({ id, region: +b.dataset.ch }));
     $$(`#${id}-reg-list [data-del]`).forEach(b => b.onclick = () => { g.regions.splice(+b.dataset.del, 1); if (!g.regions.length) g.regOn = false; this.render(id); });
     $$('.reg-box', st).forEach(box => box.onpointerdown = e => this.drag(id, e, box));

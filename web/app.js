@@ -358,7 +358,7 @@ async function addLora(id, l, weight = null) {
   renderLoraChips(id);
   try {
     const r = await api(`/api/loras/activation?name=${encodeURIComponent(l.name)}`);
-    entry.act = r.activation; entry.hints = r.hints || {};
+    entry.act = r.activation; entry.hints = r.hints || {}; entry.trainedWords = r.trainedWords || [];
     if (weight == null && entry.hints.weight != null) entry.weight = entry.hints.weight;  // Empfehlung des Erstellers
   }
   catch (e) {
