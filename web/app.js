@@ -2067,6 +2067,13 @@ const SET = {
       toast(`VAE: ${$('#set-vae').selectedOptions[0].textContent} – gilt ab dem nächsten Bild`, 'ok');
       this.vaes();
     };
+    // Fehlersuche: Konsole sofort ein-/ausblenden (gespeichert für den nächsten Start)
+    $('#set-console').onchange = async e => {
+      CONFIG = await post('/api/config', { show_console: e.target.checked });
+      toast(e.target.checked ? 'Konsole eingeblendet' : 'Konsole ausgeblendet', 'ok');
+    };
+    $('#set-openlog').onclick = () => post('/api/console/openlog', {}).catch(e => toast(e.message, 'err'));
+    api('/api/console').then(c => { $('#set-console').checked = c.visible; $('#set-logpath').textContent = c.log; }).catch(() => {});
     $('#set-base').oninput = () => $('#key-link').href = $('#set-base').value.replace(/\/$/, '') + '/user/account';
     $('#fold-add').onclick = () => this.addFolder($('#fold-path').value, $('#fold-kind').value);
     $('#fold-detect').onclick = () => this.detect();

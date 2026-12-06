@@ -1,7 +1,9 @@
 {
-  "version": "1.1.5",
+  "version": "1.1.6",
   "name": "WAI Studio",
   "changes": [
-    "Fenster schließen beendet WAI Studio jetzt sicher und sofort – inklusive Webserver, laufender Generierung und belegtem Grafikspeicher (kein unsichtbarer Prozess im Hintergrund)"
+    "Einstellungen → Fehlersuche: „Konsole anzeigen“ blendet ein Konsolenfenster mit allen Meldungen ein und aus – sofort, ohne Neustart, und bleibt für den nächsten Start gespeichert",
+    "Die Konsole zeigt beim Öffnen auch die letzten Meldungen davor; ihr Schließen-Kreuz ist entfernt (es würde das Programm beenden)",
+    "„📄 Log-Datei öffnen“ in den Einstellungen; alle Meldungen landen immer auch in logs/wai.log"
   ]
 }

@@ -2,14 +2,13 @@
 import sys
 from pathlib import Path
 
+from app import console
+
+# Ausgaben und Fehler immer auch nach logs/wai.log. Mit pythonw.exe (ohne Konsole) gingen sie sonst ins Leere,
+# und Fortschrittsbalken einiger Pakete stürzen ab, wenn sie auf eine fehlende Konsole schreiben.
 LOG = Path(__file__).resolve().parent / "logs" / "wai.log"
-if sys.stdout is None or sys.stderr is None:
-    # Gestartet mit pythonw.exe (ohne Konsole): Ausgaben und Fehler in logs/wai.log statt ins Leere
-    # (Fortschrittsbalken einiger Pakete stürzen sonst ab, wenn sie auf eine fehlende Konsole schreiben)
-    LOG.parent.mkdir(exist_ok=True)
-    if LOG.exists() and LOG.stat().st_size > 5_000_000:
-        LOG.replace(LOG.with_suffix(".old.log"))
-    sys.stdout = sys.stderr = open(LOG, "a", encoding="utf-8", buffering=1)
+console.setup(LOG)
+NO_CONSOLE = sys.__stdout__ is None  # mit pythonw gestartet
 
 import argparse
 import os
@@ -40,6 +39,13 @@ def main():
             args.window = False
 
     print(f"\n  WAI Studio läuft auf {url}\n  (Fenster schließen bzw. Strg+C zum Beenden)\n")
+    if NO_CONSOLE:  # Einstellung „Konsole anzeigen (zur Fehlersuche)“
+        try:
+            from app.config import load_config
+            if load_config().get("show_console"):
+                console.show(True)
+        except Exception as e:  # noqa: BLE001
+            print("Konsole konnte nicht geöffnet werden:", e)
     if args.window:
         threading.Thread(target=server.run, daemon=True).start()
         time.sleep(2)

@@ -34,6 +34,7 @@ DEFAULTS = {
     "civitai_api_key": "",
     "civitai_username": "",
     "show_nsfw": False,
+    "show_console": False,   # Konsole zur Fehlersuche (Einstellungen)
     "blur_nsfw": True,
     "include_noobai": False,
     "checkpoint": "",

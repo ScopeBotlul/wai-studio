@@ -82,9 +82,33 @@ def get_config():
 @app.post("/api/config")
 def set_config(body: dict):
     body.pop("civitai_api_key", None)  # nur über Login setzen
+    if "show_console" in body:  # Konsole sofort ein-/ausblenden
+        from . import console
+        try:
+            console.show(bool(body["show_console"]))
+        except Exception as e:  # noqa: BLE001
+            print("Konsole:", e)
     cfg = save_config(body)
     cfg.pop("civitai_api_key", None)
     return cfg
+
+
+@app.get("/api/console")
+def console_state():
+    from . import console
+    return {"visible": console.visible(), "log": str(console._LOG or "")}
+
+
+@app.post("/api/console/openlog")
+def console_openlog():
+    """Log-Datei im Standard-Editor öffnen."""
+    import os
+    from . import console
+    if not console._LOG or not console._LOG.exists():
+        raise HTTPException(404, "Noch keine Log-Datei vorhanden.")
+    if hasattr(os, "startfile"):
+        os.startfile(str(console._LOG))  # noqa: S606
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ Civitai
