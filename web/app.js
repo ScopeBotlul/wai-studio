@@ -430,13 +430,15 @@ async function openLoraPicker(onPick) {
   try { list = await api('/api/loras'); } catch (e) { return toast(e.message, 'err'); }
   const body = modal(`<h3>LoRA aus Sammlung wählen</h3>
     <div class="row"><input id="lp-filter" placeholder="Suchen: Name, Trigger, Aussehen (z. B. fox ears), Outfit, Stil …" style="flex:1" data-noac>
+    <label class="chk sw" title="Nur Charakter-LoRAs anzeigen"><input type="checkbox" id="lp-chars" ${localStorage.getItem('wai-only-chars') === '1' ? 'checked' : ''}> 👤 Nur Charaktere</label>
     <button class="btn small" id="lp-browse">Neue LoRAs im Browser suchen</button></div>
     <div class="hint">Der Aktivierungs-Prompt (Trigger-Wörter, Outfit-Varianten, typisches Aussehen) wird automatisch ermittelt und in die passenden Prompt-Felder einsortiert.</div><br>
     <div class="picker-grid" id="lp-grid"></div>`);
   const draw = () => {
     const f = $('#lp-filter').value.toLowerCase();
     const rank = { ok: 0, mid: 1, unk: 2, bad: 3 };
-    const items = list.filter(l => loraMatches(l, f))
+    const oc = $('#lp-chars').checked;
+    const items = list.filter(l => loraMatches(l, f) && (!oc || l.activation?.kind === 'charakter'))
       .sort((a, b) => rank[loraCompat(a).cls] - rank[loraCompat(b).cls]);
     $('#lp-grid').innerHTML = items.length ? items.map((l, i) => `
       <div class="lcard" data-n="${esc(l.name)}">
@@ -446,6 +448,7 @@ async function openLoraPicker(onPick) {
     $$('#lp-grid .lcard').forEach(c => c.onclick = () => { onPick(list.find(l => l.name === c.dataset.n)); closeModal(); });
   };
   $('#lp-filter', body).oninput = draw;
+  $('#lp-chars', body).onchange = e => { localStorage.setItem('wai-only-chars', e.target.checked ? '1' : '0'); const c = $('#br-chars'); if (c) c.checked = e.target.checked; draw(); };
   $('#lp-browse', body).onclick = () => { closeModal(); showTab('browser'); };
   draw();
 }
@@ -952,6 +955,8 @@ const BR = {
     // „Installiert“: schon beim Tippen filtern
     $('#br-query').oninput = () => { if (this.src === 'local') { clearTimeout(this._qt); this._qt = setTimeout(() => this.local(), 200); } };
     $('#br-sort').onchange = $('#br-period').onchange = () => this.search(true);
+    $('#br-chars').checked = localStorage.getItem('wai-only-chars') === '1';
+    $('#br-chars').onchange = e => { localStorage.setItem('wai-only-chars', e.target.checked ? '1' : '0'); this.search(true); };
     $('#br-more').onclick = () => this.search(false);
     $$('#br-source button').forEach(b => b.onclick = () => {
       this.src = b.dataset.src;
@@ -970,13 +975,14 @@ const BR = {
       const qs = new URLSearchParams({ query: $('#br-query').value.trim(), sort: $('#br-sort').value, period: $('#br-period').value });
       if (this.cursor) qs.set('cursor', this.cursor);
       if (this.creator) qs.set('username', this.creator);
+      if ($('#br-chars').checked) qs.set('tag', 'character');
       const r = await api('/api/civitai/loras?' + qs);
       if (req !== this.req || this.src !== 'online') return;
       this.cursor = r.nextCursor; this.blur = r.blur;
       this.items.push(...r.items);
       r.items.forEach(m => $('#br-grid').appendChild(this.card(m)));
       $('#br-info').innerHTML = (this.creator ? `<span class="creator-filter">${this.isFav(this.creator) ? '★' : '👤'} Nur von <b>${esc(this.creator)}</b> <button class="btn small" id="br-cr-x" title="Filter aufheben">✕</button></span> ` : '')
-        + `${this.items.length} LoRAs · nur kompatibel mit WAI (Basis: ${esc(r.bases.join(', '))})`;
+        + `${this.items.length} ${$('#br-chars').checked ? 'Charakter-' : ''}LoRAs · nur kompatibel mit WAI (Basis: ${esc(r.bases.join(', '))})`;
       if ($('#br-cr-x')) $('#br-cr-x').onclick = () => this.showCreator('');
       $('#br-more').classList.toggle('hidden', !this.cursor);
     } catch (e) { if (req === this.req) { $('#br-info').textContent = ''; toast(e.message, 'err'); } }
@@ -1091,13 +1097,14 @@ const BR = {
       const ff = this.famFilter || '';
       const famOk = l => !ff || (ff === 'passend' ? loraCompat(l).cls !== 'bad'
         : (l.compat || l.family) === ff || (l.compat === 'beide' && ['wai', 'noobai'].includes(ff)));
-      const items = list.filter(l => loraMatches(l, f) && famOk(l));
+      const onlyChars = $('#br-chars').checked;
+      const items = list.filter(l => loraMatches(l, f) && famOk(l) && (!onlyChars || l.activation?.kind === 'charakter'));
       const missing = list.filter(l => !l.activation).length;
       const noPrev = list.filter(l => !l.preview && !LPREV.busy(l.name));
       const upd = list.filter(l => l.update);
       const famSel = `<select id="br-fam" title="Nach Modellfamilie filtern">${[['', 'Alle Familien'], ['passend', `Passend zu ${FAM_NAME[MODELS.fam] || 'aktivem Modell'}`], ['wai', 'WAI'], ['noobai', 'NoobAI'], ['beide', 'WAI + NoobAI'], ['unbekannt', 'unbekannt']]
         .map(([v, t]) => `<option value="${v}" ${v === ff ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select> `;
-      $('#br-info').innerHTML = famSel + `${items.length} installierte LoRAs` + (missing
+      $('#br-info').innerHTML = famSel + `${items.length} installierte ${onlyChars ? 'Charakter-' : ''}LoRAs` + (missing
         ? ` · <b>${missing}</b> ohne ermittelte Aktivierung <button class="btn small primary" id="br-analyze">Aktivierung für alle ermitteln</button>` : ' · Aktivierung für alle ermittelt ✓')
         + (noPrev.length ? ` · <b>${noPrev.length}</b> ohne Vorschau <button class="btn small" id="br-prev-all">🖼 Vorschau für alle erzeugen</button>` : '')
         + (upd.length ? ` · <b class="upd-txt">${upd.length} Update${upd.length > 1 ? 's' : ''} verfügbar</b>` : '')

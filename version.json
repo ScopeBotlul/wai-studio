@@ -1,9 +1,7 @@
 {
-  "version": "1.0.3",
+  "version": "1.0.4",
   "name": "WAI Studio",
   "changes": [
-    "Mehrere Figuren: Jungen und Mädchen werden erkannt – im Hauptprompt steht z. B. „1boy, 1girl“ statt immer „2girls“",
-    "Jeder Bereich beginnt mit 1girl/1boy; dort von Hand ändern, die Personenzahl zieht automatisch nach",
-    "Eine dritte/vierte Figur bekommt einen eigenen Bereich (Spalten werden neu aufgeteilt) statt in einen belegten zu rutschen"
+    "LoRA-Browser und LoRA-Auswahl: Schalter „👤 Nur Charaktere“ (Civitai und installierte LoRAs)"
   ]
 }
