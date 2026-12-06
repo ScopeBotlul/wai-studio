@@ -285,7 +285,10 @@ function renderLoraChips(id) {
     const i = +c.dataset.i, l = GEN[id].loras[i], r = $('input[type=range]', c), n = $('input[type=number]', c);
     r.oninput = () => { n.value = r.value; l.weight = +r.value; };
     n.oninput = () => { r.value = n.value; l.weight = +n.value; };
-    $('[data-a=del]', c).onclick = () => { PromptUI.removeTags(id, l.inserted || []); restoreQuality(id, l); GEN[id].loras.splice(i, 1); renderLoraChips(id); promptChanged(id); };
+    $('[data-a=del]', c).onclick = () => {
+      PromptUI.removeTags(id, l.inserted || []); restoreQuality(id, l);
+      const reg = l.regTags?.length && GEN[id].regions?.[l.region];  // ihre Tags auch aus dem Bereich nehmen
+      if (reg) { const rm = new Set(l.regTags.map(PromptUI.norm)); reg.prompt = PromptUI.split(reg.prompt).filter(t => !rm.has(PromptUI.norm(t))).join(', '); Regions.render(id); } GEN[id].loras.splice(i, 1); renderLoraChips(id); promptChanged(id); };
     const v = $('[data-a=var]', c); if (v) v.onchange = () => { l.variant = +v.value; applyActivation(id, l); };
     const rg = $('[data-a=reg]', c); if (rg) rg.onchange = () => { l.region = rg.value === '' ? null : +rg.value; };
     const lk = $('[data-a=look]', c); if (lk) lk.onchange = () => { l.withLook = lk.checked; applyActivation(id, l); };
@@ -317,6 +320,8 @@ function applyActivation(id, l) {
   l.inserted = [...added, ...added2];
   renderLoraChips(id);
   promptChanged(id);
+  // Bereiche schon an: neue/geänderte Charakter-LoRA gleich in ihren Bereich legen
+  if (GEN[id].regOn && kind === 'charakter' && typeof Regions !== 'undefined') { Regions.distribute(id, true); Regions.render(id); }
 }
 
 /* Manche Stil-LoRAs (z. B. Pixel-Art) vertragen keine Qualitäts-Tags: "masterpiece/best quality" und

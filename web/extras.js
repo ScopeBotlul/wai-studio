@@ -378,10 +378,16 @@ const Regions = {
       const all = a.variants || [], on = all.filter(v => v.trigger.some(t => have.has(N(t))));
       const vs = on.length ? on : all.filter((v, i) => i === l.variant);
       const trig = pick([...a.trigger, ...vs.flatMap(v => v.trigger)]);
-      const tags = pick([...a.trigger, ...vs.flatMap(v => v.trigger), ...(a.core || []), ...vs.flatMap(v => v.tags)]);
-      if (!tags.length) return;
+      const found = pick([...a.trigger, ...vs.flatMap(v => v.trigger), ...(a.core || []), ...vs.flatMap(v => v.tags)]);
+      if (!found.length) return;
+      // Im Bereich reicht der Trigger allein nicht – dort immer das komplette Aussehen der gewählten Variante,
+      // auch wenn „Aussehen“ an der LoRA aus ist (sonst vermischen sich die Figuren).
+      const sel = all[l.variant] ? [all[l.variant]] : vs;
+      const look = [...a.trigger, ...sel.flatMap(v => v.trigger), ...(a.core || []), ...sel.flatMap(v => v.tags)].filter(t => !COUNT.test(N(t)));
+      const seen = new Set(), tags = [];
+      [...found, ...look].forEach(t => { if (!seen.has(N(t))) { seen.add(N(t)); tags.push(t); } });
       const words = [l.title, l.name, ...trig].join(' ').toLowerCase();
-      figs.push({ name: (l.title || l.name).split(/[\s|\[(]/)[0], tags, words, pos: Math.min(...tags.map(t => main.indexOf(t))), lora: l });
+      figs.push({ name: (l.title || l.name).split(/[\s|\[(]/)[0], tags, words, pos: Math.min(...found.map(t => main.indexOf(t))), lora: l });
     });
     PromptUI.knownChars(main.join(', ')).forEach(c => {
       const base = N(c).replace(/\s*\(.*\)$/, ''), f = figs.find(x => base.split(' ').some(w => w.length > 2 && x.words.includes(w)));
@@ -391,23 +397,43 @@ const Regions = {
   },
   distribute(id, auto = false) {
     const g = GEN[id], N = PromptUI.norm, figs = this.figures(id);
-    if (figs.length < 2) { if (!auto) toast('Keine zwei Figuren erkannt – Charakter-LoRAs oder Figuren-Tags (z. B. frieren) im Prompt?', 'err'); return; }
+    // Sind schon Figuren in Bereichen, reicht eine neue (z. B. LoRA bei eingeschalteten Bereichen hinzugefügt)
+    const filled = g.regions.some(r => r.prompt.trim());
+    if (!figs.length || (figs.length < 2 && !filled)) {
+      if (!auto) toast('Keine zwei Figuren erkannt – Charakter-LoRAs oder Figuren-Tags (z. B. frieren) im Prompt?', 'err');
+      else if (figs.length === 1) toast(`Nur eine Figur erkannt (${figs[0].name}) – sobald die zweite Charakter-LoRA dazukommt, wird verteilt.`);
+      return;
+    }
     if (figs.length > 4) figs.length = 4;
-    while (g.regions.length < figs.length) g.regions.push({ x: .3, y: .3, w: .4, h: .4, prompt: '' });
-    // Bereiche, in denen schon der Name steht (z. B. „Frieren“), behalten ihre Figur – sonst der Reihe nach
-    const used = new Set(), slot = new Map();
+    // Tags, die eine LoRA früher in ihren Bereich gelegt hat (z. B. altes Outfit), vorher wieder herausnehmen
     figs.forEach(f => {
+      const l = f.lora, r = l && g.regions[l.region];
+      if (r && l.regTags?.length) { const rm = new Set(l.regTags.map(N)); r.prompt = PromptUI.split(r.prompt).filter(t => !rm.has(N(t))).join(', '); }
+    });
+    const free = () => g.regions.filter((r, k) => !used.has(k)).length;
+    const used = new Set(), slot = new Map();
+    // 1. LoRA war schon einem Bereich zugeordnet → dort bleiben
+    figs.forEach(f => { const k = f.lora?.region; if (k != null && g.regions[k] && !used.has(k)) { used.add(k); slot.set(f, k); } });
+    // 2. Bereiche, in denen schon der Name steht (z. B. „Frieren“), behalten ihre Figur
+    figs.forEach(f => {
+      if (slot.has(f)) return;
       const i = g.regions.findIndex((r, k) => !used.has(k) && r.prompt.trim() &&
         PromptUI.split(r.prompt).some(t => { const w = N(t); return w.length > 2 && (f.words.includes(w) || N(f.name) === w); }));
       if (i >= 0) { used.add(i); slot.set(f, i); }
     });
+    // 3. sonst der Reihe nach – erst leere Bereiche, damit keine verteilte Figur überschrieben wird
     figs.forEach(f => {
       if (slot.has(f)) return;
-      const i = g.regions.findIndex((r, k) => !used.has(k));
+      let i = g.regions.findIndex((r, k) => !used.has(k) && !r.prompt.trim());
+      if (i < 0 && free() === 0 && g.regions.length < 4) { g.regions.push({ x: .3, y: .3, w: .4, h: .4, prompt: '' }); i = g.regions.length - 1; }
+      if (i < 0) i = g.regions.findIndex((r, k) => !used.has(k));
+      if (i < 0) return;
       used.add(i); slot.set(f, i);
     });
+    figs.splice(0, figs.length, ...figs.filter(f => slot.has(f)));
     figs.forEach(f => {
       const r = g.regions[slot.get(f)];
+      if (f.lora) f.lora.regTags = f.tags.slice();
       const old = PromptUI.split(r.prompt);
       const seen = new Set(), out = [];
       [...f.tags, ...old].forEach(t => { if (!seen.has(N(t))) { seen.add(N(t)); out.push(t); } });
@@ -420,7 +446,7 @@ const Regions = {
     PromptUI.removeTags(id, [...moved]);
     g.loras.forEach(l => { if (l.inserted) l.inserted = l.inserted.filter(t => !moved.has(N(t))); });
     const main = PromptUI.split(PromptUI.get(id)).map(N);
-    if (!main.some(t => /^\d\+?(girl|boy|other)s?$|^multiple /.test(t))) PromptUI.addTags(id, [`${figs.length}girls`], { forceKey: 'charakter' });
+    if (!main.some(t => /^\d\+?(girl|boy|other)s?$|^multiple /.test(t) && !/^1(girl|boy|other)$/.test(t))) PromptUI.addTags(id, [`${Math.max(2, g.regions.filter(r => r.prompt.trim()).length)}girls`], { forceKey: 'charakter' });
     PromptUI.removeTags(id, ['solo', '1girl', '1boy'].filter(t => main.includes(t)));
     promptChanged(id);
     toast(`Figuren verteilt: ${figs.map((f, i) => `${f.name} → Bereich ${slot.get(f) + 1}`).join(', ')}. Im Hauptprompt bleibt die Szene.`, 'ok');
@@ -431,7 +457,7 @@ const Regions = {
     if (!tags.length) return;
     PromptUI.addTags(id, tags, { triggers: g.loras.flatMap(l => l.trigger || []) });
     g.regions.forEach(r => r.prompt = '');
-    g.loras.forEach(l => { l.region = null; });
+    g.loras.forEach(l => { l.region = null; l.regTags = null; });
     renderLoraChips(id);
     promptChanged(id);
     toast('Bereiche aus – ihre Tags stehen wieder im Hauptprompt.');

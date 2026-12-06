@@ -1,7 +1,9 @@
 {
-  "version": "1.0.1",
+  "version": "1.0.2",
   "name": "WAI Studio",
   "changes": [
-    "Update-Quelle (github.com/ScopeBotlul/wai-studio) ist jetzt standardmäßig eingetragen"
+    "Mehrere Charaktere: LoRAs, die bei eingeschalteten Bereichen hinzugefügt werden, landen automatisch in einem freien Bereich",
+    "Bereiche bekommen immer das komplette Aussehen der Figur (nicht nur das Trigger-Wort)",
+    "Outfit-Wechsel und Entfernen einer LoRA aktualisieren ihren Bereich; 2girls wird zuverlässig gesetzt"
   ]
 }
