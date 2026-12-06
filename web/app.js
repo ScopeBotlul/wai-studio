@@ -1400,7 +1400,7 @@ const GAL = {
     $('#gal-filt').onclick = () => $('#gal-filters').classList.toggle('hidden');
     // Unscharf: aus / nur 18+ / alle (alter Ein/Aus-Wert „1“ = alle)
     const blur = v => {
-      $('#gal-grid').classList.toggle('blur-all', v === 'all'); $('#gal-grid').classList.toggle('blur-nsfw', v === 'nsfw');
+      ['#gal-grid', '#gal-albums'].forEach(s => { $(s).classList.toggle('blur-all', v === 'all'); $(s).classList.toggle('blur-nsfw', v === 'nsfw'); });
       $('#gal-blur').value = v; $('#gal-blur').classList.toggle('active', !!v); localStorage.setItem('wai-gal-blur', v);
     };
     const bv = localStorage.getItem('wai-gal-blur');
@@ -1421,7 +1421,7 @@ const GAL = {
     $('#gal-sel-all').onclick = () => { this.items.forEach(it => this.sel.add(it.path)); $$('.gitem').forEach(d => d.classList.add('sel')); this.selbar(); };
     $('#gal-sel-fav').onclick = () => this.favorite([...this.sel], true);
     $('#gal-sel-col').onclick = async () => {
-      const name = await this.pickCollection(`${this.sel.size} Bild(er) zu Sammlung hinzufügen`);
+      const name = await this.pickCollection(`${this.sel.size} Bild(er) zum Album hinzufügen`);
       if (!name) return;
       await post('/api/gallery/collection', { name, add: [...this.sel] });
       toast(`${this.sel.size} Bild(er) in „${name}“`, 'ok'); this.setSelecting(false); this.load(true);
@@ -1502,7 +1502,8 @@ const GAL = {
     this.busy = false;
     this.offset += r.items.length; this.total = r.total;
     this.items.push(...r.items);
-    const filtered = [...this.query().entries()].some(([k, v]) => !['folder', 'sort', 'fav'].includes(k) && v) || $('#gal-col').value;
+    // Album/Favoriten zeigt die Album-Leiste – zählt hier nicht als Filter
+    const filtered = [...this.query().entries()].some(([k, v]) => !['folder', 'sort', 'fav', 'collection'].includes(k) && v);
     $('#gal-count').textContent = `${r.total} Bilder${filtered ? ' gefunden' : ''}`;
     $('#gal-reset').classList.toggle('hidden', !filtered);
     // Zahl aktiver Zusatzfilter am „Filter“-Knopf, damit man sie auch zugeklappt sieht
@@ -1510,7 +1511,9 @@ const GAL = {
     $('#gal-fn').textContent = nf; $('#gal-fn').classList.toggle('hidden', !nf);
     this.facets(r);
     r.items.forEach(it => { const g = this.group(it.day || ''); g.row.appendChild(this.tile(it)); g.n++; $('.gday-n', g.sec).textContent = g.n; });
-    if (!r.total) $('#gal-grid').innerHTML = `<span class="hint">${filtered ? 'Keine Bilder passend zum Filter.' : 'Noch keine Bilder.'}</span>`;
+    if (!r.total) $('#gal-grid').innerHTML = `<span class="hint">${filtered ? 'Keine Bilder passend zum Filter.'
+      : this.colName() ? 'Das Album ist leer – unter „Alle Bilder“ Bilder auswählen und auf das Album ziehen oder „▣ Zum Album“ nutzen.'
+      : $('#gal-col').value === '__fav' ? 'Noch keine Favoriten – ★ an einem Bild setzen.' : 'Noch keine Bilder.'}</span>`;
     $('#gal-more').classList.toggle('hidden', this.offset >= r.total);
     this.selbar();
     if (reset) this.checkNsfw();
@@ -1524,10 +1527,74 @@ const GAL = {
     ls.value = r.loras.includes(lv) ? lv : '';
     const cs = $('#gal-col'), cv = cs.value;
     this.collections = Object.keys(r.collections);
-    cs.innerHTML = `<option value="">Alle Bilder</option><option value="__fav">★ Favoriten (${r.favorites})</option>`
-      + Object.entries(r.collections).map(([k, n]) => `<option value="c:${esc(k)}">▣ ${esc(k)} (${n})</option>`).join('');
+    cs.innerHTML = `<option value="">Alle Bilder</option><option value="__fav">★ Favoriten</option><option value="__none">Ohne Album</option>`
+      + this.collections.map(k => `<option value="c:${esc(k)}">${esc(k)}</option>`).join('');
     cs.value = [...cs.options].some(o => o.value === cv) ? cv : '';
-    $('#gal-colmenu').classList.toggle('hidden', !this.colName());
+    this.albums(r);
+  },
+  /* Album-Leiste: Alle · Favoriten · Ohne Album · eigene Alben (mit Titelbild) · Neues Album.
+     Bilder lassen sich auf ein Album ziehen (ausgewählte gleich mit). */
+  albums(r) {
+    this._albums = r;
+    const cur = $('#gal-col').value;
+    const card = (v, name, n, cover, icon, cls = '') => `<div class="galb ${cls} ${cur === v ? 'on' : ''}" data-v="${esc(v)}" title="${esc(name)}">
+      <div class="galb-img">${cover ? `<img src="${cover}" loading="lazy" alt="">` : `<span>${icon}</span>`}</div>
+      <div class="galb-t"><b>${esc(name)}</b><span class="hint">${n} Bild${n === 1 ? '' : 'er'}</span></div>
+      ${v.startsWith('c:') && cur === v ? '<button class="galb-set" title="Album umbenennen, Titelbild, löschen">⚙</button>' : ''}</div>`;
+    $('#gal-albums').innerHTML = card('', 'Alle Bilder', r.all ?? r.total, null, '▦')
+      + card('__fav', 'Favoriten', r.favorites, null, '★', 'fav')
+      + (r.albums?.length ? card('__none', 'Ohne Album', r.no_album ?? 0, null, '◌') : '')
+      + (r.albums || []).map(a => card('c:' + a.name, a.name, a.n, a.cover, '▣', 'alb' + (a.cover_nsfw ? ' nsfw' : ''))).join('')
+      + `<div class="galb new" data-new title="Neues Album anlegen – ausgewählte Bilder kommen gleich hinein">
+          <div class="galb-img"><span>＋</span></div><div class="galb-t"><b>Neues Album</b><span class="hint">${r.albums?.length ? 'oder Bilder hierher ziehen' : 'Bilder hierher ziehen'}</span></div></div>`;
+    $$('#gal-albums .galb').forEach(el => {
+      if (el.dataset.new != null) {
+        el.onclick = () => this.newAlbum([...this.sel]);
+        el.ondragover = e => { e.preventDefault(); el.classList.add('drop'); };
+        el.ondragleave = () => el.classList.remove('drop');
+        el.ondrop = e => { e.preventDefault(); el.classList.remove('drop'); this.newAlbum(this.dragPaths(e)); };
+        return;
+      }
+      const v = el.dataset.v;
+      el.onclick = e => {
+        if (e.target.closest('.galb-set')) return this.manageCollection();
+        $('#gal-col').value = v; this.load(true);
+      };
+      if (v.startsWith('c:') || v === '__fav') {
+        el.ondragover = e => { e.preventDefault(); el.classList.add('drop'); };
+        el.ondragleave = () => el.classList.remove('drop');
+        el.ondrop = async e => {
+          e.preventDefault(); el.classList.remove('drop');
+          const paths = this.dragPaths(e); if (!paths.length) return;
+          if (v === '__fav') return this.favorite(paths, true);
+          await post('/api/gallery/collection', { name: v.slice(2), add: paths });
+          toast(`${paths.length} Bild${paths.length > 1 ? 'er' : ''} → „${v.slice(2)}“`, 'ok');
+          this.items.filter(i => paths.includes(i.path)).forEach(i => { if (!i.cols.includes(v.slice(2))) i.cols.push(v.slice(2)); });
+          this.refreshAlbums();
+        };
+      }
+    });
+  },
+  dragPaths(e) { try { return JSON.parse(e.dataTransfer.getData('text/wai-paths') || '[]'); } catch { return []; } },
+  async refreshAlbums() {
+    const qs = this.query(); qs.set('offset', 0); qs.set('limit', 0);
+    try { this.facets(await api('/api/gallery?' + qs)); } catch { /* egal */ }
+  },
+  async newAlbum(paths = []) {
+    const name = await new Promise(res => {
+      const body = modal(`<h3>Neues Album</h3>
+        <div class="row"><input id="na-name" placeholder="Name, z. B. „Frieren beste“ oder „Wallpaper“" style="flex:1"><button class="btn primary" id="na-ok">Anlegen</button></div>
+        ${paths.length ? `<div class="hint" style="margin-top:8px">${paths.length} Bild${paths.length > 1 ? 'er kommen' : ' kommt'} gleich hinein.</div>` : '<div class="hint" style="margin-top:8px">Bilder kommen per Drag & Drop auf das Album oder über „▣ Zum Album“ hinein. Ein Bild kann in mehreren Alben sein.</div>'}`);
+      const ok = () => { const v = $('#na-name').value.trim(); if (v) { closeModal(); res(v); } };
+      $('#na-ok', body).onclick = ok;
+      $('#na-name', body).onkeydown = e => { if (e.key === 'Enter') ok(); };
+      $('#na-name', body).focus();
+    });
+    if (this.collections.includes(name)) toast(`Album „${name}“ gibt es schon – Bilder werden ergänzt.`);
+    await post('/api/gallery/collection', { name, add: paths });
+    if (paths.length) { toast(`Album „${name}“ mit ${paths.length} Bild${paths.length > 1 ? 'ern' : ''} angelegt`, 'ok'); this.setSelecting(false); }
+    $('#gal-col').value = 'c:' + name;
+    await this.refreshAlbums(); $('#gal-col').value = 'c:' + name; this.load(true);
   },
   tile(it) {
     const d = document.createElement('div');
@@ -1541,6 +1608,13 @@ const GAL = {
       ${MODE[it.mode] ? `<span class="gmode">${MODE[it.mode]}</span>` : ''}
       <div class="ginfo"><span>${esc(it.time.split(' ')[1] || it.time)}${it.w ? ` · ${it.w}×${it.h}` : ''}</span>
         ${it.loras?.length ? `<span class="gl" title="${esc(it.loras.join(', '))}">${esc(it.loras[0])}${it.loras.length > 1 ? ` +${it.loras.length - 1}` : ''}</span>` : ''}</div>`;
+    d.draggable = true;  // auf ein Album in der Leiste ziehen (ausgewählte Bilder gleich mit)
+    d.ondragstart = e => {
+      const ps = this.sel.has(it.path) ? [...this.sel] : [it.path];
+      e.dataTransfer.setData('text/wai-paths', JSON.stringify(ps)); e.dataTransfer.effectAllowed = 'copy';
+      $('#gal-albums').classList.add('dragging');
+    };
+    d.ondragend = () => $('#gal-albums').classList.remove('dragging');
     $('img', d).onclick = e => { if (this.selecting || e.shiftKey || e.ctrlKey) this.toggle(it, d); else this.view(it); };
     $('.gstar', d).onclick = e => { e.stopPropagation(); this.favorite([it.path], !it.fav); };
     $('.gcheck', d).onclick = e => { e.stopPropagation(); this.toggle(it, d); };
@@ -1584,8 +1658,9 @@ const GAL = {
   pickCollection(title) {
     return new Promise(res => {
       const body = modal(`<h3>${esc(title)}</h3>
-        <div class="col-pick">${this.collections.map(c => `<button class="btn" data-c="${esc(c)}">▣ ${esc(c)}</button>`).join('') || '<span class="hint">Noch keine Sammlungen.</span>'}</div><br>
-        <div class="row"><input id="cp-new" placeholder="Neue Sammlung, z. B. „Frieren beste“" style="flex:1"><button class="btn primary" id="cp-ok">Anlegen</button></div>`);
+        <div class="col-pick">${(this._albums?.albums || this.collections.map(name => ({ name }))).map(a => `<button class="btn alb-pick" data-c="${esc(a.name)}">
+          ${a.cover ? `<img src="${a.cover}" alt="">` : '<span>▣</span>'} ${esc(a.name)}${a.n != null ? ` <span class="hint">${a.n}</span>` : ''}</button>`).join('') || '<span class="hint">Noch keine Alben.</span>'}</div><br>
+        <div class="row"><input id="cp-new" placeholder="Neues Album, z. B. „Frieren beste“" style="flex:1"><button class="btn primary" id="cp-ok">Anlegen</button></div>`);
       const done = v => { closeModal(); res(v); };
       $$('[data-c]', body).forEach(b => b.onclick = () => done(b.dataset.c));
       $('#cp-ok', body).onclick = () => { const v = $('#cp-new').value.trim(); if (v) done(v); };
@@ -1595,16 +1670,18 @@ const GAL = {
   },
   manageCollection() {
     const name = this.colName();
-    const body = modal(`<h3>Sammlung „${esc(name)}“</h3>
+    const body = modal(`<h3>Album „${esc(name)}“</h3>
       <div class="row"><input id="gc-rename" value="${esc(name)}" style="flex:1"><button class="btn" id="gc-rn">Umbenennen</button></div><br>
-      <button class="btn danger" id="gc-delcol">Sammlung löschen</button> <span class="hint">Die Bilder selbst bleiben erhalten.</span>`);
+      <div class="hint">Titelbild: In der Detailansicht eines Bildes „🖼 Als Titelbild“ wählen. <button class="btn small ghost" id="gc-cov0">Automatisch (neuestes Bild)</button></div><br>
+      <button class="btn danger" id="gc-delcol">Album löschen</button> <span class="hint">Die Bilder selbst bleiben erhalten.</span>`);
     $('#gc-rn', body).onclick = async () => {
       const nn = $('#gc-rename').value.trim(); if (!nn || nn === name) return closeModal();
-      await post('/api/gallery/collection', { name, rename: nn }); closeModal();
-      await this.load(true); $('#gal-col').value = 'c:' + nn; this.load(true);
+      try { await post('/api/gallery/collection', { name, rename: nn }); } catch (e) { return toast(e.message, 'err'); }
+      closeModal(); await this.refreshAlbums(); $('#gal-col').value = 'c:' + nn; this.load(true);
     };
+    $('#gc-cov0', body).onclick = async () => { await post('/api/gallery/collection', { name, cover: '' }); closeModal(); this.refreshAlbums(); };
     $('#gc-delcol', body).onclick = async () => {
-      if (!confirm(`Sammlung „${name}“ löschen?`)) return;
+      if (!confirm(`Album „${name}“ löschen? Die Bilder bleiben erhalten.`)) return;
       await post('/api/gallery/collection', { name, delete: true }); closeModal(); $('#gal-col').value = ''; this.load(true);
     };
   },
@@ -1632,7 +1709,7 @@ const GAL = {
         ${this.cur < this.total - 1 ? '<button class="gv-nav r" data-a="next" title="Nächstes (→)">›</button>' : ''}</div>
       <div class="gv-side"><h3>${esc(it.time)} <button class="gstar big ${it.fav ? 'on' : ''}" data-a="fav" title="Favorit (F)">★</button>
           <span class="hint gv-pos">${this.cur + 1} / ${this.total}</span></h3>
-        ${it.cols.length ? `<div class="hint">In Sammlung: ${it.cols.map(esc).join(', ')}</div>` : ''}
+        ${it.cols.length ? `<div class="hint">In Alben: ${it.cols.map(esc).join(', ')}</div>` : ''}
         ${P ? `<div class="gv-chips">${chips.map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
           ${model ? `<div class="hint">Modell: ${esc(model)}</div>` : ''}
           ${P.loras?.length ? `<div class="gv-chips">${P.loras.map(l => `<span class="chip act" title="${esc(l.name)}">${esc(name(l.name))} · ${l.weight}</span>`).join('')}</div>` : ''}
@@ -1651,7 +1728,7 @@ const GAL = {
             <button class="btn small" data-a="comic">Comic-Panel</button>
             <button class="btn small" data-a="ref" title="Ausschnitt als IP-Adapter-Referenz (gleichbleibende Figur)">👤 Als Referenz</button></div>
           <div class="gv-group"><span class="hint">Verwalten</span>
-            <button class="btn small" data-a="col">▣ Zur Sammlung</button>
+            <button class="btn small" data-a="col">▣ Zum Album</button>${this.colName() ? `<button class="btn small" data-a="cover" title="Dieses Bild als Titelbild des Albums">🖼 Als Titelbild</button><button class="btn small" data-a="uncol">Aus Album entfernen</button>` : ''}
             <button class="btn small" data-a="cmp">⇆ Vergleichen …</button>
             <a class="btn small" href="${it.url}" download>⬇ Speichern</a>
             <button class="btn small" data-a="reveal" title="Datei im Explorer zeigen">📂 Im Ordner</button>
@@ -1669,14 +1746,23 @@ const GAL = {
       if (a === 'fav') { await this.favorite([it.path], !it.fav); b.classList.toggle('on', it.fav); return; }
       if (a === 'ref') return RefCrop.open(it.url, 'cm');
       if (a === 'reveal') return post('/api/gallery/reveal', { path: it.path }).catch(e => toast(e.message, 'err'));
-      if (a === 'del') {  // löschen und gleich das nächste Bild zeigen
-        if (!confirm('Bild löschen?')) return;
-        await del('/api/gallery?path=' + encodeURIComponent(it.path));
+      if (a === 'cover') {
+        await post('/api/gallery/collection', { name: this.colName(), cover: it.path });
+        toast(`Titelbild von „${this.colName()}“ gesetzt`, 'ok'); return this.refreshAlbums();
+      }
+      const out = a === 'uncol';
+      if (a === 'del' || out) {  // löschen bzw. aus dem Album nehmen – und gleich das nächste Bild zeigen
+        if (out) await post('/api/gallery/collection', { name: this.colName(), remove: [it.path] });
+        else {
+          if (!confirm('Bild löschen?')) return;
+          await del('/api/gallery?path=' + encodeURIComponent(it.path));
+        }
         const i = this.items.indexOf(it);
         it._el?.remove(); this.items.splice(i, 1); this.total--;
         $('#gal-count').textContent = `${this.total} Bilder`;
         const g = this.days?.[it.day];
         if (g) { g.n--; $('.gday-n', g.sec).textContent = g.n; if (!g.n) { g.sec.remove(); delete this.days[it.day]; } }
+        if (out) this.refreshAlbums();
         const next = this.items[i] || this.items[i - 1];
         return next ? this.view(next) : closeModal();
       }
@@ -1684,8 +1770,12 @@ const GAL = {
       if (a === 'apply') { if (p) { await applyParams('t2i', p); showTab('txt2img'); } else importA1111(info.a1111, info.parameters); }
       else if (a === 'comic') Comic.receiveImage(it.url, p?.seed);
       else if (a === 'col') {
-        const name = await this.pickCollection('Zu Sammlung hinzufügen');
-        if (name) { await post('/api/gallery/collection', { name, add: [it.path] }); toast(`In „${name}“ gespeichert`, 'ok'); this.load(true); }
+        const name = await this.pickCollection('Zum Album hinzufügen');
+        if (name) {
+          await post('/api/gallery/collection', { name, add: [it.path] }); toast(`Im Album „${name}“`, 'ok');
+          if (!it.cols.includes(name)) it.cols.push(name);
+          this.refreshAlbums();
+        }
       } else if (a === 'cmp') {
         this.setSelecting(true); this.compareA = it; this.sel.add(it.path); it._el?.classList.add('sel'); this.selbar();
         toast('Jetzt das zweite Bild anklicken');

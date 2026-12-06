@@ -89,6 +89,7 @@ def forget(rel: str):
         for c in st["collections"].values():
             if rel in c:
                 c.remove(rel)
+        st["covers"] = {k: v for k, v in st["covers"].items() if v != rel}
         _save_state(st)
 
 
@@ -100,6 +101,7 @@ def state() -> dict:
         st = {}
     st.setdefault("favorites", [])
     st.setdefault("collections", {})
+    st.setdefault("covers", {})
     return st
 
 
@@ -116,21 +118,34 @@ def set_favorite(paths: list[str], on: bool):
         return st
 
 
-def edit_collection(name: str, add: list[str] = (), remove: list[str] = (), delete: bool = False, rename: str = ""):
+def edit_collection(name: str, add: list[str] = (), remove: list[str] = (), delete: bool = False, rename: str = "",
+                    cover: str | None = None):
     name = (name or "").strip()[:60]
     if not name:
-        raise ValueError("Name der Sammlung fehlt")
+        raise ValueError("Name des Albums fehlt")
     with _lock:
         st = state()
-        cols = st["collections"]
+        cols, covers = st["collections"], st["covers"]
         if delete:
             cols.pop(name, None)
+            covers.pop(name, None)
         else:
             c = cols.setdefault(name, [])
             c += [p for p in add if p not in c]
             cols[name] = [p for p in c if p not in remove]
+            if covers.get(name) in remove:
+                covers.pop(name, None)
+            if cover is not None:
+                if cover and cover not in cols[name]:
+                    cols[name].append(cover)
+                covers[name] = cover
             if rename and rename.strip() and rename.strip() != name:
-                cols[rename.strip()[:60]] = cols.pop(name)
+                new = rename.strip()[:60]
+                if new in cols:
+                    raise ValueError(f"Ein Album „{new}“ gibt es schon.")
+                cols[new] = cols.pop(name)
+                if name in covers:
+                    covers[new] = covers.pop(name)
         _save_state(st)
         return st
 
@@ -141,7 +156,11 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
     items = refresh(folder)
     st = state()
     favs = set(st["favorites"])
-    col = set(st["collections"].get(collection, [])) if collection else None
+    in_any = {p for v in st["collections"].values() for p in v}
+    if collection == "__none":  # Bilder ohne Album
+        col = None
+    else:
+        col = set(st["collections"].get(collection, [])) if collection else None
     terms = [t.strip().lower() for t in q.replace(",", " ").split() if t.strip()]
     d0 = datetime.strptime(date_from, "%Y-%m-%d").timestamp() if date_from else None
     d1 = datetime.strptime(date_to, "%Y-%m-%d").timestamp() + 86400 if date_to else None
@@ -151,6 +170,8 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
         if fav and rel not in favs:
             continue
         if col is not None and rel not in col:
+            continue
+        if collection == "__none" and rel in in_any:
             continue
         if lora and lora not in e.get("loras", []):
             continue
@@ -165,8 +186,19 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
         res.append((p, e, rel))
     res.sort(key=lambda x: x[1]["mtime"], reverse=sort != "old")
     loras = sorted({l for _, e in items for l in e.get("loras", []) if l})
-    return {"total": len(res), "loras": loras, "collections": {k: len(v) for k, v in st["collections"].items()},
-            "favorites": len(favs),
+    mt = {_rel(p): e["mtime"] for p, e in items}
+    albums = []
+    for k, v in st["collections"].items():
+        have = [r for r in v if r in mt]
+        cov = st["covers"].get(k)
+        if cov not in mt:
+            cov = max(have, key=mt.get) if have else None
+        albums.append({"name": k, "n": len(have), "cover": "/thumb/" + cov if cov else None,
+                       "cover_nsfw": bool(cov) and _nsfw_entry(next(e for p, e in items if _rel(p) == cov)),
+                       "last": max((mt[r] for r in have), default=0)})
+    albums.sort(key=lambda a: a["name"].lower())
+    return {"total": len(res), "loras": loras, "collections": {a["name"]: a["n"] for a in albums}, "albums": albums,
+            "favorites": len(favs), "all": len(items), "no_album": sum(1 for p, _ in items if _rel(p) not in in_any),
             "items": [{"url": "/outputs/" + rel, "thumb": "/thumb/" + rel, "path": rel, "fav": rel in favs,
                        "seed": e.get("seed"), "w": e.get("w"), "h": e.get("h"), "mode": e.get("mode", ""),
                        "loras": [Path(l).stem for l in e.get("loras", []) if l], "nsfw": _nsfw_entry(e),

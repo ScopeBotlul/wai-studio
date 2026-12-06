@@ -163,7 +163,7 @@
         <button data-src="comics">Comics</button>
       </div>
       <input id="gal-q" placeholder="Suchen: Prompt-Tags, Seed, Dateiname …" data-noac>
-      <select id="gal-col" title="Favoriten & Sammlungen"><option value="">Alle Bilder</option></select>
+      <select id="gal-col" class="hidden"><option value="">Alle Bilder</option></select>
       <button class="btn small hidden" id="gal-colmenu" title="Sammlung umbenennen / löschen">⚙</button>
       <button class="btn small" id="gal-filt" title="Nach LoRA, Datum und Reihenfolge filtern">⚲ Filter <b class="fcount hidden" id="gal-fn"></b></button>
       <button class="btn small hidden" id="gal-reset">Filter zurücksetzen</button>
@@ -182,12 +182,13 @@
       <label class="date">bis <input type="date" id="gal-to"></label>
       <select id="gal-sort"><option value="new">Neueste zuerst</option><option value="old">Älteste zuerst</option></select>
     </div>
+    <div class="gal-albums" id="gal-albums"></div>
     <div class="selbar hidden" id="gal-selbar">
       <b id="gal-seln">0 ausgewählt</b>
       <button class="btn small" id="gal-sel-all">Alle geladenen</button>
       <button class="btn small" id="gal-sel-fav">★ Favorit</button>
-      <button class="btn small" id="gal-sel-col">▣ Zur Sammlung</button>
-      <button class="btn small hidden" id="gal-sel-uncol">Aus Sammlung entfernen</button>
+      <button class="btn small" id="gal-sel-col">▣ Zum Album</button>
+      <button class="btn small hidden" id="gal-sel-uncol">Aus Album entfernen</button>
       <button class="btn small" id="gal-sel-cmp" title="Genau 2 Bilder auswählen">⇆ Vergleichen</button>
       <button class="btn small danger" id="gal-sel-del">Löschen</button>
       <button class="btn small" id="gal-sel-x" style="margin-left:auto">Fertig</button>

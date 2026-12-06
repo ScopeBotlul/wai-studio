@@ -782,7 +782,7 @@ def gallery_favorite(body: dict):
 def gallery_collection(body: dict):
     try:
         st = gallery.edit_collection(body.get("name", ""), body.get("add") or [], body.get("remove") or [],
-                                     bool(body.get("delete")), body.get("rename") or "")
+                                     bool(body.get("delete")), body.get("rename") or "", body.get("cover"))
     except ValueError as e:
         _err(e)
     return {k: len(v) for k, v in st["collections"].items()}

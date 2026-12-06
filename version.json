@@ -1,11 +1,10 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "name": "WAI Studio",
   "changes": [
-    "Galerie überarbeitet: Bilder nach Tagen gruppiert (Heute, Gestern, …) und im echten Seitenverhältnis statt quadratisch beschnitten",
-    "Größenregler für die Vorschaubilder; beim Scrollen wird automatisch nachgeladen; schärfere Vorschaubilder",
-    "„Unscharf“ jetzt wählbar: alles zeigen, nur 18+ unscharf oder alle unscharf – 18+ wird am Prompt und per Bild-Tagger erkannt",
-    "Beim Überfahren: Uhrzeit, Größe und LoRA; Hinweis bei Variation/Inpainting/Hochskaliert; neuer Filter nach Art",
-    "Detailansicht: Einstellungen als Übersicht, Prompt kopieren, Bereiche, „Im Ordner zeigen“, nach dem Löschen gleich das nächste Bild; Tasten F (Favorit) und Entf"
+    "Galerie-Alben: Album-Leiste mit Titelbildern über den Bildern – Alle Bilder, Favoriten, Ohne Album, eigene Alben und „＋ Neues Album“",
+    "Bilder per Drag & Drop auf ein Album ziehen (ausgewählte Bilder gleich mit) oder in der Detailansicht „▣ Zum Album“",
+    "Im Album: „🖼 Als Titelbild“ und „Aus Album entfernen“; Album umbenennen und löschen über ⚙ (die Bilder bleiben erhalten)",
+    "Ein Bild kann in mehreren Alben sein; bestehende Sammlungen erscheinen automatisch als Alben"
   ]
 }
