@@ -1,7 +1,7 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "WAI Studio",
   "changes": [
-    "Erste Version auf GitHub – Updates direkt im Update-Center"
+    "Update-Quelle (github.com/ScopeBotlul/wai-studio) ist jetzt standardmäßig eingetragen"
   ]
 }

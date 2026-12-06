@@ -42,7 +42,7 @@ DEFAULTS = {
     "low_vram": False,
     "vae_fp16_fix": True,
     "app_update_url": "",
-    "github_repo": "",  # z. B. "name/wai-studio" – Quelle für Programm-Updates im Update-Center
+    "github_repo": "ScopeBotlul/wai-studio",  # Quelle für Programm-Updates im Update-Center
     "default_positive": "masterpiece, best quality, amazing quality",
     "default_negative": "bad quality, worst quality, worst detail, sketch, censor, "
                         "lowres, bad anatomy, bad hands, extra digits, jpeg artifacts, watermark, signature",
