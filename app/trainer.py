@@ -235,9 +235,14 @@ def run(engine, job: dict, p: dict):
     items = []
     vae = pipe.vae
     vae_dtype = next(vae.parameters()).dtype
+    # Normale SDXL-VAEs laufen in fp16 über (NaN) – zum Kodieren kurz auf fp32
+    orig_vae_dtype = vae_dtype
+    if getattr(vae.config, "force_upcast", False) and vae_dtype == torch.float16:
+        vae.to(torch.float32); vae_dtype = torch.float32
     sf = vae.config.scaling_factor
     for k, im in enumerate(ds["images"]):
         if job["cancel"]:
+            vae.to(orig_vae_dtype)
             return
         job["message"] = f"Bilder vorbereiten {k + 1}/{len(ds['images'])}"
         img = Image.open(d / im["file"]).convert("RGB")
@@ -253,6 +258,7 @@ def run(engine, job: dict, p: dict):
         tags = _tags(im["caption"])
         tags = [t for t in tags if t.lower() != trigger.lower()]
         items.append({"lat": lats, "tags": tags, "size": size})
+    vae.to(orig_vae_dtype)
     tag_freq = Counter(t for it in items for t in it["tags"])
 
     def encode(tags: list[str]):

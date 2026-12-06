@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MODELS_DIR = ROOT / "models"
 CHECKPOINT_DIR = MODELS_DIR / "checkpoints"
 LORA_DIR = MODELS_DIR / "loras"
+VAE_DIR = MODELS_DIR / "vae"
 TAGGER_DIR = MODELS_DIR / "tagger"
 OUTPUT_DIR = ROOT / "outputs"
 COMIC_DIR = OUTPUT_DIR / "comics"
@@ -18,7 +19,7 @@ WEB_DIR = ROOT / "web"
 CONFIG_FILE = ROOT / "config.json"
 VERSION_FILE = ROOT / "version.json"
 
-for _d in (CHECKPOINT_DIR, LORA_DIR, TAGGER_DIR, OUTPUT_DIR, COMIC_DIR, UNSAVED_DIR, PANEL_DIR):
+for _d in (CHECKPOINT_DIR, LORA_DIR, VAE_DIR, TAGGER_DIR, OUTPUT_DIR, COMIC_DIR, UNSAVED_DIR, PANEL_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 # Civitai-Modell-ID von "WAI-illustrious-SDXL"
@@ -41,6 +42,8 @@ DEFAULTS = {
     "fav_creators": [],  # Lieblings-Ersteller auf Civitai
     "low_vram": False,
     "vae_fp16_fix": True,
+    # VAE: "" = wie vae_fp16_fix (fp16-fix bzw. im Modell), "builtin", "fp16fix" oder Dateiname aus models/vae
+    "vae": "",
     "app_update_url": "",
     "github_repo": "ScopeBotlul/wai-studio",  # Quelle für Programm-Updates im Update-Center
     "default_positive": "masterpiece, best quality, amazing quality",

@@ -254,8 +254,10 @@
       <div class="card">
         <h3>Leistung</h3>
         <label class="chk"><input type="checkbox" id="set-lowvram"> Wenig VRAM (Modell-Offloading, langsamer, ab ~6 GB)</label>
-        <label class="chk"><input type="checkbox" id="set-vaefix"> SDXL-VAE fp16-fix verwenden (schneller, gegen schwarze Bilder)</label>
-        <div class="hint">Änderungen wirken beim nächsten Modell-Laden.</div>
+        <label>VAE (wandelt das Ergebnis in Pixel um – beeinflusst Farben &amp; feine Details)
+          <select id="set-vae"></select></label>
+        <div class="hint" id="set-vae-hint"></div>
+        <div class="hint">„Wenig VRAM“ wirkt beim nächsten Modell-Laden, der VAE beim nächsten Generieren.</div>
       </div>
       <div class="card wide">
         <h3>Vorhandene Modell-Ordner einbinden <span class="hint">(ComfyUI, Forge, A1111 …)</span></h3>

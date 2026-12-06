@@ -539,6 +539,16 @@ def checkpoints():
     return out
 
 
+@app.get("/api/vaes")
+def vaes():
+    """VAE-Dateien (models/vae + vae-Ordner neben eingebundenen Checkpoints) und die aktuelle Wahl."""
+    from .config import VAE_DIR
+    cfg = load_config()
+    cur = cfg.get("vae") or ("fp16fix" if cfg.get("vae_fp16_fix") else "builtin")
+    return {"items": models.list_vaes(), "current": cur, "dir": str(VAE_DIR),
+            "active": getattr(ENGINE, "vae_label", None) if getattr(ENGINE, "pipe", None) is not None else None}
+
+
 @app.post("/api/checkpoints/select")
 def select_checkpoint(body: dict):
     name = body.get("name")

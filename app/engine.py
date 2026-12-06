@@ -375,6 +375,8 @@ class Engine:
     def _free(self):
         import gc
         self.pipe = self.compel = None
+        self.builtin_vae = None
+        self.vae_choice = None
         self._empty_cond = None
         self.ckpt_name = None
         self.loaded_loras.clear()
@@ -403,6 +405,9 @@ class Engine:
             raise RuntimeError(f"Modell '{name}' nicht gefunden.")
         low_vram = bool(cfg.get("low_vram"))
         if self.pipe is not None and self.ckpt_name == name and self.low_vram == low_vram:
+            if self._vae_choice(cfg) != getattr(self, "vae_choice", None):
+                job["message"] = "Wechsle VAE …"
+                self._set_vae(self.pipe, cfg)  # nur den VAE tauschen, Modell bleibt geladen
             return
         job["message"] = f"Lade Modell {name} … (beim ersten Mal dauert das etwas)"
         self.state = "lädt Modell"
@@ -434,15 +439,13 @@ class Engine:
                 gc.collect()
         self.vpred = info["vpred"]
         self.family = info["family"]
-        if cfg.get("vae_fp16_fix") and self.dtype == torch.float16:
-            pipe.vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=self.dtype)
-            pipe.vae.config.force_upcast = False
         self.low_vram = low_vram and self.device == "cuda"
+        self.builtin_vae = pipe.vae  # VAE aus dem Checkpoint, für „Im Modell enthalten“
+        self._set_vae(pipe, cfg, place=False)
         if self.low_vram:
             pipe.enable_model_cpu_offload()
         else:
             pipe.to(self.device)
-        pipe.vae.enable_slicing()
         pipe.set_progress_bar_config(disable=True)
         self.pipe = pipe
         self.ckpt_name = name
@@ -463,6 +466,55 @@ class Engine:
         except Exception as e:
             print("Compel nicht verfügbar – lange Prompts werden gekürzt:", e)
             self.compel = None
+
+    # ---------------------------------------------------- VAE
+    @staticmethod
+    def _vae_choice(cfg: dict) -> str:
+        v = cfg.get("vae") or ""
+        return v if v else ("fp16fix" if cfg.get("vae_fp16_fix") else "builtin")
+
+    def _set_vae(self, pipe, cfg: dict, place: bool = True):
+        """VAE setzen: im Modell enthalten, SDXL fp16-fix oder eine Datei aus models/vae.
+        Normale SDXL-VAEs laufen in fp16 über (schwarze Bilder) – sie dekodieren daher in fp32 (force_upcast)."""
+        import torch
+        from diffusers import AutoencoderKL
+        from .models import find_vae
+        choice = self._vae_choice(cfg)
+        fp16 = self.dtype == torch.float16
+        vae, label = None, choice
+        if choice == "fp16fix" and fp16:
+            vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=self.dtype)
+            vae.config.force_upcast = False
+            label = "SDXL fp16-fix"
+        elif choice not in ("builtin", "fp16fix"):
+            path = find_vae(choice)
+            if path is None:
+                print(f"VAE '{choice}' nicht gefunden – nehme den VAE aus dem Modell")
+            else:
+                try:
+                    # Konfiguration vom (ohnehin zwischengespeicherten) SDXL-VAE, Gewichte aus der Datei
+                    vae = AutoencoderKL.from_single_file(str(path), config="madebyollin/sdxl-vae-fp16-fix",
+                                                         torch_dtype=self.dtype)
+                except Exception:
+                    vae = AutoencoderKL.from_single_file(str(path), torch_dtype=self.dtype)
+                # fp16-fix-Varianten dürfen in fp16 bleiben, alle anderen dekodieren sicher in fp32
+                vae.config.force_upcast = fp16 and "fp16" not in path.name.lower()
+                label = path.name
+        if vae is None:
+            vae = getattr(self, "builtin_vae", None) or pipe.vae
+            label = "im Modell enthalten"
+        if place and not self.low_vram:
+            vae.to(self.device)
+        if self.low_vram and place:
+            pipe.vae = vae
+            pipe.enable_model_cpu_offload()  # Offload-Hooks für den neuen VAE neu setzen
+        else:
+            pipe.vae = vae
+        if vae is not getattr(self, "builtin_vae", None) and getattr(self, "builtin_vae", None) is not None and place:
+            self.builtin_vae.to("cpu")  # ungenutzten Modell-VAE aus dem Grafikspeicher
+        pipe.vae.enable_slicing()
+        self.vae_choice, self.vae_label = choice, label
+        print("VAE:", label)
 
     # ---------------------------------------------------- Bausteine
     def _scheduler(self, name: str):
@@ -877,6 +929,7 @@ class Engine:
         a1111 = (f"{meta.get('prompt', '')}\nNegative prompt: {meta.get('negative', '')}\n"
                  f"Steps: {meta.get('steps')}, Sampler: {meta.get('sampler')}, CFG scale: {meta.get('cfg')}, "
                  f"Seed: {seed}, Size: {img.width}x{img.height}, Model: {Path(meta.get('checkpoint') or '').stem}"
+                 + (f", VAE: {getattr(self, 'vae_label', '')}" if getattr(self, 'vae_label', None) else "")
                  + (f", Lora: {loras}" if loras else "") + f", Mode: {meta.get('mode')}")
         info = PngImagePlugin.PngInfo()
         info.add_text("parameters", a1111)

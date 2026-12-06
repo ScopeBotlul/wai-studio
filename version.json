@@ -1,17 +1,9 @@
 {
-  "version": "1.0.6",
+  "version": "1.0.7",
   "name": "WAI Studio",
   "changes": [
-    "Übersichtlichere Oberfläche: Größe, Anzahl und Seed stehen rechts unter „Generieren“",
-    "Prompt zeigt nur die 5 wichtigsten Felder (+ weitere aufklappbar); Knopfleiste in einer Zeile mit „Leeren“",
-    "Zugeklappte Abschnitte zeigen, was aktiv ist (z. B. „Hires-Fix · aktiv“, „ControlNet · Pose · Bild ✓“)",
-    "Kopfzeile: Modell und Lade-Status in einem Element; Warteschlange nur wenn etwas wartet",
-    "Bereiche: Hilfe als ⓘ, Vorlagen nur wenn aktiv, „Gemeinsam“ heißt jetzt „Szene überall“",
-    "ControlNet-Einstellungen erst sichtbar, wenn ControlNet an ist; Pose-Editor direkt erreichbar",
-    "Bild → Bild: Masken-Weichzeichnung nur bei Inpainting/Outpainting",
-    "LoRA trainieren: geführte Schritte 1-2-3, Start erst mit Datensatz und mind. 3 Bildern",
-    "Update-Center: nur neueste/installierte Versionen, ältere aufklappbar; Download-Liste aufgeräumt",
-    "Galerie: Filter hinter „⚲ Filter“, neuer Schalter „👁 Unscharf“",
-    "Einstellungen neu angeordnet; gespeicherter API-Key wird als „✓ Key gespeichert“ angezeigt"
+    "VAE-Auswahl in den Einstellungen: SDXL fp16-fix, „im Modell enthalten“ oder eigene Dateien aus models/vae (auch ComfyUI/models/vae)",
+    "VAE-Wechsel ohne Neuladen des Modells; eigene VAEs dekodieren in voller Genauigkeit (keine schwarzen Bilder)",
+    "Verwendeter VAE steht in den Bild-Infos"
   ]
 }

@@ -8,7 +8,7 @@ import struct
 from functools import lru_cache
 from pathlib import Path
 
-from .config import CHECKPOINT_DIR, LORA_DIR, load_config
+from .config import CHECKPOINT_DIR, LORA_DIR, VAE_DIR, load_config
 
 PREVIEW_SUFFIXES = (".preview.jpg", ".preview.png", ".preview.jpeg", ".preview.webp", ".png", ".jpg", ".jpeg", ".webp")
 
@@ -24,6 +24,56 @@ def _dirs(own: Path, key: str) -> list[Path]:
 
 def checkpoint_dirs() -> list[Path]:
     return _dirs(CHECKPOINT_DIR, "extra_checkpoint_dirs")
+
+
+def vae_dirs() -> list[Path]:
+    """models/vae plus der „vae“-Ordner neben eingebundenen Checkpoint-Ordnern (z. B. ComfyUI/models/vae)."""
+    out = [VAE_DIR]
+    for d in checkpoint_dirs()[1:]:
+        v = d.parent / "vae"
+        if v.is_dir() and v.resolve() not in [x.resolve() for x in out]:
+            out.append(v)
+    return out
+
+
+def _vae_latent_channels(path: Path) -> int | None:
+    """Kanäle des VAE-Latents aus dem Header: 4 = SD/SDXL, 16 = Flux/SD3 u. a. (passt nicht)."""
+    try:
+        with open(path, "rb") as f:
+            n = struct.unpack("<Q", f.read(8))[0]
+            if n > 50_000_000:
+                return None
+            h = json.loads(f.read(n))
+    except Exception:
+        return None
+    for k in ("decoder.conv_in.weight", "first_stage_model.decoder.conv_in.weight", "vae.decoder.conv_in.weight"):
+        if k in h:
+            return h[k]["shape"][1]
+    return None
+
+
+def list_vaes() -> list[dict]:
+    out, seen = [], set()
+    for d in vae_dirs():
+        for p in sorted(d.glob("*.safetensors"), key=lambda x: x.name.lower()):
+            if p.name in seen:
+                continue
+            ch = _vae_latent_channels(p)
+            if ch != 4:
+                continue  # kein VAE oder andere Architektur (Flux, SD3, Wan …)
+            seen.add(p.name)
+            n = p.name.lower()
+            out.append({"name": p.name, "external": d != VAE_DIR, "size_mb": round(p.stat().st_size / 1e6),
+                        "sd15": bool(re.search(r"sd-?1|v1-5|vae-ft-|kl-f8|orangemix|anything", n))})
+    return out
+
+
+def find_vae(name: str) -> Path | None:
+    for d in vae_dirs():
+        p = d / name
+        if p.is_file():
+            return p
+    return None
 
 
 def lora_dirs() -> list[Path]:

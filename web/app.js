@@ -1746,7 +1746,13 @@ const SET = {
     $('#set-login').onclick = () => this.login();
     $('#set-logout').onclick = async () => { await post('/api/civitai/logout'); toast('Abgemeldet'); this.load(); };
     $('#set-save').onclick = $('#set-save2').onclick = () => this.save();
-    ['set-nsfw', 'set-blur', 'set-noobai', 'set-lowvram', 'set-vaefix'].forEach(i => $('#' + i).onchange = () => this.save(true));
+    ['set-nsfw', 'set-blur', 'set-noobai', 'set-lowvram'].forEach(i => $('#' + i).onchange = () => this.save(true));
+    $('#set-vae').onchange = async () => {
+      const v = $('#set-vae').value;
+      CONFIG = await post('/api/config', { vae: v, vae_fp16_fix: v === 'fp16fix' });
+      toast(`VAE: ${$('#set-vae').selectedOptions[0].textContent} – gilt ab dem nächsten Bild`, 'ok');
+      this.vaes();
+    };
     $('#set-base').oninput = () => $('#key-link').href = $('#set-base').value.replace(/\/$/, '') + '/user/account';
     $('#fold-add').onclick = () => this.addFolder($('#fold-path').value, $('#fold-kind').value);
     $('#fold-detect').onclick = () => this.detect();
@@ -1758,7 +1764,7 @@ const SET = {
     $('#set-base').value = CONFIG.civitai_base_url; $('#set-base').oninput();
     $('#set-nsfw').checked = CONFIG.show_nsfw; $('#set-blur').checked = CONFIG.blur_nsfw;
     $('#set-noobai').checked = CONFIG.include_noobai; $('#set-lowvram').checked = CONFIG.low_vram;
-    $('#set-vaefix').checked = CONFIG.vae_fp16_fix;
+    this.vaes();
     $('#set-pos').value = CONFIG.default_positive; $('#set-neg').value = CONFIG.default_negative;
     $('#set-appurl').value = CONFIG.app_update_url || '';
     $('#set-repo').value = CONFIG.github_repo || '';
@@ -1802,6 +1808,19 @@ const SET = {
       $$('[data-add]', el).forEach(b => b.onclick = async () => { await this.addFolder(b.dataset.add); this.detect(); });
     } catch (e) { el.innerHTML = ''; toast(e.message, 'err'); }
   },
+  /* VAE-Auswahl: fp16-fix, im Modell enthalten oder Dateien aus models/vae (bzw. ComfyUI/models/vae). */
+  async vaes() {
+    let r; try { r = await api('/api/vaes'); } catch { return; }
+    const sel = $('#set-vae');
+    sel.innerHTML = `<option value="fp16fix">SDXL fp16-fix – schnell (Standard)</option>
+      <option value="builtin">Im Modell enthalten</option>`
+      + r.items.map(v => `<option value="${esc(v.name)}">${esc(v.name.replace(/\.safetensors$/, ''))}${v.external ? ' ↗' : ''}${v.sd15 ? ' (SD 1.5? passt evtl. nicht)' : ''}</option>`).join('');
+    sel.value = r.current;
+    if (sel.value !== r.current) sel.value = 'fp16fix';  // gewählte Datei gibt es nicht mehr
+    $('#set-vae-hint').innerHTML = (r.items.length ? '' : `Eigene VAE-Dateien (.safetensors) in <code>${esc(r.dir)}</code> legen – sie erscheinen dann hier. `)
+      + 'Datei-VAEs dekodieren in voller Genauigkeit (etwas langsamer, keine schwarzen Bilder).'
+      + (r.active ? ` · Gerade geladen: <b>${esc(r.active)}</b>` : '');
+  },
   async login() {
     try {
       const me = await post('/api/civitai/login', { api_key: $('#set-key').value, base_url: $('#set-base').value });
@@ -1813,7 +1832,7 @@ const SET = {
   async save(quiet) {
     CONFIG = await post('/api/config', {
       show_nsfw: $('#set-nsfw').checked, blur_nsfw: $('#set-blur').checked, include_noobai: $('#set-noobai').checked,
-      low_vram: $('#set-lowvram').checked, vae_fp16_fix: $('#set-vaefix').checked,
+      low_vram: $('#set-lowvram').checked,
       default_positive: $('#set-pos').value, default_negative: $('#set-neg').value, app_update_url: $('#set-appurl').value.trim(), github_repo: $('#set-repo').value.trim(),
     });
     OPTIONS.default_positive = CONFIG.default_positive; OPTIONS.default_negative = CONFIG.default_negative;
