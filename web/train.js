@@ -13,7 +13,12 @@ const TRAIN = (() => {
         <div class="hint">Bring dem Modell eine eigene Figur oder einen Stil bei. <b>15–40 Bilder</b> mit verschiedenen Posen, Blickwinkeln und Hintergründen
           funktionieren am besten. Die Tags werden automatisch erkannt (Tagger) und lassen sich pro Bild bearbeiten.
           Dauer: je nach Schritten ca. 20–60 Minuten, die Grafikkarte ist währenddessen belegt.</div>
-        <div class="row wrap" style="margin-top:10px">
+        <ol class="tr-flow" id="tr-flow">
+          <li data-s="1">Datensatz anlegen</li><li data-s="2">Bilder hinzufügen <span class="hint">(15–40)</span></li><li data-s="3">Training starten</li></ol>
+        <div class="tr-empty hidden" id="tr-empty">
+          <div>Noch kein Datensatz. Ein Datensatz ist eine Sammlung von Bildern einer Figur oder eines Stils – daraus wird die LoRA.</div>
+          <button class="btn primary" id="tr-new0">＋ Ersten Datensatz anlegen</button></div>
+        <div class="row wrap" style="margin-top:10px" id="tr-setrow">
           <select id="tr-set" style="flex:1"></select>
           <button class="btn small" id="tr-new">＋ Neuer Datensatz</button>
           <button class="btn small danger" id="tr-del" title="Datensatz löschen (die fertige LoRA bleibt)">Löschen</button>
@@ -42,8 +47,9 @@ const TRAIN = (() => {
         <label>Auflösung <select id="tr-res"><option value="1024" selected>1024 (empfohlen)</option><option value="768">768 (schneller, weniger Speicher)</option></select></label>
         <label class="chk"><input type="checkbox" id="tr-flip"> Bilder zusätzlich gespiegelt lernen <span class="hint">(gut für Stile; bei asymmetrischen Figuren aus)</span></label>
         <div class="hint" id="tr-model"></div>
-        <div class="row" style="margin-top:12px"><button class="btn primary big" id="tr-go">Training starten</button>
+        <div class="row" style="margin-top:12px"><button class="btn primary big" id="tr-go" disabled>Training starten</button>
           <button class="btn big stop" id="tr-stop" disabled>■ Abbrechen</button></div>
+        <div class="hint" id="tr-why"></div>
         <div class="progress"><div id="tr-bar"></div></div>
         <div class="hint" id="tr-msg"></div>
         <div id="tr-done"></div>
@@ -53,7 +59,7 @@ const TRAIN = (() => {
 
   async function init() {
     $('#tab-train').innerHTML = html();
-    $('#tr-new').onclick = newSet;
+    $('#tr-new').onclick = $('#tr-new0').onclick = newSet;
     $('#tr-del').onclick = delSet;
     $('#tr-set').onchange = () => open($('#tr-set').value);
     $('#tr-add').onclick = () => $('#tr-files').click();
@@ -86,6 +92,18 @@ const TRAIN = (() => {
       : '<option value="">– noch kein Datensatz –</option>';
     const name = select || cur?.name || sets[0]?.name;
     if (name) { $('#tr-set').value = name; await open(name); } else { cur = null; $('#tr-body').classList.add('hidden'); }
+    flow();
+  }
+
+  /* Geführte Schritte ①②③: was ist erledigt, was kommt als Nächstes? „Training starten“ erst, wenn es Sinn ergibt. */
+  function flow() {
+    const n = cur?.images?.length || 0, step = !cur ? 1 : n < 3 ? 2 : 3;
+    $$('#tr-flow li').forEach(li => { const s = +li.dataset.s; li.className = s < step ? 'done' : s === step ? 'cur' : ''; });
+    $('#tr-empty').classList.toggle('hidden', !!cur);
+    $('#tr-setrow').classList.toggle('hidden', !cur);
+    $('#tr-side').classList.toggle('dim', !cur);
+    if (!job) $('#tr-go').disabled = step < 3;
+    $('#tr-why').textContent = job ? '' : !cur ? 'Erst einen Datensatz anlegen.' : n < 3 ? `Noch ${3 - n} Bild${3 - n > 1 ? 'er' : ''} nötig (mindestens 3, besser 15–40).` : '';
   }
 
   async function open(name) {
@@ -122,6 +140,8 @@ const TRAIN = (() => {
       $('[data-a=rm]', el).onclick = async () => { await del(`/api/train/image?name=${encodeURIComponent(cur.name)}&file=${encodeURIComponent(f)}`); cur.images = cur.images.filter(x => x.file !== f); el.remove(); };
       $('[data-a=tag]', el).onclick = async () => { cur = await post('/api/train/caption', { name: cur.name, file: f, auto: true }); draw(); };
     });
+    $$('#tr-imgs [data-a=rm]').forEach(b => b.addEventListener('click', () => setTimeout(flow, 50)));
+    flow();
   }
 
   async function newSet() {
@@ -198,7 +218,7 @@ const TRAIN = (() => {
       busyMsg(s.message || '');
     });
     job = null;
-    $('#tr-go').disabled = false; $('#tr-stop').disabled = true; $('#tr-bar').style.width = '0%';
+    $('#tr-stop').disabled = true; $('#tr-bar').style.width = '0%'; flow();
     if (j.status === 'fehler') { busyMsg('Fehler: ' + j.error); return toast(j.error, 'err'); }
     if (j.status === 'abgebrochen') return busyMsg('Abgebrochen – es wurde keine LoRA gespeichert.');
     const lora = (j.images.find(x => x.lora) || {}).lora;

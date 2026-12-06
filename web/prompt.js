@@ -71,13 +71,20 @@ const PromptUI = (() => {
   const join = (fields, keys = KEYS) => keys.map(k => (fields[k] || '').trim().replace(/^,|,$/g, '').trim()).filter(Boolean).join(', ');
 
   // ------------------------------------------------------------ Felder im DOM
-  function fieldsHTML(id, keys = KEYS) {
-    return `<div class="pgrid" id="${id}-pgrid">${keys.map(k => {
+  // Kompakt-Ansicht: diese Felder immer, die übrigen nur wenn gefüllt oder „weitere Felder“ aufgeklappt
+  const MAIN = ['charakter', 'aussehen', 'kleidung', 'pose', 'ort'];
+  function fieldsHTML(id, keys = KEYS, compact = false) {
+    const extra = compact ? keys.filter(k => !MAIN.includes(k)) : [];
+    const open = localStorage.getItem('wai-pfields-all') === '1';
+    return `<div class="pgrid ${compact && !open ? 'compact' : ''}" id="${id}-pgrid">${keys.map(k => {
       const c = CATS.find(x => x.k === k);
-      return `<label class="pfield"><span>${c.label}</span><textarea rows="1" data-k="${k}" id="${id}-f-${k}" placeholder="${esc(c.ph)}"></textarea></label>`;
-    }).join('')}</div>`;
+      return `<label class="pfield ${extra.includes(k) ? 'extra' : ''}"><span>${c.label}</span><textarea rows="1" data-k="${k}" id="${id}-f-${k}" placeholder="${esc(c.ph)}"></textarea></label>`;
+    }).join('')}${extra.length ? `<button type="button" class="pmore" id="${id}-pmore" title="Ausdruck, Bildausschnitt, Licht, Stil, Sonstiges">${open ? '− weniger Felder' : `+ ${extra.length} weitere Felder`}</button>` : ''}</div>`;
   }
-  function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(160, ta.scrollHeight + 2) + 'px'; }
+  function autoGrow(ta) {
+    ta.style.height = 'auto'; ta.style.height = Math.min(160, ta.scrollHeight + 2) + 'px';
+    ta.closest('.pfield')?.classList.toggle('filled', !!ta.value.trim());
+  }
   function bindFields(id, onChange) {
     $$(`#${id}-pgrid textarea`).forEach(ta => {
       ta.addEventListener('input', () => { autoGrow(ta); onChange && onChange(); });
@@ -96,13 +103,13 @@ const PromptUI = (() => {
 
   // ------------------------------------------------------------ Panel mit Modus-Umschalter (Prompt-Studios)
   function panelHTML(id) {
-    return `<div class="prow"><b>Prompt</b>
-        <div class="seg mini" id="${id}-pmode"><button data-m="struct" class="active">Strukturiert</button><button data-m="free">Freitext</button></div>
+    return `<div class="prow ptools">
+        <div class="seg mini" id="${id}-pmode" title="Felder: Tags nach Kategorien sortiert · Freitext: alles in einem Feld"><button data-m="struct" class="active">Felder</button><button data-m="free">Freitext</button></div>
         <button class="btn small" id="${id}-psort" title="Tags automatisch den Kategorien zuordnen">⇅ Sortieren</button>
         <button class="btn small" data-char="${id}" title="Charakter-Bibliothek: Figur einsetzen oder speichern">👤 Charakter</button>
         <button class="btn small" data-de="${id}" title="Auf Deutsch beschreiben und als Tags einfügen">🇩🇪 → Tags</button>
-        <button class="btn small" id="${id}-pclear" title="Alle Felder leeren">✕</button></div>
-      ${fieldsHTML(id)}
+        <button class="btn small ghost" id="${id}-pclear" title="Alle Prompt-Felder leeren">Leeren</button></div>
+      ${fieldsHTML(id, KEYS, true)}
       <textarea id="${id}-prompt" rows="5" class="hidden" placeholder="1girl, solo, long silver hair, school uniform, cherry blossoms, smile"></textarea>
       <div class="hint">Tippen zeigt passende Tags – auch auf Deutsch („rote Ha…“) · ↑↓ + Enter · Gewichtung (tag:1.2) · Wildcards {rot|blau}</div>`;
   }
@@ -117,6 +124,12 @@ const PromptUI = (() => {
   }
   function bindPanel(id) {
     bindFields(id);
+    const more = $(`#${id}-pmore`);
+    if (more) more.onclick = () => {
+      const g = $(`#${id}-pgrid`), open = g.classList.toggle('compact') === false;
+      localStorage.setItem('wai-pfields-all', open ? '1' : '0');
+      more.textContent = open ? '− weniger Felder' : `+ ${$$(`#${id}-pgrid .pfield.extra`).length} weitere Felder`;
+    };
     $$(`#${id}-pmode button`).forEach(b => b.onclick = () => setMode(id, b.dataset.m));
     $(`#${id}-psort`).onclick = () => {
       const text = get(id);

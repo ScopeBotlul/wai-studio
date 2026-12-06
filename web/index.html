@@ -10,11 +10,13 @@
 <body>
 <header class="topbar">
   <div class="brand">WAI <span>Studio</span></div>
-  <select id="ckpt-select" title="Aktives Modell (Checkpoint)"></select>
+  <div class="model-box" id="model-box">
+    <select id="ckpt-select" title="Aktives Modell (Checkpoint)"></select>
+    <span class="mstate" id="st-model" title="Ist das Modell im Grafikspeicher?">–</span>
+  </div>
   <div class="status" id="status">
-    <span class="pill" id="st-model">Modell: –</span>
     <span class="pill" id="st-gpu">GPU: –</span>
-    <span class="pill" id="st-queue">Warteschlange: 0</span>
+    <span class="pill busy hidden" id="st-queue">Warteschlange: 0</span>
     <span class="pill" id="st-civitai">Civitai: nicht angemeldet</span>
   </div>
 </header>
@@ -163,14 +165,18 @@
       <input id="gal-q" placeholder="Suchen: Prompt-Tags, Seed, Dateiname …" data-noac>
       <select id="gal-col" title="Favoriten & Sammlungen"><option value="">Alle Bilder</option></select>
       <button class="btn small hidden" id="gal-colmenu" title="Sammlung umbenennen / löschen">⚙</button>
+      <button class="btn small" id="gal-filt" title="Nach LoRA, Datum und Reihenfolge filtern">⚲ Filter <b class="fcount hidden" id="gal-fn"></b></button>
+      <button class="btn small hidden" id="gal-reset">Filter zurücksetzen</button>
+      <button class="btn small" id="gal-select" title="Mehrere Bilder auswählen (auch Strg/Shift+Klick)">☑ Auswählen</button>
+      <button class="btn small" id="gal-blur" title="Vorschaubilder unscharf anzeigen – Maus darüber zeigt das Bild (z. B. wenn jemand mitschaut)">👁 Unscharf</button>
+      <button class="btn small" id="gal-refresh" title="Aktualisieren">⟳</button>
+      <span class="hint" id="gal-count"></span>
+    </div>
+    <div class="browser-head gal-filters hidden" id="gal-filters">
       <select id="gal-lora" title="Nur Bilder mit dieser LoRA"><option value="">Alle LoRAs</option></select>
       <label class="date">von <input type="date" id="gal-from"></label>
       <label class="date">bis <input type="date" id="gal-to"></label>
       <select id="gal-sort"><option value="new">Neueste zuerst</option><option value="old">Älteste zuerst</option></select>
-      <button class="btn small hidden" id="gal-reset">Filter zurücksetzen</button>
-      <button class="btn small" id="gal-select" title="Mehrere Bilder auswählen (auch Strg/Shift+Klick)">☑ Auswählen</button>
-      <button class="btn small" id="gal-refresh" title="Aktualisieren">⟳</button>
-      <span class="hint" id="gal-count"></span>
     </div>
     <div class="selbar hidden" id="gal-selbar">
       <b id="gal-seln">0 ausgewählt</b>
@@ -238,6 +244,19 @@
         <div class="hint">Den API-Key erstellst du auf Civitai unter <a id="key-link" target="_blank">Konto → Einstellungen → API Keys</a>. Er wird nur lokal in <code>config.json</code> gespeichert.</div>
         <div class="row"><button class="btn primary" id="set-login">Anmelden</button><button class="btn" id="set-logout">Abmelden</button></div>
       </div>
+      <div class="card">
+        <h3>Inhalte & Kompatibilität</h3>
+        <label class="chk"><input type="checkbox" id="set-nsfw"> NSFW-Inhalte im LoRA-Browser anzeigen</label>
+        <label class="chk"><input type="checkbox" id="set-blur"> NSFW-Vorschaubilder unscharf (Klick zum Aufdecken)</label>
+        <label class="chk"><input type="checkbox" id="set-noobai"> Auch NoobAI-LoRAs zeigen (meist kompatibel)</label>
+        <div class="hint">Standard: Nur LoRAs mit Basismodell <b>Illustrious</b> – die Basis von WAI. Die Galerie hat einen eigenen Schalter „👁 Unscharf“.</div>
+      </div>
+      <div class="card">
+        <h3>Leistung</h3>
+        <label class="chk"><input type="checkbox" id="set-lowvram"> Wenig VRAM (Modell-Offloading, langsamer, ab ~6 GB)</label>
+        <label class="chk"><input type="checkbox" id="set-vaefix"> SDXL-VAE fp16-fix verwenden (schneller, gegen schwarze Bilder)</label>
+        <div class="hint">Änderungen wirken beim nächsten Modell-Laden.</div>
+      </div>
       <div class="card wide">
         <h3>Vorhandene Modell-Ordner einbinden <span class="hint">(ComfyUI, Forge, A1111 …)</span></h3>
         <div class="hint">Modelle, die du schon hast, müssen nicht doppelt heruntergeladen werden. Es werden nur WAI/SDXL-kompatible Checkpoints und LoRAs angezeigt – andere Architekturen (Flux, Anima, Z-Image, SD1.5 …) werden automatisch ausgeblendet.</div>
@@ -251,26 +270,17 @@
         <div id="fold-list"></div>
       </div>
       <div class="card">
-        <h3>Inhalte & Kompatibilität</h3>
-        <label class="chk"><input type="checkbox" id="set-nsfw"> NSFW-Inhalte im LoRA-Browser anzeigen</label>
-        <label class="chk"><input type="checkbox" id="set-blur"> NSFW-Vorschaubilder unscharf (Klick zum Aufdecken)</label>
-        <label class="chk"><input type="checkbox" id="set-noobai"> Auch NoobAI-LoRAs zeigen (meist kompatibel)</label>
-        <div class="hint">Standard: Nur LoRAs mit Basismodell <b>Illustrious</b> – die Basis von WAI.</div>
-      </div>
-      <div class="card">
-        <h3>Leistung</h3>
-        <label class="chk"><input type="checkbox" id="set-lowvram"> Wenig VRAM (Modell-Offloading, langsamer, ab ~6 GB)</label>
-        <label class="chk"><input type="checkbox" id="set-vaefix"> SDXL-VAE fp16-fix verwenden (schneller, gegen schwarze Bilder)</label>
-        <div class="hint">Änderungen wirken beim nächsten Modell-Laden.</div>
-      </div>
-      <div class="card">
         <h3>Standard-Prompts</h3>
         <label>Qualitäts-Tags (positiv) <textarea id="set-pos" rows="2"></textarea></label>
         <label>Negativ-Prompt <textarea id="set-neg" rows="3"></textarea></label>
-        <label>GitHub-Repository für Programm-Updates <input id="set-repo" placeholder="name/wai-studio" data-noac></label>
-        <div class="hint">Öffentliches Repository, aus dem das Update-Center neue Versionen lädt (Releases oder version.json im Hauptzweig).</div>
-        <label>Programm-Update-URL (version.json, alternativ) <input id="set-appurl" placeholder="optional"></label>
         <button class="btn primary" id="set-save">Speichern</button>
+      </div>
+      <div class="card">
+        <h3>Programm-Updates</h3>
+        <label>GitHub-Repository <input id="set-repo" placeholder="name/wai-studio" data-noac></label>
+        <div class="hint">Öffentliches Repository, aus dem das Update-Center neue Versionen lädt (Releases oder version.json im Hauptzweig).</div>
+        <label>Update-URL (version.json, alternativ) <input id="set-appurl" placeholder="optional"></label>
+        <button class="btn primary" id="set-save2">Speichern</button>
       </div>
     </div>
   </section>

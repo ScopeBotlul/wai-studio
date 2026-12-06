@@ -1,9 +1,17 @@
 {
-  "version": "1.0.5",
+  "version": "1.0.6",
   "name": "WAI Studio",
   "changes": [
-    "LoRA „wirkt in“: Beim Wählen eines Bereichs wandern Trigger und Aussehen der Figur automatisch dorthin – bei „ganzem Bild“ zurück in den Hauptprompt",
-    "Bereich löschen: seine Tags gehen nicht mehr verloren, sondern zurück in den Hauptprompt; LoRA-Zuordnungen rücken richtig nach",
-    "Personenzahl (1girl / 2girls / 1boy, 1girl) passt sich auch beim Entfernen von LoRAs und Bereichen an"
+    "Übersichtlichere Oberfläche: Größe, Anzahl und Seed stehen rechts unter „Generieren“",
+    "Prompt zeigt nur die 5 wichtigsten Felder (+ weitere aufklappbar); Knopfleiste in einer Zeile mit „Leeren“",
+    "Zugeklappte Abschnitte zeigen, was aktiv ist (z. B. „Hires-Fix · aktiv“, „ControlNet · Pose · Bild ✓“)",
+    "Kopfzeile: Modell und Lade-Status in einem Element; Warteschlange nur wenn etwas wartet",
+    "Bereiche: Hilfe als ⓘ, Vorlagen nur wenn aktiv, „Gemeinsam“ heißt jetzt „Szene überall“",
+    "ControlNet-Einstellungen erst sichtbar, wenn ControlNet an ist; Pose-Editor direkt erreichbar",
+    "Bild → Bild: Masken-Weichzeichnung nur bei Inpainting/Outpainting",
+    "LoRA trainieren: geführte Schritte 1-2-3, Start erst mit Datensatz und mind. 3 Bildern",
+    "Update-Center: nur neueste/installierte Versionen, ältere aufklappbar; Download-Liste aufgeräumt",
+    "Galerie: Filter hinter „⚲ Filter“, neuer Schalter „👁 Unscharf“",
+    "Einstellungen neu angeordnet; gespeicherter API-Key wird als „✓ Key gespeichert“ angezeigt"
   ]
 }

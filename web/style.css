@@ -409,3 +409,55 @@ label.date input { padding: 4px 6px; }
 
 /* Schalter Nur Charaktere */
 .chk.sw { white-space: nowrap; align-self: center; }
+
+/* ================= UI-Überarbeitung (1.0.6) ================= */
+/* Kopfzeile: Modell + Lade-Status als ein Element */
+.model-box { display: flex; align-items: center; gap: 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 20px; padding: 2px 10px 2px 2px; }
+.model-box #ckpt-select { border: 0; background: transparent; border-radius: 18px; }
+.model-box .mstate { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.model-box.ok { border-color: #2c5b48; } .model-box.ok .mstate { color: var(--ok); }
+.model-box.busy { border-color: #5f4a20; } .model-box.busy .mstate { color: var(--warn); }
+
+/* Prompt: kompakte Felder */
+.pgrid.compact .pfield.extra:not(.filled) { display: none; }
+.pmore { all: unset; cursor: pointer; align-self: end; justify-self: start; font-size: 12px; color: var(--accent); padding: 8px 4px; }
+.pmore:hover { text-decoration: underline; }
+.btn.ghost { background: transparent; }
+
+/* Abschnitte: Zustand in der Überschrift */
+.sum-state { font-weight: 400; font-size: 12px; color: var(--muted); margin-left: 4px; }
+.sum-state.on { color: var(--accent2); }
+.info { font-size: 12px; color: var(--accent); cursor: help; margin-left: auto; }
+
+/* Schnelleinstellungen rechts unter „Generieren“ */
+.quickset { margin: 10px 0 4px; display: flex; flex-direction: column; gap: 8px; }
+.quickset .sizes { margin: 0; }
+.qs-row { gap: 8px; align-items: end; }
+.qs-row label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; margin: 0; }
+.qs-row input[type=number] { width: 82px; }
+.small-chk { font-size: 12px; color: var(--muted); }
+
+/* Training: geführte Schritte */
+.tr-flow { display: flex; gap: 6px; list-style: none; padding: 0; margin: 12px 0 4px; counter-reset: s; flex-wrap: wrap; }
+.tr-flow li { counter-increment: s; padding: 6px 12px; border-radius: 20px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.tr-flow li::before { content: counter(s) ". "; font-weight: 700; }
+.tr-flow li.cur { border-color: var(--accent); color: var(--text); background: #7c6cff22; }
+.tr-flow li.done { color: var(--ok); border-color: #2c5b48; }
+.tr-flow li.done::before { content: "✓ "; }
+.tr-empty { margin-top: 14px; padding: 22px; border: 1px dashed var(--line); border-radius: var(--r); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; color: var(--muted); }
+#tr-side.dim { opacity: .55; }
+
+/* Update-Center / Downloads: ältere Einträge aufklappbar */
+details.older { background: transparent; border: 0; padding: 6px 0 0; }
+details.older > summary { font-weight: 400; font-size: 12px; color: var(--accent); }
+
+/* Galerie: Filterzeile + Unscharf */
+.gal-filters { margin-top: -4px; }
+.fcount { background: var(--accent); color: #fff; border-radius: 8px; padding: 0 5px; font-size: 10px; margin-left: 3px; }
+.btn.active { border-color: var(--accent); color: var(--accent); }
+.gallery-grid.blurred .gitem img { filter: blur(16px); transition: filter .15s; }
+.gallery-grid.blurred .gitem:hover img { filter: none; }
+.prow.ptools { flex-wrap: nowrap; gap: 4px; }
+.prow.ptools .seg { flex-wrap: nowrap; flex-shrink: 0; }
+.prow.ptools .btn.small { padding: 5px 7px; white-space: nowrap; }
+.prow.ptools .seg.mini button { padding: 3px 7px; white-space: nowrap; }

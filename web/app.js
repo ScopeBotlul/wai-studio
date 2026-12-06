@@ -126,31 +126,32 @@ function genPanelHTML(id, i2i = false) {
     <div class="lora-chips" id="${id}-loras"></div>
   </div>
   ${i2i ? '' : Regions.html(id)}
-  <details open><summary>Sampler, Größe & Seed</summary>
+  <!-- Größe, Anzahl, Seed: wandern beim Start nach rechts unter den Generieren-Knopf (initOutput) -->
+  <div class="quickset" id="${id}-quickset">
+    <div class="sizes" id="${id}-sizes">${sizes}</div>
+    <div class="row wrap qs-row">
+      <label>Breite <input type="number" id="${id}-width" value="832" step="64" min="512" max="2048"></label>
+      <button class="btn small" id="${id}-swap" title="Hoch ↔ Quer tauschen">⇄</button>
+      <label>Höhe <input type="number" id="${id}-height" value="1216" step="64" min="512" max="2048"></label>
+      <label>Anzahl <input type="number" id="${id}-batch" value="1" min="1" max="16" style="width:58px"></label>
+      <label>Seed <input type="number" id="${id}-seed" value="-1" style="width:120px" title="-1 = jedes Mal zufällig"></label>
+      <button class="btn small" id="${id}-dice" title="Seed auf Zufall (-1) stellen">🎲 Zufall</button>
+      <button class="btn small" id="${id}-recycle" title="Seed des letzten Bildes wiederverwenden">♻ Letzter</button>
+    </div>
+  </div>
+  <details data-sum="sampler"><summary>Sampler & Schritte <span class="sum-state" id="${id}-sum-sampler"></span></summary>
     <label>Sampler <select id="${id}-sampler">${samplers}</select></label>
     ${slider(id + '-steps', 'Schritte', 5, 80, 1, 28)}
     ${slider(id + '-cfg', 'CFG-Skala', 1, 15, 0.5, 6)}
-    <div class="sizes" id="${id}-sizes">${sizes}</div>
-    <div class="row">
-      <label>Breite <input type="number" id="${id}-width" value="832" step="64" min="512" max="2048"></label>
-      <label>Höhe <input type="number" id="${id}-height" value="1216" step="64" min="512" max="2048"></label>
-      <button class="btn small" id="${id}-swap" title="Tauschen">⇅</button>
-    </div>
-    <div class="row">
-      <label>Seed <input type="number" id="${id}-seed" value="-1" style="width:140px"></label>
-      <button class="btn small" id="${id}-dice" title="Zufall">🎲</button>
-      <button class="btn small" id="${id}-recycle" title="Letzten Seed verwenden">♻</button>
-      <label>Anzahl <input type="number" id="${id}-batch" value="1" min="1" max="16" style="width:60px"></label>
-    </div>
   </details>
   ${i2i ? '' : `
-  <details><summary>Hires-Fix (Hochskalieren + Details)</summary>
+  <details data-sum="hires"><summary>Hires-Fix (Hochskalieren + Details) <span class="sum-state" id="${id}-sum-hires"></span></summary>
     <label class="chk"><input type="checkbox" id="${id}-hires"> Aktivieren</label>
     ${slider(id + '-hscale', 'Faktor', 1.1, 2.5, 0.05, 1.5)}
     ${slider(id + '-hden', 'Denoise', 0.1, 0.8, 0.05, 0.4)}
     ${slider(id + '-hsteps', 'Schritte', 5, 50, 1, 15)}
   </details>`}
-  <details><summary>IP-Adapter (Referenzbild für Stil/Charakter)</summary>
+  <details data-sum="ip"><summary>IP-Adapter (Referenzbild für Stil/Charakter) <span class="sum-state" id="${id}-sum-ip"></span></summary>
     <div class="row wrap"><input type="file" id="${id}-ip-file" accept="image/*" multiple hidden>
       <button class="btn small" id="${id}-ip-add">+ Referenzbild</button>
       <select id="${id}-ip-variant">${ips}</select></div>
@@ -159,10 +160,12 @@ function genPanelHTML(id, i2i = false) {
     <div class="hint">Empfohlen 0,3–0,45 – höhere Werte übersättigen bei Anime-Modellen. Erster Einsatz lädt ~3,5 GB.</div>
   </details>
   ${i2i ? '' : `
-  <details><summary>ControlNet (Pose, Skizze, Kanten, Tiefe)</summary>
+  <details data-sum="cn"><summary>ControlNet (Pose, Skizze, Kanten, Tiefe) <span class="sum-state" id="${id}-sum-cn"></span></summary>
     <div class="row wrap">
       <select id="${id}-cn-type"><option value="">Aus</option>${cns}</select>
-      <select id="${id}-cn-pre">
+      <button class="btn small" id="${id}-cn-pose0" title="Pose als Strichmännchen zusammenstellen – schaltet ControlNet „Pose“ ein">🕺 Pose-Editor</button></div>
+    <div class="cn-body" id="${id}-cn-body">
+    <div class="row wrap"><select id="${id}-cn-pre">
         <option value="none">Bild direkt verwenden</option><option value="canny">Kanten erkennen (Canny)</option>
         <option value="invert">Invertieren (schwarze Linien → weiß)</option><option value="depth">Tiefenkarte berechnen</option>
       </select></div>
@@ -176,6 +179,7 @@ function genPanelHTML(id, i2i = false) {
     ${slider(id + '-cn-start', 'Start', 0, 1, 0.05, 0)}
     ${slider(id + '-cn-end', 'Ende', 0, 1, 0.05, 1)}
     <div class="hint">Skizze: Lineart (weiß auf schwarz) · Pose: OpenPose-Strichmännchen – am einfachsten mit dem 🕺 Pose-Editor · erster Einsatz lädt ~2,5–5 GB.</div>
+    </div>
   </details>`}`;
 }
 
@@ -199,6 +203,8 @@ function initGenPanel(id, container, i2i = false) {
   $('#' + id + '-recycle').onclick = () => $('#' + id + '-seed').value = GEN[id].lastSeed;
   $('#' + id + '-lora-add').onclick = () => openLoraPicker(l => addLora(id, l));
   renderLoraChips(id);
+  container.addEventListener('input', () => updateSums(id));
+  container.addEventListener('change', () => updateSums(id));
 
   // IP-Adapter
   $('#' + id + '-ip-add').onclick = () => $('#' + id + '-ip-file').click();
@@ -210,13 +216,17 @@ function initGenPanel(id, container, i2i = false) {
   if (!i2i) {
     $('#' + id + '-cn-add').onclick = () => $('#' + id + '-cn-file').click();
     $('#' + id + '-cn-file').onchange = async e => {
-      if (e.target.files[0]) { GEN[id].cn = await shrinkDataURL(await fileToDataURL(e.target.files[0]), 1536); GEN[id].pose = null; renderCN(id); }
-      if (!$('#' + id + '-cn-type').value) $('#' + id + '-cn-type').value = 'canny';
+      if (e.target.files[0]) {
+        GEN[id].cn = await shrinkDataURL(await fileToDataURL(e.target.files[0]), 1536); GEN[id].pose = null;
+        if (!$('#' + id + '-cn-type').value) $('#' + id + '-cn-type').value = 'canny';
+        renderCN(id);
+      }
       e.target.value = '';
     };
     Regions.init(id);
     $('#' + id + '-cn-clear').onclick = () => { GEN[id].cn = null; GEN[id].pose = null; renderCN(id); };
-    $('#' + id + '-cn-pose').onclick = () => PoseEditor.open(id);
+    $('#' + id + '-cn-pose').onclick = $('#' + id + '-cn-pose0').onclick = () => PoseEditor.open(id);
+    $('#' + id + '-cn-type').addEventListener('change', () => renderCN(id));
     $('#' + id + '-cn-prev').onclick = async () => {
       if (!GEN[id].cn) return toast('Erst ein Steuerbild wählen.', 'err');
       try {
@@ -224,17 +234,34 @@ function initGenPanel(id, container, i2i = false) {
         modal(`<h3>ControlNet-Vorschau</h3><img src="${r.image}" style="max-width:100%">`);
       } catch (e) { toast(e.message, 'err'); }
     };
+    renderCN(id);
   }
+  updateSums(id);
 }
 
 function renderIP(id) {
   $('#' + id + '-ip-list').innerHTML = GEN[id].ip.map((s, i) => `<img src="${s}" title="Klicken zum Entfernen" data-i="${i}">`).join('');
   $$('#' + id + '-ip-list img').forEach(im => im.onclick = () => { GEN[id].ip.splice(+im.dataset.i, 1); renderIP(id); });
   document.dispatchEvent(new CustomEvent('ip-changed', { detail: id }));
+  updateSums(id);
 }
 function renderCN(id) {
   $('#' + id + '-cn-img').innerHTML = GEN[id].cn ? `<img src="${GEN[id].cn}" ${GEN[id].pose ? 'title="Klicken: Pose bearbeiten" style="cursor:pointer"' : ''}>` : '';
   const im = $('#' + id + '-cn-img img'); if (im && GEN[id].pose) im.onclick = () => PoseEditor.open(id);
+  // Einstellungen erst zeigen, wenn ControlNet an ist oder ein Steuerbild da ist
+  const body = $('#' + id + '-cn-body');
+  if (body) body.classList.toggle('hidden', !$('#' + id + '-cn-type').value && !GEN[id].cn);
+  updateSums(id);
+}
+
+/* Zugeklappte Abschnitte zeigen in der Überschrift, was darin aktiv ist. */
+function updateSums(id) {
+  const set = (k, text, on = !!text) => { const el = $(`#${id}-sum-${k}`); if (el) { el.textContent = text ? '· ' + text : ''; el.classList.toggle('on', on); } };
+  if ($(`#${id}-sampler`)) set('sampler', `${$(`#${id}-sampler`).value} · ${num(id + '-steps')} Schritte · CFG ${num(id + '-cfg')}`, false);
+  if ($(`#${id}-hires`)) set('hires', $(`#${id}-hires`).checked ? `aktiv · ×${num(id + '-hscale')}` : '');
+  if (GEN[id]) set('ip', GEN[id].ip.length ? `${GEN[id].ip.length} Bild${GEN[id].ip.length > 1 ? 'er' : ''} · Stärke ${num(id + '-ip-scale')}` : '');
+  const ct = $(`#${id}-cn-type`);
+  if (ct) set('cn', ct.value ? `${ct.selectedOptions[0].textContent.split(/[(–-]/)[0].trim()} · ${GEN[id].cn ? 'Bild ✓' : 'Steuerbild fehlt'}` : '');
 }
 
 /* Passt eine LoRA zum aktiven Checkpoint? WAI und NoobAI basieren beide auf Illustrious –
@@ -521,6 +548,7 @@ async function applyParams(id, p, { size = true, seed = true } = {}) {
     $('#' + id + '-hires').checked = true;
     setNum(id + '-hscale', p.hires.scale); setNum(id + '-hden', p.hires.denoise); setNum(id + '-hsteps', p.hires.steps);
   }
+  updateSums(id);
 }
 
 // ============================================================ Ausgabe & Jobs
@@ -530,7 +558,8 @@ function outputHTML(id) {
   return `<div class="out-card">
     <div class="go-row"><button class="btn primary big" id="${id}-go">Generieren <span style="opacity:.6;font-weight:400">· Strg+Enter</span></button>
       <button class="btn big stop" id="${id}-stop" disabled title="Laufende Generierung abbrechen">■ Abbrechen</button></div>
-    <div class="row"><label class="chk"><input type="checkbox" id="${id}-loop"> Endlos generieren</label>
+    <div id="${id}-qs-slot"></div>
+    <div class="row"><label class="chk small-chk" title="Nach jedem Bild sofort das nächste generieren, bis „Abbrechen“"><input type="checkbox" id="${id}-loop"> Endlos</label>
       <span class="hint" id="${id}-msg" style="margin-left:auto"></span></div>
     <div class="progress"><div id="${id}-bar"></div></div>
     <div class="out-main" id="${id}-main"><span class="empty">Hier erscheinen deine Bilder</span></div>
@@ -542,6 +571,8 @@ function outputHTML(id) {
 function initOutput(id, container, collect) {
   OUT[id] = { history: [], sel: null, jobs: new Set(), collect };
   container.innerHTML = outputHTML(id);
+  const qs = $('#' + id + '-quickset');  // Größe/Anzahl/Seed aus der linken Spalte hierher
+  if (qs) $('#' + id + '-qs-slot').replaceWith(qs);
   $('#' + id + '-go').onclick = () => generate(id);
   $('#' + id + '-stop').onclick = () => {
     $('#' + id + '-loop').checked = false;
@@ -713,6 +744,8 @@ const I2I = {
     $('#i2i-mask').classList.toggle('hidden', m !== 'inpaint');
     $('#i2i-outpaint-tools').classList.toggle('hidden', m !== 'outpaint');
     $('#i2i-upscale-tools').classList.toggle('hidden', m !== 'upscale');
+    // Weichzeichnung gilt nur für Masken (Inpainting / Outpainting)
+    $('#i2i-blur')?.closest('.slider')?.classList.toggle('hidden', !['inpaint', 'outpaint'].includes(m));
     setNum('i2i-strength', { img2img: 0.55, inpaint: 0.75, outpaint: 1, upscale: 0.3 }[m]);
   },
   async setImage(dataURL) {
@@ -1207,12 +1240,17 @@ const DL = {
     this.paint();
     this.timer = setTimeout(() => this.poll(), list.some(d => !DONE.includes(d.status)) ? 600 : 2000);
     const el = $('#upd-downloads');
-    el.innerHTML = list.length ? list.map(d => `<div class="dl">
+    // Laufende immer, erledigte nur die letzten 3 (Rest über „Erledigte entfernen“ / aufklappen)
+    const running = list.filter(d => !DONE.includes(d.status)), done = list.filter(d => DONE.includes(d.status)).reverse();
+    const dlHTML = d => `<div class="dl">
         <div class="row"><b style="flex:1">${esc(d.name)}</b><span class="hint">${esc(d.status)}${d.error ? ': ' + esc(d.error) : ''}</span>
         ${d.status === 'lädt' ? `<button class="btn small" data-c="${d.id}">✕</button>` : ''}</div>
         <div class="progress"><div style="width:${d.total ? 100 * d.done / d.total : (d.status === 'fertig' ? 100 : 0)}%"></div></div>
-        <div class="hint">${(d.done / 1e9).toFixed(2)} / ${(d.total / 1e9).toFixed(2)} GB ${d.speed ? '· ' + (d.speed / 1e6).toFixed(1) + ' MB/s' : ''}</div></div>`).join('')
-      : '<span class="hint">Keine aktiven Downloads.</span>';
+        <div class="hint">${(d.done / 1e9).toFixed(2)} / ${(d.total / 1e9).toFixed(2)} GB ${d.speed ? '· ' + (d.speed / 1e6).toFixed(1) + ' MB/s' : ''}</div></div>`;
+    const wasOpen = $('details.older', el)?.open;
+    el.innerHTML = (running.length ? running.map(dlHTML).join('') : '<span class="hint">Keine aktiven Downloads.</span>')
+      + (done.length ? `<div class="hint" style="margin-top:8px">Zuletzt fertig:</div>${done.slice(0, 3).map(dlHTML).join('')}` : '')
+      + (done.length > 3 ? `<details class="older" ${wasOpen ? 'open' : ''}><summary>${done.length - 3} weitere erledigte</summary>${done.slice(3).map(dlHTML).join('')}</details>` : '');
     $$('[data-c]', el).forEach(b => b.onclick = () => post(`/api/downloads/${b.dataset.c}/cancel`));
   },
   /* Ladekreis mit Fortschritt auf allen Vorschauen, deren Datei gerade geladen wird */
@@ -1284,6 +1322,10 @@ const GAL = {
     let t;
     $('#gal-q').oninput = () => { clearTimeout(t); t = setTimeout(() => this.load(true), 300); };
     ['gal-lora', 'gal-col', 'gal-from', 'gal-to', 'gal-sort'].forEach(i => $('#' + i).onchange = () => this.load(true));
+    $('#gal-filt').onclick = () => $('#gal-filters').classList.toggle('hidden');
+    const blur = on => { $('#gal-grid').classList.toggle('blurred', on); $('#gal-blur').classList.toggle('active', on); localStorage.setItem('wai-gal-blur', on ? '1' : '0'); };
+    blur(localStorage.getItem('wai-gal-blur') === '1');
+    $('#gal-blur').onclick = () => blur(!$('#gal-grid').classList.contains('blurred'));
     $('#gal-reset').onclick = () => {
       ['gal-q', 'gal-lora', 'gal-col', 'gal-from', 'gal-to'].forEach(i => $('#' + i).value = '');
       $('#gal-sort').value = 'new'; this.load(true);
@@ -1331,6 +1373,9 @@ const GAL = {
     const filtered = [...this.query().entries()].some(([k, v]) => !['folder', 'sort', 'fav'].includes(k) && v) || $('#gal-col').value;
     $('#gal-count').textContent = `${r.total} Bilder${filtered ? ' gefunden' : ''}`;
     $('#gal-reset').classList.toggle('hidden', !filtered);
+    // Zahl aktiver Zusatzfilter am „Filter“-Knopf, damit man sie auch zugeklappt sieht
+    const nf = [$('#gal-lora').value, $('#gal-from').value, $('#gal-to').value, $('#gal-sort').value !== 'new'].filter(Boolean).length;
+    $('#gal-fn').textContent = nf; $('#gal-fn').classList.toggle('hidden', !nf);
     this.facets(r);
     r.items.forEach(it => $('#gal-grid').appendChild(this.tile(it)));
     if (!r.total) $('#gal-grid').innerHTML = `<span class="hint">${filtered ? 'Keine Bilder passend zum Filter.' : 'Noch keine Bilder.'}</span>`;
@@ -1583,13 +1628,17 @@ const UPD = {
       else if (anyInst) head = `<div class="hint" style="margin-bottom:8px">✓ Neueste Version${fam === 'noobai' ? ' deines Zweigs' : ''} ist installiert.</div>`;
       else head = `<div class="hint" style="margin-bottom:8px">Noch keine ${fam === 'wai' ? 'WAI' : 'NoobAI'}-Version installiert.</div>`;
       if (fam === 'noobai') head += `<div class="hint" style="margin-bottom:8px"><b>Epsilon</b> = normales Modell, nimmt fast alle WAI-LoRAs. <b>V-Pred</b> = andere Rausch-Vorhersage: kräftigere Farben und echtes Schwarz, wird automatisch erkannt (Sampler Euler / Euler a, CFG 3–5).</div>`;
-      const shown = fam === 'wai' ? r.versions.slice(0, 8) : r.versions;
-      el.innerHTML = head + shown.map(v => `<div class="ver">
+      // Nur das Wichtige zeigen: neueste je Zweig, installierte und Updates – ältere Versionen aufklappbar
+      const key = v => newest.has(v.id) || v.installed || (r.updates || []).includes(v.id);
+      const main = r.versions.filter(key), older = r.versions.filter(v => !key(v));
+      const verHTML = v => `<div class="ver">
           ${v.image ? `<img src="${v.image}">` : '<img>'}
           <div><div class="t">${esc(v.name.replace(/-Version$| Version$/, ''))} ${BR_NAME[v.branch] ? `<span class="chip">${BR_NAME[v.branch]}</span>` : ''}${newest.has(v.id) ? '<span class="chip new">Neueste</span>' : ''}${v.installed ? '<span class="chip ok">Installiert</span>' : ''}${v.active ? '<span class="chip act">Aktiv</span>' : ''}</div>
           <div class="hint">${esc(v.local_name || v.file)} · ${(v.sizeKB / 1024 / 1024).toFixed(1)} GB · ${v.published ? new Date(v.published).toLocaleDateString('de-DE') : ''}</div></div>
           <div>${v.installed ? (v.active ? '' : `<button class="btn small" data-act="${esc(v.local_name)}">Aktivieren</button>`)
-            : `<button class="btn small ${(r.updates || []).includes(v.id) ? 'primary' : ''}" data-dl="${v.id}">Herunterladen</button>`}</div></div>`).join('');
+            : `<button class="btn small ${(r.updates || []).includes(v.id) ? 'primary' : ''}" data-dl="${v.id}">Herunterladen</button>`}</div></div>`;
+      el.innerHTML = head + main.map(verHTML).join('')
+        + (older.length ? `<details class="older"><summary>Ältere Versionen (${older.length})</summary>${older.map(verHTML).join('')}</details>` : '');
       $$('[data-dl]', el).forEach(b => b.onclick = async () => {
         const v = r.versions.find(x => x.id === +b.dataset.dl);
         if (!confirm(`${v.name} herunterladen (${(v.sizeKB / 1024 / 1024).toFixed(1)} GB)?`)) return;
@@ -1639,9 +1688,9 @@ const UPD = {
     else if (r.update_available) state = `<div class="chip new">Update ${esc(r.latest)} verfügbar${r.published ? ' · ' + esc(r.published) : ''}</div>
         ${r.notes ? `<details class="upd-notes" open><summary>Neu in ${esc(r.latest)}</summary><pre>${esc(r.notes)}</pre></details>` : ''}
         ${r.repo ? '<button class="btn primary" id="upd-app-go">⬇ Update installieren</button>' : ''}`;
-    else state = `<div class="chip ok">Aktuell</div>${r.latest ? ` <span class="hint">neueste Version: ${esc(r.latest)}</span>` : ''}`;
+    else state = `<div class="row" style="margin-top:6px"><span class="chip ok">✓ Aktuell</span>${r.latest ? `<span class="hint">neueste Version: ${esc(r.latest)}</span>` : ''}</div>`;
     el.innerHTML = `<div>Installierte Version: <b>${esc(r.current)}</b></div>${src}${state}
-      <button class="btn small" id="upd-app-check" style="margin-top:6px">Erneut prüfen</button>
+      <button class="btn small" id="upd-app-check" style="margin-top:8px">Erneut prüfen</button>
       <pre class="upd-log hidden" id="upd-app-log"></pre>`;
     $('#upd-app-check').onclick = () => this.app();
     if ($('#upd-app-go')) $('#upd-app-go').onclick = () => this.appInstall(r);
@@ -1696,7 +1745,7 @@ const SET = {
   async init() {
     $('#set-login').onclick = () => this.login();
     $('#set-logout').onclick = async () => { await post('/api/civitai/logout'); toast('Abgemeldet'); this.load(); };
-    $('#set-save').onclick = () => this.save();
+    $('#set-save').onclick = $('#set-save2').onclick = () => this.save();
     ['set-nsfw', 'set-blur', 'set-noobai', 'set-lowvram', 'set-vaefix'].forEach(i => $('#' + i).onchange = () => this.save(true));
     $('#set-base').oninput = () => $('#key-link').href = $('#set-base').value.replace(/\/$/, '') + '/user/account';
     $('#fold-add').onclick = () => this.addFolder($('#fold-path').value, $('#fold-kind').value);
@@ -1716,6 +1765,9 @@ const SET = {
     $('#login-state').innerHTML = CONFIG.has_api_key
       ? `<div class="chip ok" style="display:inline-block;margin-bottom:8px">✓ Angemeldet als ${esc(CONFIG.civitai_username)}</div>`
       : '<div class="hint" style="margin-bottom:8px">Nicht angemeldet. Ohne Anmeldung funktionieren Suche & viele Downloads, für manche LoRAs (z. B. NSFW, Early Access) ist ein Login nötig.</div>';
+    // Der Key wird aus Sicherheitsgründen nicht angezeigt – das leere Feld soll nicht wie „kein Key“ aussehen
+    $('#set-key').placeholder = CONFIG.has_api_key ? '✓ Key gespeichert – nur zum Ändern neu eingeben' : 'Civitai API-Key';
+    $('#set-login').textContent = CONFIG.has_api_key ? 'Key ändern' : 'Anmelden';
   },
   async folders() {
     const f = await api('/api/folders');
@@ -1802,11 +1854,17 @@ const STATUS = {
     try {
       const s = await api('/api/status');
       const e = s.engine;
-      const m = $('#st-model');
-      m.textContent = 'Modell: ' + (e.loaded ? e.checkpoint.replace('.safetensors', '') : 'nicht geladen') + (e.state !== 'bereit' ? ` · ${e.state}` : '');
-      m.className = 'pill ' + (e.state !== 'bereit' ? 'busy' : e.loaded ? 'ok' : '');
+      // Ein Element statt Auswahl + Chip: Punkt zeigt, ob das gewählte Modell geladen ist
+      const m = $('#st-model'), box = $('#model-box');
+      const loadedName = e.loaded ? e.checkpoint.split(/[\\/]/).pop().replace('.safetensors', '') : '';
+      const same = e.loaded && (!MODELS.current || loadedName === MODELS.current);
+      const st = e.state !== 'bereit' ? 'busy' : same ? 'ok' : '';
+      m.textContent = e.state !== 'bereit' ? '⏳ ' + e.state : same ? '● geladen' : e.loaded ? '○ wird beim Generieren gewechselt' : '○ nicht geladen';
+      m.title = e.loaded ? `Im Grafikspeicher: ${loadedName}` : 'Wird beim ersten Generieren geladen (~30–60 s)';
+      box.className = 'model-box ' + st;
       $('#st-gpu').textContent = e.gpu ? `${e.gpu.name.replace('NVIDIA GeForce ', '')} · ${e.gpu.vram_used_gb}/${e.gpu.vram_total_gb} GB` : 'GPU: ' + (e.device || '–');
       $('#st-queue').textContent = 'Warteschlange: ' + e.queue;
+      $('#st-queue').classList.toggle('hidden', !e.queue);
       const c = $('#st-civitai');
       c.textContent = s.civitai.logged_in ? 'Civitai: ' + s.civitai.username : 'Civitai: nicht angemeldet';
       c.className = 'pill ' + (s.civitai.logged_in ? 'ok' : '');

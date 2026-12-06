@@ -319,20 +319,24 @@ const Regions = {
     '3v': [[0, 0, 1 / 3, 1], [1 / 3, 0, 1 / 3, 1], [2 / 3, 0, 1 / 3, 1]], 'lb': [[0, 0, .6, 1], [.6, 0, .4, 1]],
   },
   html(id) {
-    return `<details id="${id}-reg"><summary>Bereiche – mehrere Figuren getrennt <span class="hint" id="${id}-reg-state"></span></summary>
-      <label class="chk"><input type="checkbox" id="${id}-reg-on"> Bereiche verwenden</label>
+    const help = 'Im Hauptprompt steht nur die Szene (z. B. 2girls, park, sunset), jede Figur in ihrem Bereich.\n'
+      + 'Rechtecke verschieben oder an der Ecke ziehen.\n'
+      + 'Beim Einschalten wandern Trigger und Aussehen der Charakter-LoRAs automatisch in die Bereiche (beim Ausschalten zurück).\n'
+      + 'Jede Charakter-LoRA wirkt nur in ihrem Bereich – an der LoRA unter „wirkt in“ änderbar.';
+    return `<details id="${id}-reg"><summary>Bereiche – mehrere Figuren getrennt <span class="sum-state on" id="${id}-reg-state"></span></summary>
+      <div class="row"><label class="chk"><input type="checkbox" id="${id}-reg-on"> Bereiche verwenden</label>
+        <span class="info" title="${esc(help)}">ⓘ So geht's</span></div>
+      <div class="reg-body" id="${id}-reg-body">
       <div class="row wrap"><span class="hint">Vorlage:</span>
-        <button class="btn small" data-preset="2v">▥ 2 nebeneinander</button><button class="btn small" data-preset="2h">▤ 2 übereinander</button>
-        <button class="btn small" data-preset="3v">3 nebeneinander</button><button class="btn small" data-preset="lb">Links groß</button>
+        <button class="btn small" data-preset="2v" title="2 nebeneinander">▥ 2</button><button class="btn small" data-preset="2h" title="2 übereinander">▤ 2</button>
+        <button class="btn small" data-preset="3v" title="3 nebeneinander">▥ 3</button><button class="btn small" data-preset="lb" title="Links groß, rechts klein">◧</button>
         <button class="btn small" id="${id}-reg-add">+ Bereich</button>
         <button class="btn small" id="${id}-reg-split" title="Trigger und Aussehen jeder Charakter-LoRA aus dem Hauptprompt in ihren Bereich verschieben">⇣ Figuren verteilen</button></div>
       <div class="reg-stage" id="${id}-reg-stage"></div>
       <div id="${id}-reg-list" class="reg-list"></div>
-      ${slider(id + '-reg-base', 'Gemeinsam', 0, 0.6, 0.05, 0.2)}
-      <div class="hint">Im Hauptprompt nur die Szene beschreiben (z. B. <i>2girls, park, sunset</i>), jede Figur in ihren Bereich.
-        Rechtecke verschieben oder an der Ecke ziehen. „Gemeinsam“ = wie stark der Hauptprompt überall mitwirkt.
-        Beim Einschalten werden Trigger und Aussehen der Charakter-LoRAs automatisch in die Bereiche verschoben (beim Ausschalten zurück)
-        und jede Charakter-LoRA wirkt nur noch in ihrem Bereich („Regional LoRA“ – einstellbar an der LoRA unter „wirkt in“).</div>
+      ${slider(id + '-reg-base', 'Szene überall', 0, 0.6, 0.05, 0.2)}
+      <div class="hint">„Szene überall“: wie stark der Hauptprompt auch in den Bereichen mitwirkt (Standard 0,2).</div>
+      </div>
     </details>`;
   },
   init(id) {
@@ -526,7 +530,8 @@ const Regions = {
     const g = GEN[id];
     $(`#${id}-reg-on`).checked = g.regOn;
     const active = g.regOn && g.regions.some(r => r.prompt.trim());
-    $(`#${id}-reg-state`).textContent = g.regOn ? `· aktiv, ${g.regions.length} Bereiche` : '';
+    $(`#${id}-reg-state`).textContent = g.regOn ? `· aktiv · ${g.regions.filter(r => r.prompt.trim()).length} Figuren` : '';
+    $(`#${id}-reg-body`).classList.toggle('hidden', !g.regOn);  // Vorlagen & Vorschau nur, wenn an
     $(`#${id}-reg`).classList.toggle('on', active);
     this.stage(id);
     const st = $(`#${id}-reg-stage`);
