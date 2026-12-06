@@ -1,10 +1,7 @@
 {
-  "version": "1.1.1",
+  "version": "1.1.2",
   "name": "WAI Studio",
   "changes": [
-    "Galerie-Alben: Album-Leiste mit Titelbildern über den Bildern – Alle Bilder, Favoriten, Ohne Album, eigene Alben und „＋ Neues Album“",
-    "Bilder per Drag & Drop auf ein Album ziehen (ausgewählte Bilder gleich mit) oder in der Detailansicht „▣ Zum Album“",
-    "Im Album: „🖼 Als Titelbild“ und „Aus Album entfernen“; Album umbenennen und löschen über ⚙ (die Bilder bleiben erhalten)",
-    "Ein Bild kann in mehreren Alben sein; bestehende Sammlungen erscheinen automatisch als Alben"
+    "Galerie: „Ohne Album“ zeigt jetzt wirklich nur Bilder, die in keinem Album sind"
   ]
 }

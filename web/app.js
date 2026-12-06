@@ -1449,7 +1449,7 @@ const GAL = {
   query() {
     const c = $('#gal-col').value;
     return new URLSearchParams({ folder: this.folder, q: $('#gal-q').value.trim(), lora: $('#gal-lora').value, fav: c === '__fav',
-      collection: this.colName(), date_from: $('#gal-from').value, date_to: $('#gal-to').value, sort: $('#gal-sort').value,
+      collection: c === '__none' ? '__none' : this.colName(), date_from: $('#gal-from').value, date_to: $('#gal-to').value, sort: $('#gal-sort').value,
       mode: $('#gal-mode').value });
   },
   /* „18+ unscharf“: Der Bild-Tagger bewertet jedes Bild einmal (im Hintergrund); solange er arbeitet, nachfragen. */
