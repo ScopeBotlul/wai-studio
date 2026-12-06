@@ -1,0 +1,915 @@
+"""FastAPI-Server: verbindet Web-Oberfläche, Engine, Civitai und Update-Center."""
+from __future__ import annotations
+
+import base64
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from urllib.parse import quote
+
+from . import (characters, civitai, downloads, gallery, lora_info, lora_scan, models, selfupdate, tags, trainer,
+               translate, updates)
+from .config import (CHECKPOINT_DIR, COMIC_DIR, LORA_DIR, OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, WEB_DIR, app_version,
+                     load_config, save_config)
+from .engine import CONTROLNETS, ENGINE, IP_ADAPTERS, SAMPLERS, decode_image, read_png_info, to_data_url
+
+app = FastAPI(title="WAI Studio")
+
+
+def _clean_unsaved(days: float = 3):
+    """Nicht gespeicherte Bilder nach ein paar Tagen wegräumen."""
+    import shutil
+    import time
+    limit = time.time() - days * 86400
+    for p in UNSAVED_DIR.rglob("*.png"):
+        try:
+            if p.stat().st_mtime < limit:
+                p.unlink()
+        except OSError:
+            pass
+    for d in UNSAVED_DIR.iterdir():
+        if d.is_dir() and not any(d.iterdir()):
+            shutil.rmtree(d, ignore_errors=True)
+
+
+_clean_unsaved()
+
+
+def _err(e: Exception, code=400):
+    raise HTTPException(code, str(e))
+
+
+def _inside(base: Path, rel: str) -> Path:
+    p = (base / rel).resolve()
+    if base.resolve() not in p.parents and p != base.resolve():
+        raise HTTPException(400, "Ungültiger Pfad")
+    return p
+
+
+# ------------------------------------------------------------------ Status & Optionen
+@app.get("/api/status")
+def status():
+    cfg = load_config()
+    return {"engine": ENGINE.info(), "version": app_version(),
+            "civitai": {"logged_in": bool(cfg.get("civitai_api_key")), "username": cfg.get("civitai_username"),
+                        "base_url": cfg.get("civitai_base_url")}}
+
+
+@app.get("/api/options")
+def options():
+    cfg = load_config()
+    return {"samplers": SAMPLERS,
+            "ip_adapters": {k: v[0] for k, v in IP_ADAPTERS.items()},
+            "controlnets": {k: v[0] for k, v in CONTROLNETS.items()},
+            "styles": cfg.get("styles", []),
+            "default_positive": cfg.get("default_positive"), "default_negative": cfg.get("default_negative")}
+
+
+@app.get("/api/config")
+def get_config():
+    cfg = load_config()
+    key = cfg.pop("civitai_api_key", "")
+    cfg["has_api_key"] = bool(key)
+    return cfg
+
+
+@app.post("/api/config")
+def set_config(body: dict):
+    body.pop("civitai_api_key", None)  # nur über Login setzen
+    cfg = save_config(body)
+    cfg.pop("civitai_api_key", None)
+    return cfg
+
+
+# ------------------------------------------------------------------ Civitai
+@app.post("/api/civitai/login")
+def civitai_login(body: dict):
+    key = (body.get("api_key") or "").strip()
+    base = (body.get("base_url") or "https://civitai.red").strip().rstrip("/")
+    if not key:
+        raise HTTPException(400, "Bitte API-Key eingeben.")
+    try:
+        me = civitai.verify_key(key, base)
+    except civitai.CivitaiError as e:
+        _err(e, 401)
+    save_config({"civitai_api_key": key, "civitai_base_url": base, "civitai_username": me["username"]})
+    return me
+
+
+@app.post("/api/civitai/logout")
+def civitai_logout():
+    save_config({"civitai_api_key": "", "civitai_username": ""})
+    return {"ok": True}
+
+
+@app.get("/api/civitai/loras")
+def civitai_loras(query: str = "", sort: str = "Most Downloaded", period: str = "AllTime",
+                  cursor: str | None = None, tag: str = "", username: str = ""):
+    try:
+        return civitai.search_loras(query, sort, period, cursor, tag=tag, username=username)
+    except civitai.CivitaiError as e:
+        _err(e, 502)
+
+
+# ---------------------------------------------------------------- LoRA-Training
+def _tr(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    except (ValueError, OSError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/train/sets")
+def train_sets():
+    return trainer.list_sets()
+
+
+@app.get("/api/train/set")
+def train_set(name: str):
+    s = _tr(trainer.load_set, name)
+    s["suggested_steps"] = trainer.suggest_steps(len(s["images"]))
+    return s
+
+
+@app.post("/api/train/set")
+def train_set_save(body: dict):
+    return _tr(trainer.save_set, body.get("name", ""), body.get("trigger", ""), body.get("kind", "charakter"),
+               body.get("settings"))
+
+
+@app.delete("/api/train/set")
+def train_set_delete(name: str):
+    _tr(trainer.delete_set, name)
+    return {"ok": True}
+
+
+@app.post("/api/train/images")
+def train_images(body: dict):
+    return _tr(trainer.add_images, body.get("name", ""), body.get("images") or [], bool(body.get("caption", True)))
+
+
+@app.post("/api/train/caption")
+def train_caption(body: dict):
+    if body.get("auto"):
+        return _tr(trainer.recaption, body.get("name", ""), body.get("file"))
+    _tr(trainer.set_caption, body.get("name", ""), body.get("file", ""), body.get("caption", ""))
+    return {"ok": True}
+
+
+@app.delete("/api/train/image")
+def train_image_delete(name: str, file: str):
+    _tr(trainer.remove_image, name, file)
+    return {"ok": True}
+
+
+@app.post("/api/train/start")
+def train_start(body: dict):
+    s = _tr(trainer.load_set, body.get("name", ""))
+    if len(s["images"]) < 3:
+        raise HTTPException(400, "Mindestens 3 Bilder nötig (besser 15–40).")
+    params = {k: body.get(k) for k in ("steps", "rank", "lr", "resolution", "flip", "trigger", "output", "checkpoint")
+              if body.get(k) not in (None, "")}
+    params.update(mode="train", name=s["name"], batch=1)
+    return {"job_id": ENGINE.submit(params)}
+
+
+@app.get("/api/creators/favs")
+def creator_favs():
+    return load_config().get("fav_creators", [])
+
+
+@app.post("/api/creators/favs")
+def creator_fav_set(body: dict):
+    """Ersteller merken / vergessen. body: {name, on}"""
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise HTTPException(400, "Kein Ersteller angegeben")
+    favs = [f for f in load_config().get("fav_creators", []) if f.get("name", "").lower() != name.lower()]
+    if body.get("on", True):
+        favs.append({"name": name, "added": datetime.now().strftime("%Y-%m-%d"),
+                     "avatar": body.get("avatar") or ""})
+    favs.sort(key=lambda f: f["name"].lower())
+    save_config({"fav_creators": favs})
+    return favs
+
+
+@app.get("/api/civitai/model/{model_id}")
+def civitai_model(model_id: int):
+    cfg = load_config()
+    try:
+        m = civitai.get_model(model_id)
+    except civitai.CivitaiError as e:
+        _err(e, 502)
+    n = civitai.normalize_model(m, civitai.compatible_bases(cfg.get("include_noobai")),
+                                civitai.installed_version_ids(), bool(cfg.get("show_nsfw")))
+    if not n:
+        raise HTTPException(404, "Keine WAI-kompatible Version vorhanden.")
+    return n
+
+
+# ------------------------------------------------------------------ Downloads
+@app.post("/api/download")
+def download(body: dict):
+    if body.get("kind") not in ("lora", "checkpoint"):
+        raise HTTPException(400, "kind muss lora oder checkpoint sein")
+    if not body.get("url") or not body.get("filename"):
+        raise HTTPException(400, "url und filename benötigt")
+    return {"id": downloads.start(body["url"], body["filename"], body["kind"], body.get("meta"))}
+
+
+@app.get("/api/downloads")
+def list_downloads():
+    return downloads.list_downloads()
+
+
+@app.post("/api/downloads/{dl_id}/cancel")
+def cancel_download(dl_id: str):
+    downloads.cancel(dl_id)
+    return {"ok": True}
+
+
+@app.post("/api/downloads/clear")
+def clear_downloads():
+    downloads.clear_finished()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Lokale Modelle
+@app.get("/api/loras")
+def local_loras(all: bool = False):
+    out = []
+    metas = []
+    for l in models.list_loras():
+        if not all and l["arch"] not in ("SDXL", "unbekannt"):
+            continue  # z. B. Flux/Anima/SD1.5-LoRAs passen nicht zu WAI
+        metas.append((l, lora_info.load_meta(l["path"])))
+    have = {int(m.get("versionId") or 0) for _, m in metas}
+    for l, meta in metas:
+        p = l["path"]
+        prev = models.lora_preview(p) or (lora_info.preview_path(p) if lora_info.preview_path(p).exists() else None)
+        upd = meta.get("update")
+        if upd and int(upd.get("versionId") or 0) in have:
+            upd = None  # neue Version ist schon installiert
+        if upd:
+            upd = dict(upd, file=_update_filename(upd))
+        out.append({"name": l["name"], "size_mb": round(p.stat().st_size / 1e6, 1), "external": l["external"],
+                    "arch": l["arch"], "folder": str(p.parent),
+                    "title": meta.get("modelName") or p.stem, "version": meta.get("versionName"),
+                    "trainedWords": meta.get("trainedWords", []), "modelId": meta.get("modelId"),
+                    "versionId": meta.get("versionId"),
+                    "baseModel": meta.get("baseModel") or l["arch"], "activation": meta.get("activation"),
+                    "update": upd, "preview_generated": bool(meta.get("preview_generated")),
+                    "family": models.lora_family(p, meta.get("baseModel"), f"{meta.get('modelName', '')} {meta.get('versionName', '')}"), "compat": meta.get("compat"),
+                    "preview": (f"/lora-preview/{quote(l['name'])}?v={int(prev.stat().st_mtime)}" if prev else None)})
+    return out
+
+
+# ------------------------------------------------------------------ LoRA-Updates & Vorschau
+def _update_filename(u: dict) -> str:
+    """Dateiname für die neue Version – die alte Datei wird nie überschrieben."""
+    name = u.get("file") or f"lora_{u.get('versionId')}.safetensors"
+    if (LORA_DIR / name).exists():
+        name = f"{Path(name).stem}_v{u.get('versionId')}.safetensors"
+    return name
+
+
+def _wai_loras():
+    return [l["path"] for l in models.list_loras() if l["arch"] in ("SDXL", "unbekannt")]
+
+
+@app.post("/api/loras/updates")
+def lora_updates_check():
+    lora_info.check_updates(_wai_loras())
+    return lora_info.updates_state()
+
+
+@app.get("/api/loras/updates")
+def lora_updates_state(auto: bool = False):
+    st = lora_info.updates_state()
+    if auto and not st["running"] and __import__("time").time() - (st.get("last") or 0) > 86400:
+        lora_info.check_updates(_wai_loras())  # höchstens einmal pro Tag automatisch
+        st = lora_info.updates_state()
+    st["updates"] = [l for l in local_loras() if l["update"]]
+    return st
+
+
+@app.post("/api/loras/update")
+def lora_update_download(body: dict):
+    p = models.find_lora(body.get("name", ""))
+    if not p:
+        raise HTTPException(404, "LoRA nicht gefunden")
+    u = lora_info.load_meta(p).get("update")
+    if not u or not u.get("downloadUrl"):
+        raise HTTPException(400, "Kein Update bekannt")
+    meta = {"modelId": lora_info.load_meta(p).get("modelId"), "modelName": u.get("modelName"),
+            "versionId": u["versionId"], "versionName": u.get("versionName"), "baseModel": u.get("baseModel"),
+            "modelTags": u.get("modelTags"), "trainedWords": u.get("trainedWords"), "preview": u.get("preview"),
+            "creator": u.get("creator")}
+    fname = _update_filename(u)
+    return {"id": downloads.start(u["downloadUrl"], fname, "lora", meta), "file": fname}
+
+
+_PREVIEW_SCENE = {
+    "stil": "1girl, solo, upper body, looking at viewer, smile, outdoors, scenery",
+    "ort": "scenery, no humans, wide shot",
+    "pose": "1girl, solo, full body",
+    "kleidung": "1girl, solo, cowboy shot, looking at viewer, simple background",
+    "charakter": "solo, cowboy shot, looking at viewer, smile, simple background",
+}
+
+
+@app.post("/api/loras/preview")
+def lora_make_preview(body: dict):
+    """Erzeugt ein Testbild als Vorschau für eine LoRA ohne Bild."""
+    name = body.get("name", "")
+    p = models.find_lora(name)
+    if not p:
+        raise HTTPException(404, "LoRA nicht gefunden")
+    meta = lora_info.analyze(p)
+    a = meta.get("activation") or {}
+    v = (a.get("variants") or [None])[0] or {}
+    kind = a.get("kind") or "sonstiges"
+    act = a.get("trigger", []) + v.get("trigger", [])
+    if kind in ("charakter", "kleidung"):
+        act += a.get("core", [])[:14] + v.get("tags", [])[:8]
+    tagsx = ", ".join(re.sub(r"(?<!\\)([()])", r"\\\1", t) for t in act)
+    cfg = load_config()
+    scene = _PREVIEW_SCENE.get(kind, "1girl, solo, upper body, looking at viewer")
+    prompt = ", ".join(x for x in (cfg.get("default_positive"), tagsx, scene) if x)
+    return {"job_id": ENGINE.submit({
+        "mode": "txt2img", "prompt": prompt, "negative": cfg.get("default_negative", ""), "sampler": "Euler a",
+        "steps": int(body.get("steps", 22)), "cfg": 6, "width": 832, "height": 1216, "seed": int(body.get("seed", -1)),
+        "batch": 1, "loras": [{"name": name, "weight": float(body.get("weight", 0.9))}], "lora_preview": name})}
+
+
+@app.get("/lora-preview/{name:path}")
+def lora_preview(name: str):
+    p = models.find_lora(name)
+    if not p:
+        raise HTTPException(404)
+    prev = models.lora_preview(p) or lora_info.preview_path(p)
+    if not prev.exists():
+        raise HTTPException(404)
+    return FileResponse(prev)
+
+
+@app.get("/api/loras/activation")
+def lora_activation(name: str, refresh: bool = False):
+    """Aktivierungs-Prompt ermitteln (Civitai-Hash, Trainingsdaten, Beispielbilder)."""
+    p = models.find_lora(name)
+    if not p:
+        raise HTTPException(404, "LoRA nicht gefunden")
+    meta = lora_info.analyze(p, refresh=refresh)
+    meta = lora_info.ensure_hints(p, meta)
+    return {"name": name, "title": meta.get("modelName") or p.stem, "modelId": meta.get("modelId"),
+            "trainedWords": meta.get("trainedWords", []), "activation": meta["activation"],
+            "hints": meta.get("hints") or {}}
+
+
+@app.get("/api/tags/characters")
+def tag_characters():
+    return lora_info.character_tags()
+
+
+@app.get("/api/tags/search")
+def tag_search(q: str = "", limit: int = 14):
+    return tags.search(q, min(40, max(1, limit)))
+
+
+# ------------------------------------------------------------------ Deutsch -> Tags
+@app.post("/api/translate")
+def translate_text(body: dict):
+    text = (body.get("text") or "").strip()
+    if not text:
+        return {"items": [], "tags": [], "german": {}}
+    translate.ensure_dict()
+    try:
+        return translate.translate_prompt(text[:2000])
+    except Exception as e:
+        _err(e, 500)
+
+
+@app.get("/api/translate/status")
+def translate_status():
+    return translate.status()
+
+
+@app.post("/api/translate/german")
+def translate_german(body: dict):
+    """Deutsche Bedeutung zu Tags (für die Anzeige unter den Prompt-Feldern)."""
+    out = {}
+    for t in (body.get("tags") or [])[:200]:
+        de = translate.german_of(re.sub(r"^\(+|(:[\d.]+)?\)+$", "", str(t)).replace("\\", "").strip())
+        if de:
+            out[t] = de
+    return out
+
+
+# ------------------------------------------------------------------ Charakter-Bibliothek
+@app.get("/api/characters")
+def chars_list():
+    return characters.list_all()
+
+
+@app.get("/api/characters/{cid}")
+def chars_get(cid: str):
+    try:
+        return characters.get(cid)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "Charakter nicht gefunden")
+
+
+@app.post("/api/characters")
+def chars_save(body: dict):
+    try:
+        return characters.save(body)
+    except Exception as e:
+        _err(e)
+
+
+@app.delete("/api/characters/{cid}")
+def chars_delete(cid: str):
+    try:
+        characters.delete(cid)
+    except ValueError as e:
+        _err(e)
+    return {"ok": True}
+
+
+@app.get("/char-thumb/{cid}")
+def chars_thumb(cid: str):
+    try:
+        p = characters.thumb_path(cid)
+    except ValueError:
+        raise HTTPException(404)
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p)
+
+
+@app.get("/api/loras/scan")
+def lora_scan_status():
+    return lora_scan.status()
+
+
+@app.post("/api/loras/scan")
+def lora_scan_start(body: dict | None = None):
+    if (body or {}).get("cancel"):
+        lora_scan.cancel()
+        return lora_scan.status()
+    return lora_scan.start()
+
+
+@app.post("/api/loras/scan/add")
+def lora_scan_add(body: dict):
+    try:
+        return lora_scan.add(body.get("folders") or [], body.get("mode", "link"), body.get("kind", "lora"))
+    except (ValueError, OSError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/loras/compat")
+def lora_compat_set(body: dict):
+    """Manuelle Markierung: beide / wai / noobai (leer = automatisch)."""
+    p = models.find_lora(body.get("name", ""))
+    if not p:
+        raise HTTPException(404, "LoRA nicht gefunden")
+    c = body.get("compat") or None
+    if c not in (None, "beide", "wai", "noobai"):
+        raise HTTPException(400, "Ungültige Markierung")
+    meta = lora_info.load_meta(p)
+    if c:
+        meta["compat"] = c
+    else:
+        meta.pop("compat", None)
+    lora_info.save_meta(p, meta)
+    return {"ok": True, "compat": c}
+
+
+@app.post("/api/loras/activation")
+def lora_activation_set(body: dict):
+    p = models.find_lora(body.get("name", ""))
+    if not p:
+        raise HTTPException(404, "LoRA nicht gefunden")
+    meta = lora_info.set_activation(p, body.get("trigger") or [], body.get("core") or [])
+    return {"activation": meta["activation"]}
+
+
+@app.post("/api/loras/analyze_all")
+def lora_analyze_all():
+    paths = [l["path"] for l in models.list_loras() if l["arch"] in ("SDXL", "unbekannt")]
+    lora_info.analyze_all(paths)
+    return lora_info.bulk_state()
+
+
+@app.get("/api/loras/analyze_all")
+def lora_analyze_state():
+    return lora_info.bulk_state()
+
+
+@app.delete("/api/loras/{name:path}")
+def delete_lora(name: str):
+    p = models.find_lora(name)
+    if not p:
+        raise HTTPException(404, "LoRA nicht gefunden")
+    if LORA_DIR.resolve() not in p.resolve().parents:
+        raise HTTPException(400, "LoRAs aus eingebundenen Ordnern werden hier nicht gelöscht.")
+    for f in (p, p.with_suffix(".civitai.json"), p.with_suffix(".preview.jpg")):
+        f.unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.get("/api/checkpoints")
+def checkpoints():
+    cur = load_config().get("checkpoint")
+    out = []
+    for c in models.list_checkpoints():
+        info = models.checkpoint_info(Path(c["path"])) if c["arch"] == "SDXL" else {"family": "andere", "vpred": False}
+        out.append({"name": c["name"], "size_gb": round(c["size"] / 1e9, 2), "active": c["name"] == cur,
+                    "external": c["external"], "arch": c["arch"], "path": c["path"],
+                    "family": info["family"], "vpred": info["vpred"]})
+    return out
+
+
+@app.post("/api/checkpoints/select")
+def select_checkpoint(body: dict):
+    name = body.get("name")
+    if not name or not models.find_checkpoint(name):
+        raise HTTPException(404, "Checkpoint nicht gefunden")
+    save_config({"checkpoint": name})
+    return {"ok": True}
+
+
+@app.delete("/api/checkpoints/{name:path}")
+def delete_checkpoint(name: str):
+    if ENGINE.ckpt_name == name:
+        raise HTTPException(400, "Checkpoint ist gerade geladen – erst 'Modell entladen'.")
+    p = models.find_checkpoint(name)
+    if not p or CHECKPOINT_DIR.resolve() not in p.resolve().parents:
+        raise HTTPException(400, "Nur Checkpoints im Programmordner können gelöscht werden.")
+    p.unlink(missing_ok=True)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Eingebundene Modell-Ordner
+_LAYOUTS = [  # (Checkpoints, LoRAs) relativ zum models-Ordner
+    ("checkpoints", "loras"),            # ComfyUI
+    ("Stable-diffusion", "Lora"),        # A1111 / Forge / reForge
+]
+
+
+def _detect_from(root: Path) -> list[dict]:
+    """Erkennt ComfyUI-/A1111-/Forge-Installationen in bzw. unter root."""
+    found, cands = [], []
+    for pat in ("", "*", "*/*", "*/*/*", "*/*/*/*"):
+        base = root.glob(pat + "/models" if pat else "models")
+        cands.extend(base)
+    if root.name.lower() == "models":
+        cands.append(root)
+    seen = set()
+    from .config import MODELS_DIR
+    for m in cands:
+        if any(part.startswith(".") for part in m.parts) or m.resolve() == MODELS_DIR.resolve():
+            continue  # versteckte Ordner und eigenes Programm überspringen
+        for ck, lo in _LAYOUTS:
+            c, l = m / ck, m / lo
+            has = lambda d: d.is_dir() and next(d.rglob("*.safetensors"), None) is not None
+            if has(c) or has(l):
+                key = str(m.resolve()).lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                found.append({"models": str(m), "checkpoints": str(c) if c.is_dir() else None,
+                              "loras": str(l) if l.is_dir() else None})
+    return found
+
+
+@app.get("/api/folders")
+def folders():
+    cfg = load_config()
+    return {"checkpoints": cfg.get("extra_checkpoint_dirs", []), "loras": cfg.get("extra_lora_dirs", []),
+            "own": {"checkpoints": str(CHECKPOINT_DIR), "loras": str(LORA_DIR)}}
+
+
+@app.post("/api/folders/add")
+def folders_add(body: dict):
+    path = Path((body.get("path") or "").strip().strip('"'))
+    kind = body.get("kind", "auto")
+    if not path.is_dir():
+        raise HTTPException(400, f"Ordner nicht gefunden: {path}")
+    cfg = load_config()
+    ck, lo = list(cfg.get("extra_checkpoint_dirs", [])), list(cfg.get("extra_lora_dirs", []))
+    added = []
+    if kind == "auto":
+        hits = _detect_from(path)
+        for h in hits:
+            if h["checkpoints"] and h["checkpoints"] not in ck:
+                ck.append(h["checkpoints"]); added.append(h["checkpoints"])
+            if h["loras"] and h["loras"] not in lo:
+                lo.append(h["loras"]); added.append(h["loras"])
+        if not hits:
+            raise HTTPException(400, "Keine ComfyUI-/Forge-/A1111-Struktur erkannt. Wähle 'Checkpoints' oder 'LoRAs' als Typ.")
+    elif kind == "checkpoints":
+        if str(path) not in ck:
+            ck.append(str(path)); added.append(str(path))
+    elif kind == "loras":
+        if str(path) not in lo:
+            lo.append(str(path)); added.append(str(path))
+    save_config({"extra_checkpoint_dirs": ck, "extra_lora_dirs": lo})
+    return {"added": added}
+
+
+@app.post("/api/folders/remove")
+def folders_remove(body: dict):
+    cfg = load_config()
+    p = body.get("path")
+    save_config({"extra_checkpoint_dirs": [x for x in cfg.get("extra_checkpoint_dirs", []) if x != p],
+                 "extra_lora_dirs": [x for x in cfg.get("extra_lora_dirs", []) if x != p]})
+    return {"ok": True}
+
+
+@app.post("/api/folders/detect")
+def folders_detect():
+    """Sucht auf allen Laufwerken nach gängigen Installationen (begrenzte Tiefe)."""
+    import string
+    hits = []
+    for letter in string.ascii_uppercase:
+        root = Path(f"{letter}:/")
+        if root.exists():
+            try:
+                hits.extend(_detect_from(root))
+            except OSError:
+                pass
+    hits.extend(_detect_from(Path.home()))
+    uniq = {h["models"].lower(): h for h in hits}
+    return list(uniq.values())
+
+
+# ------------------------------------------------------------------ Generierung
+@app.post("/api/generate")
+def generate(body: dict):
+    return {"job_id": ENGINE.submit(body)}
+
+
+@app.get("/api/jobs/{job_id}")
+def job(job_id: str):
+    j = ENGINE.get_job(job_id)
+    if not j:
+        raise HTTPException(404, "Job unbekannt")
+    return j
+
+
+def _unsaved_path(url: str) -> Path:
+    rel = url.split("/outputs/", 1)[-1].split("?")[0]
+    p = (OUTPUT_DIR / rel).resolve()
+    if UNSAVED_DIR.resolve() not in p.parents or not p.is_file():
+        raise HTTPException(404, "Bild nicht (mehr) vorhanden")
+    return p
+
+
+@app.post("/api/images/keep")
+def keep_image(body: dict):
+    """„💾 Speichern“: Bild aus dem Zwischenordner in die Galerie (to=gallery) oder zum Comic (to=comic)."""
+    import shutil
+    url = body.get("url", "")
+    to = body.get("to", "gallery")
+    if "/_unsaved/" not in url:
+        return {"url": url, "saved": True}  # liegt schon in der Galerie
+    src = _unsaved_path(url)
+    base = PANEL_DIR if to == "comic" else OUTPUT_DIR
+    dst_dir = base / src.parent.name
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst = dst_dir / src.name
+    n = 1
+    while dst.exists():
+        dst = dst_dir / f"{src.stem}_{n}.png"
+        n += 1
+    (shutil.copy2 if to == "comic" else shutil.move)(src, dst)
+    return {"url": "/outputs/" + dst.relative_to(OUTPUT_DIR).as_posix(), "saved": to != "comic"}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str):
+    ENGINE.cancel(job_id)
+    return {"ok": True}
+
+
+@app.post("/api/jobs/cancel_all")
+def cancel_all():
+    ENGINE.cancel_all()
+    return {"ok": True}
+
+
+@app.post("/api/unload")
+def unload():
+    ENGINE.unload()
+    return {"ok": True}
+
+
+@app.post("/api/control-preview")
+def control_preview(body: dict):
+    img = decode_image(body.get("image"))
+    if img is None:
+        raise HTTPException(400, "Kein Bild")
+    img.thumbnail((768, 768))
+    try:
+        return {"image": to_data_url(ENGINE.preprocess_control(img, body.get("preprocess", "none")))}
+    except Exception as e:
+        _err(e, 500)
+
+
+@app.post("/api/tag")
+def tag(body: dict):
+    from .tagger import tag_image
+    img = decode_image(body.get("image"))
+    if img is None:
+        raise HTTPException(400, "Kein Bild")
+    try:
+        return tag_image(img, float(body.get("threshold", 0.35)))
+    except ImportError:
+        raise HTTPException(500, "onnxruntime ist nicht installiert (pip install onnxruntime-gpu).")
+    except Exception as e:
+        _err(e, 500)
+
+
+@app.post("/api/pnginfo")
+def pnginfo(body: dict):
+    data = body.get("image", "")
+    if "," in data[:100]:
+        data = data.split(",", 1)[1]
+    try:
+        return read_png_info(base64.b64decode(data))
+    except Exception as e:
+        _err(e)
+
+
+# ------------------------------------------------------------------ Galerie
+@app.get("/api/gallery")
+def gallery_list(offset: int = 0, limit: int = 60, folder: str = "", q: str = "", fav: bool = False,
+                 collection: str = "", lora: str = "", date_from: str = "", date_to: str = "", sort: str = "new"):
+    try:
+        return gallery.query(folder, q, fav, collection, lora, date_from, date_to, sort, offset, limit)
+    except ValueError as e:
+        _err(e)
+
+
+@app.post("/api/gallery/favorite")
+def gallery_favorite(body: dict):
+    gallery.set_favorite(list(body.get("paths") or []), bool(body.get("on", True)))
+    return {"ok": True}
+
+
+@app.post("/api/gallery/collection")
+def gallery_collection(body: dict):
+    try:
+        st = gallery.edit_collection(body.get("name", ""), body.get("add") or [], body.get("remove") or [],
+                                     bool(body.get("delete")), body.get("rename") or "")
+    except ValueError as e:
+        _err(e)
+    return {k: len(v) for k, v in st["collections"].items()}
+
+
+@app.get("/thumb/{path:path}")
+def thumb(path: str):
+    """Verkleinerte, zwischengespeicherte Vorschau (JPEG) für die Galerie."""
+    from PIL import Image
+    src = _inside(OUTPUT_DIR, path)
+    if not src.exists():
+        raise HTTPException(404)
+    dst = OUTPUT_DIR / ".thumbs" / (path.replace("/", "_").rsplit(".", 1)[0] + ".jpg")
+    if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
+        dst.parent.mkdir(exist_ok=True)
+        im = Image.open(src).convert("RGB")
+        im.thumbnail((400, 400))
+        im.save(dst, quality=85)
+    return FileResponse(dst, headers={"Cache-Control": "max-age=86400"})
+
+
+@app.get("/api/gallery/info")
+def gallery_info(path: str):
+    p = _inside(OUTPUT_DIR, path)
+    if not p.exists():
+        raise HTTPException(404)
+    return read_png_info(p.read_bytes())
+
+
+@app.delete("/api/gallery")
+def gallery_delete(path: str):
+    _inside(OUTPUT_DIR, path).unlink(missing_ok=True)
+    gallery.forget(path)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Comic
+def _slug(name: str) -> str:
+    return re.sub(r"[^\w\- ]", "_", name or "comic").strip()[:80] or "comic"
+
+
+@app.post("/api/comic/save")
+def comic_save(body: dict):
+    name = _slug(body.get("name"))
+    if body.get("project") is not None:
+        (COMIC_DIR / f"{name}.comic.json").write_text(json.dumps(body["project"], ensure_ascii=False),
+                                                      encoding="utf-8")
+    urls = []
+    for i, img in enumerate(body.get("pages") or []):
+        data = img.split(",", 1)[1] if "," in img[:100] else img
+        p = COMIC_DIR / f"{name}_seite{i + 1}.png"
+        p.write_bytes(base64.b64decode(data))
+        urls.append("/outputs/" + p.relative_to(OUTPUT_DIR).as_posix())
+    return {"ok": True, "pages": urls}
+
+
+@app.get("/api/comic/projects")
+def comic_projects():
+    return [p.name[:-len(".comic.json")] for p in sorted(COMIC_DIR.glob("*.comic.json"),
+                                                         key=lambda p: p.stat().st_mtime, reverse=True)]
+
+
+@app.get("/api/comic/projects/{name}")
+def comic_project(name: str):
+    p = _inside(COMIC_DIR, f"{_slug(name)}.comic.json")
+    if not p.exists():
+        raise HTTPException(404)
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+# ------------------------------------------------------------------ Update-Center
+@app.get("/api/updates/checkpoint")
+def upd_checkpoint(family: str = "wai"):
+    if family not in civitai.FAMILY_MODELS:
+        raise HTTPException(400, "Unbekannte Modellfamilie")
+    try:
+        return updates.checkpoint_status(family)
+    except civitai.CivitaiError as e:
+        _err(e, 502)
+
+
+@app.post("/api/updates/checkpoint/download")
+def upd_checkpoint_download(body: dict):
+    vid = int(body.get("versionId", 0))
+    fam = body.get("family", "wai")
+    if fam not in civitai.FAMILY_MODELS:
+        raise HTTPException(400, "Unbekannte Modellfamilie")
+    v = next((v for v in civitai.model_versions(fam) if v["id"] == vid), None)
+    if not v:
+        raise HTTPException(404, "Version nicht gefunden")
+    models.remember_family(CHECKPOINT_DIR / v["file"], fam)
+    return {"id": downloads.start(v["downloadUrl"], v["file"], "checkpoint")}
+
+
+@app.get("/api/updates/packages")
+def upd_packages():
+    return updates.package_status()
+
+
+@app.post("/api/updates/pip")
+def upd_pip(body: dict):
+    if not updates.pip_upgrade(body.get("package", "")):
+        raise HTTPException(400, "Update nicht möglich (läuft bereits oder Paket gesperrt).")
+    return {"ok": True}
+
+
+@app.get("/api/updates/pip")
+def upd_pip_state():
+    return updates.pip_state()
+
+
+@app.get("/api/updates/app")
+def upd_app():
+    if selfupdate.repo():
+        return selfupdate.check()
+    return updates.app_status()  # alte Variante: eigene version.json-URL
+
+
+@app.post("/api/updates/app/install")
+def upd_app_install():
+    try:
+        return selfupdate.install()
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/updates/app/state")
+def upd_app_state():
+    return selfupdate.state()
+
+
+@app.post("/api/restart")
+def restart_app():
+    selfupdate.restart()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Statische Dateien
+app.mount("/train-img", StaticFiles(directory=trainer.TRAIN_DIR), name="train-img")
+app.mount("/outputs", StaticFiles(directory=OUTPUT_DIR), name="outputs")
+app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

@@ -1,0 +1,18 @@
+# torch wird von install.bat passend zur CUDA-Version installiert
+diffusers>=0.32
+transformers>=4.44
+accelerate>=0.33
+peft>=0.12
+compel>=2.0
+safetensors
+huggingface_hub
+fastapi
+uvicorn
+requests
+pillow
+numpy
+opencv-python-headless
+onnxruntime-gpu
+pywebview
+sentencepiece
+sacremoses

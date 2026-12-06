@@ -1,0 +1,172 @@
+"""Hintergrund-Downloads (LoRAs, Checkpoints) mit Fortschrittsanzeige."""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import requests
+
+from .config import CHECKPOINT_DIR, LORA_DIR, load_config
+
+_downloads: dict[str, dict] = {}
+_lock = threading.Lock()
+
+
+def _safe_name(name: str) -> str:
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    return name or "download.safetensors"
+
+
+def list_downloads() -> list[dict]:
+    with _lock:
+        return [dict(d) for d in _downloads.values()]
+
+
+def cancel(dl_id: str):
+    with _lock:
+        if dl_id in _downloads:
+            _downloads[dl_id]["cancel"] = True
+
+
+def clear_finished():
+    with _lock:
+        for k in [k for k, d in _downloads.items() if d["status"] in ("fertig", "fehler", "abgebrochen")]:
+            del _downloads[k]
+
+
+def start(url: str, filename: str, kind: str, meta: dict | None = None) -> str:
+    dest_dir = LORA_DIR if kind == "lora" else CHECKPOINT_DIR
+    filename = _safe_name(filename)
+    dl_id = uuid.uuid4().hex[:10]
+    with _lock:
+        meta = meta or {}
+        _downloads[dl_id] = {"id": dl_id, "name": filename, "kind": kind, "status": "startet",
+                             "done": 0, "total": 0, "speed": 0, "error": None, "cancel": False,
+                             "preview": meta.get("preview"), "title": meta.get("modelName"),
+                             "versionId": meta.get("versionId"), "modelId": meta.get("modelId")}
+    threading.Thread(target=_run, args=(dl_id, url, dest_dir / filename, kind, meta or {}), daemon=True).start()
+    return dl_id
+
+
+def _update(dl_id, **kw):
+    with _lock:
+        _downloads[dl_id].update(kw)
+
+
+def _run(dl_id: str, url: str, dest: Path, kind: str, meta: dict):
+    cfg = load_config()
+    headers = {"User-Agent": "WAI-Studio/1.0"}
+    if cfg.get("civitai_api_key"):
+        headers["Authorization"] = f"Bearer {cfg['civitai_api_key']}"
+    part = dest.with_suffix(dest.suffix + ".part")
+    total, done, attempt, max_attempts = 0, 0, 0, 12
+    try:
+        while True:
+            # Teil-Download fortsetzen (z. B. nach Verbindungsabbruch oder Programmneustart)
+            done = part.stat().st_size if part.exists() else 0
+            h = dict(headers)
+            if done:
+                h["Range"] = f"bytes={done}-"
+            try:
+                done, total = _stream(dl_id, url, h, part, done, total)
+                break
+            except (requests.RequestException, StallError) as e:
+                attempt += 1
+                if attempt >= max_attempts:
+                    raise RuntimeError(f"Download nach {attempt} Versuchen abgebrochen: {e}") from e
+                _update(dl_id, status=f"verbinde neu ({attempt}/{max_attempts})", speed=0)
+                time.sleep(min(30, 2 * attempt))
+        part.replace(dest)
+        if kind == "lora":
+            _update(dl_id, status="analysiere", done=done, total=max(total, done), speed=0)
+            _write_lora_meta(dest, meta)
+        _update(dl_id, status="fertig", done=done, total=max(total, done), speed=0)
+    except InterruptedError:
+        part.unlink(missing_ok=True)
+        _update(dl_id, status="abgebrochen")
+    except Exception as e:
+        # .part behalten, damit ein erneuter Start fortsetzen kann
+        _update(dl_id, status="fehler", error=str(e))
+
+
+class StallError(Exception):
+    pass
+
+
+def _stream(dl_id: str, url: str, headers: dict, part: Path, done: int, total: int) -> tuple[int, int]:
+    with requests.get(url, headers=headers, stream=True, timeout=(20, 30), allow_redirects=True) as r:
+        if r.status_code in (401, 403):
+            raise RuntimeError("Anmeldung bei Civitai erforderlich (Einstellungen → Civitai-Login).")
+        if r.status_code == 416:  # bereits vollständig
+            return done, max(total, done)
+        r.raise_for_status()
+        if "text/html" in r.headers.get("content-type", ""):
+            raise RuntimeError("Civitai hat eine Webseite statt der Datei geliefert – bitte anmelden.")
+        length = int(r.headers.get("content-length") or 0)
+        if r.status_code == 206:
+            total = done + length
+            mode = "ab"
+        else:  # Server ignoriert Range -> neu beginnen
+            total, done, mode = length, 0, "wb"
+        _update(dl_id, status="lädt", total=total, done=done)
+
+        # Watchdog: hängt die Verbindung > 45 s ohne Daten, Verbindung schließen -> Neuversuch
+        state = {"t": time.time(), "stop": False, "stalled": False}
+
+        def watchdog():
+            while not state["stop"]:
+                time.sleep(2)
+                if time.time() - state["t"] > 45:
+                    state["stalled"] = True
+                    try:
+                        r.raw._fp.fp.raw._sock.close()  # type: ignore[attr-defined]
+                    except Exception:
+                        pass
+                    r.close()
+                    return
+
+        threading.Thread(target=watchdog, daemon=True).start()
+        last_done, last_t = done, time.time()
+        try:
+            with open(part, mode) as f:
+                for chunk in r.iter_content(chunk_size=1 << 20):
+                    if _downloads[dl_id]["cancel"]:
+                        raise InterruptedError
+                    f.write(chunk)
+                    done += len(chunk)
+                    now = time.time()
+                    state["t"] = now
+                    if now - last_t > 0.5:
+                        _update(dl_id, done=done, speed=(done - last_done) / (now - last_t))
+                        last_done, last_t = done, now
+        except InterruptedError:
+            raise
+        except Exception as e:
+            raise StallError(str(e)) from e
+        finally:
+            state["stop"] = True
+        if state["stalled"] or (total and done < total):
+            raise StallError("Verbindung unterbrochen")
+        return done, total
+
+
+def _write_lora_meta(dest: Path, meta: dict):
+    stem = dest.with_suffix("")
+    preview = meta.get("preview")
+    if preview:
+        try:
+            r = requests.get(preview, timeout=30, headers={"User-Agent": "WAI-Studio/1.0"})
+            if r.ok and r.headers.get("content-type", "").startswith("image"):
+                Path(str(stem) + ".preview.jpg").write_bytes(r.content)
+        except Exception:
+            pass
+    Path(str(stem) + ".civitai.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    try:  # Aktivierungs-Prompt gleich mit ermitteln
+        from . import lora_info
+        lora_info.analyze(dest, refresh=True)
+    except Exception as e:
+        print("LoRA-Analyse fehlgeschlagen:", e)

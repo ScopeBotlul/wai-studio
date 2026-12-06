@@ -1,0 +1,124 @@
+# WAI Studio
+
+Lokales Bildgenerierungs-Programm für **WAI-illustrious-SDXL** (aktuell v17.0) mit Civitai-Anbindung.
+
+## Installation & Start
+
+1. `install.bat` doppelklicken (erstellt `.venv`, installiert PyTorch mit CUDA und alle Pakete).
+2. `start.bat` starten – öffnet WAI Studio in einem eigenen Fenster (oder `python run.py` für den Browser, Adresse `http://127.0.0.1:7860`).
+3. Modell bereitstellen – eine der beiden Varianten:
+   - **Vorhandenes Modell nutzen:** Einstellungen → „Vorhandene Modell-Ordner einbinden“ → „Laufwerke durchsuchen“ (findet ComfyUI/Forge/A1111) oder Pfad eingeben. Es werden nur WAI/SDXL-kompatible Checkpoints und LoRAs angezeigt.
+   - **Herunterladen:** Update-Center → neueste WAI-Version (~6,6 GB). Abgebrochene Downloads werden automatisch fortgesetzt.
+4. Oben links in der Leiste das aktive Modell wählen.
+
+Voraussetzung: NVIDIA-GPU mit ≥ 8 GB VRAM (mit Einstellung „Wenig VRAM“ ab ~6 GB), Python 3.10–3.12.
+
+## Funktionen
+
+| Bereich | Inhalt |
+|---|---|
+| **Prompt → Bild** | Prompt/Negativ, Qualitäts-Tags, Stil-Presets, 10 Sampler, Schritte, CFG, Größen-Presets, Seed (🎲/♻), Anzahl, Endlos-Modus, Hires-Fix, LoRAs mit Gewicht, IP-Adapter (Plus / Plus-Face / Standard), ControlNet (Canny, Skizze, OpenPose, Tiefe), Live-Vorschau während des Generierens |
+| **Bild → Bild** | Variation, Inpainting (Maske malen, „nur maskierter Bereich“), Outpainting (Bild erweitern), Hochskalieren mit Detail-Neugenerierung, **Prompt aus Bild** (WD14-Tagger), Parameter aus PNG lesen (auch A1111/Forge-Bilder), Einfügen per Strg+V / Drag & Drop |
+| **Comic Studio** | Mehrere Seiten (A4), 9 Panel-Layouts, Prompt pro Panel + gemeinsame Charakter-/Stil-Tags, gemeinsame LoRAs & Charakter-Referenz (IP-Adapter) für konsistente Figuren, Seed-Sperre, Panel-Bild verschieben/zoomen (Alt+Ziehen / Alt+Mausrad), Sprechblasen (Sprache, Gedanke, Ausruf, Erzähltext, Soundeffekt) mit verschiebbarer Spitze, Projekte speichern/öffnen, Export als PNG |
+| **Comic: Figur festlegen** | „🎯 Aussehen aus Panel“ liest Aussehen & Kleidung eines gelungenen Panels per Tagger aus und schreibt sie in die gemeinsamen Charakter-Felder – sonst wählt das Modell bei jeder Pose neu (z. B. Strumpfhose statt Overknees). Warnung, wenn eine IP-Adapter-Referenz bei bekannten Figuren eher schadet |
+| **Comic: Outfits** | Zieht sich die Figur um: weitere Outfits anlegen (von Hand, per 🎯 aus einem Panel oder aus einer LoRA-Variante) und im Panel wählen. Das Outfit gilt ab diesem Panel, bis wieder gewechselt wird, und ersetzt dort „Kleidung“. Bei LoRA-Varianten werden die Trigger der anderen Varianten automatisch weggelassen |
+| **Comic: Panels** | Leeres Panel übernimmt Ort & Licht vom vorherigen (✕ leeren), „⤵ Übernehmen“ kopiert ausgewählte Felder aus einem anderen Panel, eingesetzte Bilder mit Generierungsdaten füllen die Panel-Felder automatisch |
+| **Als Referenz** | „👤 Als Referenz“ an Comic-Panels, Ergebnissen und in der Galerie: Ausschnitt (Gesicht / Figur / ganzes Bild) als IP-Adapter-Referenz übernehmen – ein gutes Vorbild für alle Panels hält die Figur gleich |
+| **LoRA-Browser** | Civitai-Suche direkt im Programm, **nur WAI-kompatible LoRAs** (Basismodell Illustrious, optional NoobAI), Vorschaubilder/Videos, NSFW-Filter & Unschärfe, Versionen, Trigger-Wörter, Ein-Klick-Download mit Fortschritt, Verwaltung installierter LoRAs |
+| **Galerie** | Alle Bilder (mit schnellen Vorschaubildern) und eingebetteten Parametern, „Einstellungen übernehmen“, Weiterverarbeitung, Löschen |
+| **Update-Center** | WAI- und **NoobAI**-Checkpoint-Versionen (NoobAI getrennt nach Epsilon und V-Pred) (Neueste markiert, Download mit Fortsetzen, Aktivieren; vorhandene Dateien werden per Hash erkannt, auch wenn sie anders heißen), Downloads, installierte Checkpoints, Python-Pakete gegen PyPI prüfen und aktualisieren, Programm-Version |
+| **Einstellungen** | Civitai-Login per API-Key (civitai.red), NSFW, NoobAI, Wenig-VRAM, VAE-fp16-Fix, Standard-Prompts |
+
+### Prompt-Syntax
+- Gewichtung wie A1111: `(silver hair:1.3)`, `(smile)`, `[background]`
+- Wildcards: `{red|blue|green} dress` → pro Bild zufällig (seed-abhängig)
+- Lange Prompts (> 77 Token) werden vollständig berücksichtigt.
+- Tags mit Klammern im Namen (z. B. `rossi_(arknights)`) werden beim Einfügen automatisch maskiert: `rossi_\(arknights\)`.
+
+### Strukturierter Prompt
+In allen Studios lässt sich der Prompt nach Kategorien aufteilen: **Charakter, Aussehen, Kleidung & Gegenstände, Ausdruck, Pose & Aktion, Bildausschnitt & Blick, Ort & Hintergrund, Licht & Stimmung, Stil, Sonstiges**.
+- Umschalter **Strukturiert / Freitext**. „⇅ Sortieren“ verteilt einen eingefügten Freitext-Prompt automatisch auf die Felder.
+- Die Felder werden in fester Reihenfolge zu einem Prompt zusammengesetzt.
+- Im Comic Studio stehen Charakter, Aussehen und Kleidung im gemeinsamen Bereich (gilt für alle Panels). Ausdruck, Pose, Bildausschnitt, Ort und Licht werden pro Panel gesetzt.
+- Die Einsortierung beruht auf Schlüsselwörtern und einer Liste von rund 2 700 Danbooru-Figuren. Seltene Tags landen unter „Sonstiges“.
+
+### LoRA-Aktivierung automatisch
+Beim Hinzufügen einer LoRA wird der Aktivierungs-Prompt ermittelt und in die passenden Felder eingefügt. Die Quellen:
+1. **Civitai**: Trigger-Wörter der Version. Bei fremden Dateien wird die Version per SHA256-Hash gesucht.
+2. **Trainingsdaten in der Datei** (Kohya-Metadaten): Trigger-Wort, typisches Aussehen und benannte **Outfit-Varianten**.
+3. **Beispielbilder auf Civitai**: Prompts, die die Ersteller tatsächlich verwendet haben.
+
+**Empfehlungen des Erstellers:** Beim Hinzufügen wird das Gewicht übernommen, das der Ersteller in seinen Beispielbildern nutzt (sonst 0,8). Verlangt die Beschreibung, ohne Qualitäts-Tags zu arbeiten (z. B. bei Pixel-Art), werden die Qualitäts-Tags abgeschaltet und `lowres`/`low quality` aus dem Negativ entfernt. Beim Entfernen der LoRA wird das wiederhergestellt. Der Hinweistext steht unter „ⓘ Ersteller“ auf dem Chip.
+
+Auf dem LoRA-Chip lässt sich die Variante wählen und das Aussehen ein- oder ausschalten. Mit ✎ kann man den Prompt bearbeiten oder neu ermitteln. Wird die LoRA entfernt, verschwinden auch ihre eingefügten Tags.
+
+Nach jedem Download wird automatisch analysiert. Im LoRA-Browser ermittelt „Aktivierung für alle ermitteln“ die Aktivierung für bereits vorhandene LoRAs.
+
+### Tag-Autovervollständigung
+Beim Tippen in jedem Prompt-Feld erscheinen passende Danbooru-Tags mit Häufigkeit (≈ 100 000 Tags inkl. Aliase, beim ersten Start automatisch geladen) sowie die Trigger-Wörter installierter LoRAs. Auswahl mit ↑↓ und Enter/Tab. Gehört ein Tag in eine andere Kategorie (z. B. „twintails“ im Feld Sonstiges), wird er direkt ins richtige Feld verschoben („→ Aussehen“). Ist NSFW in den Einstellungen aus, werden explizite Tags nicht vorgeschlagen.
+
+### Auf Deutsch schreiben
+- **„🇩🇪 → Tags“** im Prompt-Kopf (auch im Comic Studio für Figur und Panel): deutsche Beschreibung als Stichworte oder Sätze eingeben, z. B. „Frieren sitzt lächelnd auf einem Baumstamm im Wald, Winterjacke“ → `frieren, sitting, smile, log, forest, winter coat`. Vor dem Einfügen lassen sich die Tags prüfen und abwählen; die Tags werden automatisch in die passenden Felder sortiert.
+- Ablauf: Abschnitte, die im deutschen Tag-Wörterbuch stehen, werden direkt zum Tag; Figurennamen und LoRA-Trigger bleiben unverändert; der Rest wird mit opus-mt-de-en übersetzt und mit der Danbooru-Liste abgeglichen. Alles offline, ohne Grafikspeicher.
+- **Handlungen** bleiben erhalten: „schaut auf ein Haus“ → `looking at house` + `house`, „hält ein Schwert“ → `holding sword`, „lehnt an einer Wand“ → `leaning on wall`. Gibt es dafür keinen Danbooru-Tag, wird eine kurze englische Phrase eingefügt (im Dialog blau mit „Phrase“ markiert); SDXL versteht solche Phrasen meist.
+- Die **Autovervollständigung** versteht Deutsch („rote Ha…“ → `red hair · rote Haare`), unter dem aktiven Feld steht die deutsche Bedeutung der Tags.
+- Das Wörterbuch (`models/tagger/tags_de.json`, ~7 000 Tags maschinell übersetzt + handgepflegte Begriffe) wird beim ersten Gebrauch einmalig erstellt (lädt 2 × ~300 MB Übersetzungsmodelle).
+
+### LoRAs und Modelle vom PC einbinden
+LoRA-Browser → „Installiert“ → **„💻 PC durchsuchen“**: durchsucht alle Laufwerke (parallel, liest nur die Dateiköpfe) nach SDXL-LoRAs **und Modellen (Checkpoints wie WAI, NoobAI, andere SDXL-Modelle)**. Pro Ordner steht, was zu WAI/NoobAI passt, was schon in der Sammlung liegt und was für andere Modelle ist (SD 1.5, Flux, Wan, Anima …). Ausgewählte Ordner werden **eingebunden** – die Dateien werden direkt aus ihrem Ordner geladen, nichts wird kopiert (`extra_lora_dirs` / `extra_checkpoint_dirs`, Unterordner inklusive). LoRAs lassen sich auf Wunsch auch nach `models/loras` kopieren.
+
+### Lieblings-Ersteller
+Im LoRA-Browser neben jedem Ersteller-Namen ein **☆** – anklicken merkt den Ersteller. **„★ Ersteller“** oben listet alle gemerkten Ersteller; ein Klick zeigt nur ihre LoRAs (neueste zuerst). Ein Klick auf einen Ersteller-Namen filtert ebenfalls. Ersteller lassen sich dort auch per Benutzername hinzufügen oder entfernen.
+
+### ✨ Mehr davon
+Unter jedem Bild (Prompt → Bild): erzeugt 4 Varianten mit gleicher Komposition und leicht anderen Details (Startrauschen des Originals wird zu 20 % mit neuem Rauschen gemischt, Shift-Klick: 35 % = stärker abweichend). Funktioniert auch mit LoRAs, Bereichen und ControlNet.
+
+### 🕺 Posen-Editor
+ControlNet → **„🕺 Pose-Editor“**: Strichmännchen (OpenPose) direkt zusammenstellen statt ein passendes Foto zu suchen. Vorlagen (Stehen, Winken, Hände an der Hüfte, Arme verschränkt, Arme hoch, Gehen, Rennen, Sitzen, Knien, Seitenansicht), Gelenke ziehen, Figur verschieben, Mausrad = Größe, mehrere Figuren (gleich groß nebeneinander), Spiegeln, Gelenke per Doppelklick ausblenden (z. B. Beine beim Brustbild), Foto als Vorlage zum Nachzeichnen. „Als Pose übernehmen“ stellt ControlNet auf „Pose“. Klick auf das Steuerbild öffnet die Pose wieder zum Bearbeiten.
+
+### 🎓 LoRA trainieren
+Eigener Bereich in der Seitenleiste: Datensatz anlegen, 15–40 Bilder hinzufügen (Dateien, Drag & Drop oder aus der Galerie), Tags werden automatisch erkannt und sind pro Bild bearbeitbar, Trigger-Wort und Art (Figur, Stil, Outfit, Konzept) festlegen, Training starten. Trainiert wird auf dem aktiven Modell (WAI oder NoobAI, auch V-Pred) mit Rang 8/16/32, Min-SNR-Gewichtung, Gradient Checkpointing und fp16 (~11–13 GB Grafikspeicher, RTX 4080: ~1 Schritt/s). Ergebnis: `models/loras/<Name>.safetensors` im Kohya-Format (läuft auch in ComfyUI/Forge) mit automatisch erkanntem Trigger und Aussehen plus Vorschaubild. Datensätze liegen in `models/training`.
+
+### Charakter-Bibliothek
+„👤 Charakter“ im Prompt-Kopf (alle Studios inkl. Comic): Figur mit Charakter-/Aussehen-/Kleidungs-Feldern, LoRAs (Gewicht, Variante), Referenzbildern (IP-Adapter), Seed, Vorschaubild und Notizen speichern und mit einem Klick wieder einsetzen. Gespeichert in `models/characters`.
+
+### Bereiche (Regional Prompting, Prompt → Bild)
+Mehrere Figuren getrennt beschreiben, ohne dass sich Haarfarben und Outfits vermischen. Vorlagen (2 nebeneinander/übereinander, 3 Spalten, links groß) oder eigene Rechtecke ziehen; pro Bereich ein Prompt, Figuren auch direkt aus der Charakter-Bibliothek. Der Hauptprompt beschreibt die Szene (z. B. `2girls, park`), „Gemeinsam“ regelt, wie stark er überall mitwirkt. **Regional LoRA:** An jeder LoRA lässt sich unter „wirkt in“ ein Bereich wählen – die LoRA wirkt dann nur dort (ihre Wirkung wird mit der Bereichsmaske multipliziert; Text-Schlüssel der Cross-Attention nur für den Text des eigenen Bereichs). So bekommt Frieren keinen Fuchsschwanz von Rossis LoRA. **Automatisch verteilen:** Beim Einschalten der Bereiche (oder mit „⇣ Figuren verteilen“) werden Trigger und Aussehen jeder Charakter-LoRA aus dem Hauptprompt in einen eigenen Bereich verschoben – steht im Bereich schon ein Name („Frieren“), kommt die Figur dorthin. Im Hauptprompt bleibt die Szene (`2girls`, Pose, Ort), und jede Charakter-LoRA wird automatisch ihrem Bereich zugeordnet. Beim Ausschalten wandern die Tags zurück. Funktioniert mit Hires-Fix, ControlNet und IP-Adapter.
+
+### Programm-Updates (GitHub)
+Update-Center → **Programm**: prüft das in den Einstellungen eingetragene GitHub-Repository (neuestes Release, sonst `version.json` im Hauptzweig), zeigt die Neuerungen und installiert per Klick. Vorher wird der alte Stand unter `backup/` gesichert (die letzten 3); `config.json`, `models/`, `outputs/` und `.venv/` werden nie angefasst. Geänderte Python-Pakete werden nachinstalliert, danach „⟳ Jetzt neu starten“.
+
+**Neue Version veröffentlichen:** in `version.json` die Versionsnummer erhöhen und unter `changes` die Neuerungen eintragen, dann `git commit` + `git push` (optional zusätzlich ein GitHub-Release mit Tag `v1.2.0` – dessen Text erscheint dann als Änderungsnotiz).
+
+### Generieren & Speichern
+- Während einer Generierung ist **„Generieren“ gesperrt** (kein versehentlicher Doppelstart); rechts daneben **„■ Abbrechen“**.
+- Neue Bilder landen erst in `outputs/_unsaved` und **nicht in der Galerie**. **„💾 Speichern“** (oder Strg+S) übernimmt das angezeigte Bild in die Galerie; gespeicherte Bilder tragen in der Verlaufsleiste ein ✓. Nicht gespeicherte Bilder werden nach 3 Tagen beim Programmstart gelöscht.
+- Comic-Panels speichern ihre Bilder in `outputs/comics/_panels` (gehören zum Comic, erscheinen nicht in der Galerie).
+
+### Galerie
+Suche nach Prompt-Tags, Seed oder Dateiname, Filter nach LoRA und Zeitraum, Favoriten (★), Sammlungen, Mehrfachauswahl (Strg/Shift+Klick), Blättern mit ← →, **Vergleich** zweier Bilder mit Schieberegler (unterschiedliche Tags werden markiert). Ein Index (`outputs/.gallery_index.json`) hält die Suche auch bei vielen Bildern schnell.
+
+### LoRA-Updates & Vorschau
+- Installierte LoRAs werden einmal täglich (oder per „Jetzt prüfen“) auf neuere WAI-kompatible Versionen geprüft – Anzeige im Update-Center und im LoRA-Browser, Download mit einem Klick. Die alte Version bleibt erhalten.
+- LoRAs ohne Vorschaubild: „🖼 Vorschau erzeugen“ generiert ein Testbild mit dem ermittelten Aktivierungs-Prompt (auch für alle auf einmal).
+- Während eines Downloads oder einer Vorschau-Erzeugung zeigt die Vorschau einen Ladekreis mit Fortschritt in Prozent.
+
+### WAI & NoobAI
+- Beide Modelle basieren auf Illustrious – LoRAs funktionieren meist in beide Richtungen, am besten aber auf dem Modell, für das sie trainiert wurden.
+- Jede LoRA zeigt ein Badge relativ zum aktiven Modell: **✓** passt · **≈** meist kompatibel (WAI ↔ NoobAI) · **✗** anderes Basismodell (Pony, SDXL). Erkannt wird das über das Civitai-Basismodell bzw. die Trainingsdaten in der Datei.
+- Im LoRA-Browser (Installiert) lässt sich die Markierung pro LoRA überschreiben (WAI / NoobAI / WAI + NoobAI) und nach Familie filtern. Die LoRA-Auswahl sortiert passende LoRAs nach oben.
+- NoobAI-**V-Pred**-Modelle werden automatisch erkannt (v-prediction, Zero-SNR, CFG-Rescale 0,7). NoobAI-Checkpoints in BF16 werden speichersparend geladen.
+- Empfohlene NoobAI-Tags: `masterpiece, best quality, newest, absurdres, highres` · Negativ: `worst quality, old, early, low quality, lowres, signature, username, logo, bad hands, mutated hands` · Euler a, CFG 4–5, 28 Schritte.
+
+## Ordner
+- `models/checkpoints` – Checkpoints (eigene .safetensors hier ablegen)
+- `models/loras` – LoRAs (+ `.civitai.json` Infos und `.preview.jpg`)
+- `outputs/JJJJ-MM-TT` – generierte Bilder · `outputs/comics` – Comic-Seiten & Projekte
+- `config.json` – Einstellungen inkl. API-Key (nur lokal)
+
+IP-Adapter, ControlNet und Tagger werden beim ersten Einsatz automatisch von HuggingFace geladen.
+
+## Hinweise
+- IP-Adapter: **Plus Face bei 0,3–0,45** funktioniert mit WAI am besten; höhere Werte übersättigen.
+- Typische Zeiten auf einer RTX 4080: 832×1216 mit 20 Schritten ≈ 5 s, Hires-Fix ≈ 9 s.
+- Eingebundene Ordner werden nie verändert – Löschen geht nur im eigenen `models`-Ordner.

@@ -1,0 +1,1825 @@
+/* WAI Studio – Hauptlogik der Oberfläche */
+'use strict';
+
+// ============================================================ Hilfen
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtNum = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n ?? 0);
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  let data = null;
+  try { data = await r.json(); } catch { /* leer */ }
+  if (!r.ok) throw new Error((data && data.detail) || `HTTP ${r.status}`);
+  return data;
+}
+const post = (p, body) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+const del = p => api(p, { method: 'DELETE' });
+
+function toast(msg, type = '') {
+  const t = document.createElement('div');
+  t.className = 'toast ' + type;
+  t.textContent = msg;
+  $('#toasts').appendChild(t);
+  setTimeout(() => t.remove(), type === 'err' ? 7000 : 3500);
+}
+
+function modal(html) {
+  $('#modal-body').innerHTML = html;
+  $('#modal').classList.remove('hidden');
+  return $('#modal-body');
+}
+function closeModal() { $('#modal').classList.add('hidden'); $('#modal-body').innerHTML = ''; }
+$('#modal-x').onclick = closeModal;
+$('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+function fileToDataURL(file) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+}
+async function urlToDataURL(url) { return fileToDataURL(await (await fetch(url)).blob()); }
+function loadImage(src) {
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+}
+async function shrinkDataURL(src, max = 768) {
+  const img = await loadImage(src);
+  const s = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.92);
+}
+function sanitizeHTML(html) {
+  const doc = new DOMParser().parseFromString(html || '', 'text/html');
+  const ok = new Set(['P', 'BR', 'STRONG', 'B', 'EM', 'I', 'U', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'A', 'SPAN', 'CODE', 'PRE', 'BLOCKQUOTE', 'HR']);
+  const walk = node => {
+    [...node.children].forEach(el => {
+      walk(el);
+      if (!ok.has(el.tagName)) { el.replaceWith(...el.childNodes); return; }
+      const href = el.getAttribute('href');
+      [...el.attributes].forEach(a => el.removeAttribute(a.name));
+      if (el.tagName === 'A' && href && /^https?:/i.test(href)) { el.setAttribute('href', href); el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener'); }
+    });
+  };
+  walk(doc.body);
+  return doc.body.innerHTML;
+}
+
+let OPTIONS = null, CONFIG = null;
+const SIZES = [
+  ['1:1', 1024, 1024], ['Hoch 832×1216', 832, 1216], ['Quer 1216×832', 1216, 832], ['Hoch 896×1152', 896, 1152],
+  ['Quer 1152×896', 1152, 896], ['Hoch 768×1344', 768, 1344], ['Quer 1344×768', 1344, 768], ['Kino 1536×640', 1536, 640],
+];
+
+// ============================================================ Tabs
+function showTab(name) {
+  if (!document.getElementById('tab-' + name)) return;
+  if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+  $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
+  if (name === 'gallery' && !GAL.loaded) GAL.load(true);
+  if (name === 'updates') UPD.refresh();
+  if (name === 'browser' && !BR.loaded) BR.search(true);
+  if (name === 'comic') window.Comic && Comic.render();
+}
+$$('#nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (t && t !== activeTab()) showTab(t); });
+const activeTab = () => $('.tab.active').id.replace('tab-', '');
+
+// ============================================================ Generierungs-Panel
+const GEN = {}; // pro Panel: { loras: [], ip: [], cn: null }
+
+function slider(id, label, min, max, step, val) {
+  return `<div class="slider"><span>${label}</span>
+    <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">
+    <input type="number" id="${id}-n" min="${min}" max="${max}" step="${step}" value="${val}"></div>`;
+}
+function bindSliders(root) {
+  $$('.slider', root).forEach(s => {
+    const [r, n] = $$('input', s);
+    r.oninput = () => n.value = r.value;
+    n.oninput = () => r.value = n.value;
+  });
+}
+const num = id => parseFloat($('#' + id + '-n')?.value ?? $('#' + id).value);
+const setNum = (id, v) => { if ($('#' + id)) $('#' + id).value = v; if ($('#' + id + '-n')) $('#' + id + '-n').value = v; };
+
+function genPanelHTML(id, i2i = false) {
+  const styles = (OPTIONS.styles || []).map((s, i) => `<option value="${i}">${esc(s.name)}</option>`).join('');
+  const samplers = OPTIONS.samplers.map(s => `<option>${s}</option>`).join('');
+  const sizes = SIZES.map(([l, w, h]) => `<button data-w="${w}" data-h="${h}">${l}</button>`).join('');
+  const ips = Object.entries(OPTIONS.ip_adapters).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  const cns = Object.entries(OPTIONS.controlnets).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  return `
+  <div class="card">
+    ${PromptUI.panelHTML(id)}
+    <div class="row wrap">
+      <label class="chk"><input type="checkbox" id="${id}-quality" checked> Qualitäts-Tags</label>
+      <select id="${id}-style"><option value="">Kein Stil-Preset</option>${styles}</select>
+    </div>
+    <label>Negativ-Prompt <textarea id="${id}-negative" rows="3"></textarea></label>
+  </div>
+  <div class="card">
+    <h4>LoRAs <button class="btn small" id="${id}-lora-add">+ LoRA hinzufügen</button></h4>
+    <div class="lora-chips" id="${id}-loras"></div>
+  </div>
+  ${i2i ? '' : Regions.html(id)}
+  <details open><summary>Sampler, Größe & Seed</summary>
+    <label>Sampler <select id="${id}-sampler">${samplers}</select></label>
+    ${slider(id + '-steps', 'Schritte', 5, 80, 1, 28)}
+    ${slider(id + '-cfg', 'CFG-Skala', 1, 15, 0.5, 6)}
+    <div class="sizes" id="${id}-sizes">${sizes}</div>
+    <div class="row">
+      <label>Breite <input type="number" id="${id}-width" value="832" step="64" min="512" max="2048"></label>
+      <label>Höhe <input type="number" id="${id}-height" value="1216" step="64" min="512" max="2048"></label>
+      <button class="btn small" id="${id}-swap" title="Tauschen">⇅</button>
+    </div>
+    <div class="row">
+      <label>Seed <input type="number" id="${id}-seed" value="-1" style="width:140px"></label>
+      <button class="btn small" id="${id}-dice" title="Zufall">🎲</button>
+      <button class="btn small" id="${id}-recycle" title="Letzten Seed verwenden">♻</button>
+      <label>Anzahl <input type="number" id="${id}-batch" value="1" min="1" max="16" style="width:60px"></label>
+    </div>
+  </details>
+  ${i2i ? '' : `
+  <details><summary>Hires-Fix (Hochskalieren + Details)</summary>
+    <label class="chk"><input type="checkbox" id="${id}-hires"> Aktivieren</label>
+    ${slider(id + '-hscale', 'Faktor', 1.1, 2.5, 0.05, 1.5)}
+    ${slider(id + '-hden', 'Denoise', 0.1, 0.8, 0.05, 0.4)}
+    ${slider(id + '-hsteps', 'Schritte', 5, 50, 1, 15)}
+  </details>`}
+  <details><summary>IP-Adapter (Referenzbild für Stil/Charakter)</summary>
+    <div class="row wrap"><input type="file" id="${id}-ip-file" accept="image/*" multiple hidden>
+      <button class="btn small" id="${id}-ip-add">+ Referenzbild</button>
+      <select id="${id}-ip-variant">${ips}</select></div>
+    <div class="out-thumbs" id="${id}-ip-list"></div>
+    ${slider(id + '-ip-scale', 'Stärke', 0, 1, 0.05, 0.35)}
+    <div class="hint">Empfohlen 0,3–0,45 – höhere Werte übersättigen bei Anime-Modellen. Erster Einsatz lädt ~3,5 GB.</div>
+  </details>
+  ${i2i ? '' : `
+  <details><summary>ControlNet (Pose, Skizze, Kanten, Tiefe)</summary>
+    <div class="row wrap">
+      <select id="${id}-cn-type"><option value="">Aus</option>${cns}</select>
+      <select id="${id}-cn-pre">
+        <option value="none">Bild direkt verwenden</option><option value="canny">Kanten erkennen (Canny)</option>
+        <option value="invert">Invertieren (schwarze Linien → weiß)</option><option value="depth">Tiefenkarte berechnen</option>
+      </select></div>
+    <div class="row wrap"><input type="file" id="${id}-cn-file" accept="image/*" hidden>
+      <button class="btn small" id="${id}-cn-add">Steuerbild wählen</button>
+      <button class="btn small" id="${id}-cn-pose" title="Pose als Strichmännchen zusammenstellen – Gelenke ziehen, mehrere Figuren">🕺 Pose-Editor</button>
+      <button class="btn small" id="${id}-cn-prev">Vorschau</button>
+      <button class="btn small" id="${id}-cn-clear">Entfernen</button></div>
+    <div class="out-thumbs" id="${id}-cn-img"></div>
+    ${slider(id + '-cn-scale', 'Stärke', 0, 1.5, 0.05, 0.7)}
+    ${slider(id + '-cn-start', 'Start', 0, 1, 0.05, 0)}
+    ${slider(id + '-cn-end', 'Ende', 0, 1, 0.05, 1)}
+    <div class="hint">Skizze: Lineart (weiß auf schwarz) · Pose: OpenPose-Strichmännchen – am einfachsten mit dem 🕺 Pose-Editor · erster Einsatz lädt ~2,5–5 GB.</div>
+  </details>`}`;
+}
+
+function initGenPanel(id, container, i2i = false) {
+  GEN[id] = { loras: [], ip: [], cn: null, lastSeed: -1 };
+  container.innerHTML = genPanelHTML(id, i2i);
+  bindSliders(container);
+  PromptUI.bindPanel(id);
+  $('#' + id + '-negative').value = OPTIONS.default_negative || '';
+  const markSize = () => $$('#' + id + '-sizes button').forEach(b =>
+    b.classList.toggle('active', +b.dataset.w === +$('#' + id + '-width').value && +b.dataset.h === +$('#' + id + '-height').value));
+  $$('#' + id + '-sizes button').forEach(b => b.onclick = () => {
+    $('#' + id + '-width').value = b.dataset.w; $('#' + id + '-height').value = b.dataset.h; markSize();
+  });
+  $('#' + id + '-width').oninput = $('#' + id + '-height').oninput = markSize;
+  $('#' + id + '-swap').onclick = () => {
+    const w = $('#' + id + '-width'), h = $('#' + id + '-height'); [w.value, h.value] = [h.value, w.value]; markSize();
+  };
+  markSize();
+  $('#' + id + '-dice').onclick = () => $('#' + id + '-seed').value = -1;
+  $('#' + id + '-recycle').onclick = () => $('#' + id + '-seed').value = GEN[id].lastSeed;
+  $('#' + id + '-lora-add').onclick = () => openLoraPicker(l => addLora(id, l));
+  renderLoraChips(id);
+
+  // IP-Adapter
+  $('#' + id + '-ip-add').onclick = () => $('#' + id + '-ip-file').click();
+  $('#' + id + '-ip-file').onchange = async e => {
+    for (const f of e.target.files) GEN[id].ip.push(await shrinkDataURL(await fileToDataURL(f), 768));
+    GEN[id].ip = GEN[id].ip.slice(-4); e.target.value = ''; renderIP(id);
+  };
+  // ControlNet
+  if (!i2i) {
+    $('#' + id + '-cn-add').onclick = () => $('#' + id + '-cn-file').click();
+    $('#' + id + '-cn-file').onchange = async e => {
+      if (e.target.files[0]) { GEN[id].cn = await shrinkDataURL(await fileToDataURL(e.target.files[0]), 1536); GEN[id].pose = null; renderCN(id); }
+      if (!$('#' + id + '-cn-type').value) $('#' + id + '-cn-type').value = 'canny';
+      e.target.value = '';
+    };
+    Regions.init(id);
+    $('#' + id + '-cn-clear').onclick = () => { GEN[id].cn = null; GEN[id].pose = null; renderCN(id); };
+    $('#' + id + '-cn-pose').onclick = () => PoseEditor.open(id);
+    $('#' + id + '-cn-prev').onclick = async () => {
+      if (!GEN[id].cn) return toast('Erst ein Steuerbild wählen.', 'err');
+      try {
+        const r = await post('/api/control-preview', { image: GEN[id].cn, preprocess: $('#' + id + '-cn-pre').value });
+        modal(`<h3>ControlNet-Vorschau</h3><img src="${r.image}" style="max-width:100%">`);
+      } catch (e) { toast(e.message, 'err'); }
+    };
+  }
+}
+
+function renderIP(id) {
+  $('#' + id + '-ip-list').innerHTML = GEN[id].ip.map((s, i) => `<img src="${s}" title="Klicken zum Entfernen" data-i="${i}">`).join('');
+  $$('#' + id + '-ip-list img').forEach(im => im.onclick = () => { GEN[id].ip.splice(+im.dataset.i, 1); renderIP(id); });
+  document.dispatchEvent(new CustomEvent('ip-changed', { detail: id }));
+}
+function renderCN(id) {
+  $('#' + id + '-cn-img').innerHTML = GEN[id].cn ? `<img src="${GEN[id].cn}" ${GEN[id].pose ? 'title="Klicken: Pose bearbeiten" style="cursor:pointer"' : ''}>` : '';
+  const im = $('#' + id + '-cn-img img'); if (im && GEN[id].pose) im.onclick = () => PoseEditor.open(id);
+}
+
+/* Passt eine LoRA zum aktiven Checkpoint? WAI und NoobAI basieren beide auf Illustrious –
+   LoRAs funktionieren meist in beide Richtungen, am besten aber auf dem Modell, für das sie trainiert wurden. */
+const FAM_NAME = { wai: 'WAI', noobai: 'NoobAI', beide: 'WAI + NoobAI', pony: 'Pony', sdxl: 'SDXL', unbekannt: '?' };
+function loraCompat(l) {
+  const eff = l.compat || l.family || 'unbekannt';
+  const ck = MODELS.fam || null;
+  const label = FAM_NAME[eff] || eff;
+  let cls = 'unk', tip = `Trainiert für: ${label}${l.compat ? ' (manuell markiert)' : ''}`;
+  if (!ck) cls = 'unk';
+  else if (eff === 'beide' || eff === ck) { cls = 'ok'; tip += ' – passt zum aktiven Modell'; }
+  else if (['wai', 'noobai'].includes(ck) && ['wai', 'noobai'].includes(eff)) {
+    cls = 'mid'; tip += ` – auf ${FAM_NAME[ck]} meist kompatibel (beide basieren auf Illustrious)`;
+  } else if (['wai', 'noobai'].includes(ck) && ['pony', 'sdxl'].includes(eff)) { cls = 'bad'; tip += ` – passt nicht gut zu ${FAM_NAME[ck]}`; }
+  else if (ck === 'andere' && ['wai', 'noobai', 'pony'].includes(eff)) { cls = 'bad'; tip += ' – aktives Modell ist kein WAI/NoobAI'; }
+  else tip += ' – Kompatibilität unbekannt';
+  const sym = { ok: '✓', mid: '≈', bad: '✗', unk: '' }[cls];
+  return { cls, tip, label, html: `<span class="fam ${cls}" title="${esc(tip)}">${sym ? sym + ' ' : ''}${esc(label)}</span>` };
+}
+
+function renderLoraChips(id) {
+  const el = $('#' + id + '-loras');
+  if (!GEN[id].loras.length) { el.innerHTML = '<span class="hint">Keine LoRAs aktiv – füge welche aus deiner Sammlung hinzu.</span>'; return; }
+  el.innerHTML = GEN[id].loras.map((l, i) => {
+    const a = l.act, vars = a?.variants || [];
+    const trig = (l.trigger || []).join(', ');
+    return `
+    <div class="lora-chip" data-i="${i}">
+      ${l.preview ? `<img src="${l.preview}">` : '<div class="noimg"></div>'}
+      <div class="nm" title="${esc(l.name)}">${esc(l.title || l.name)} ${loraCompat(l).html}</div>
+      <input type="range" min="-1" max="2" step="0.05" value="${l.weight}">
+      <input type="number" min="-2" max="3" step="0.05" value="${l.weight}">
+      <button data-a="del" title="Entfernen (eingefügte Tags werden mit entfernt)">✕</button>
+      ${GEN[id].regOn && GEN[id].regions?.length ? `<div class="reg-sel">wirkt in <select data-a="reg" title="Regional LoRA: nur in einem Bereich wirken lassen, damit sich Figuren nicht vermischen">
+        <option value="">ganzem Bild</option>${GEN[id].regions.map((r, k) => `<option value="${k}" ${l.region === k ? 'selected' : ''}>Bereich ${k + 1}${r.prompt ? ' · ' + esc(r.prompt.slice(0, 18)) : ''}</option>`).join('')}</select></div>` : ''}
+      <div class="act">${l.loading ? '⏳ ermittle Aktivierungs-Prompt …' : `
+        Aktivierung: ${trig ? `<b>${esc(trig)}</b>` : '<i>kein Trigger nötig</i>'}
+        ${vars.length ? `<select data-a="var" title="Outfit / Variante">${['<option value="-1">– keine Variante –</option>', ...vars.map((v, k) =>
+          `<option value="${k}" ${k === l.variant ? 'selected' : ''}>${esc(v.name)}${v.trigger.length ? ' · ' + esc(v.trigger.join(', ')) : ''}</option>`)].join('')}</select>` : ''}
+        ${a && (a.core?.length || vars.some(v => v.tags.length)) ? `<label class="chk" title="Typische Aussehens-/Outfit-Tags mit einfügen"><input type="checkbox" data-a="look" ${l.withLook ? 'checked' : ''}> Aussehen</label>` : ''}
+        <button data-a="edit" title="Aktivierungs-Prompt ansehen/bearbeiten">bearbeiten</button>
+        ${l.hints?.note ? `<span class="hint-c" title="${esc(l.hints.note)}">ⓘ Ersteller${l.hints.weight != null ? ` · Gewicht ${l.hints.weight}` : ''}${l.hints.no_quality ? ' · ohne Qualitäts-Tags' : ''}</span>` : ''}`}
+      </div>
+    </div>`;
+  }).join('');
+  $$('.lora-chip', el).forEach(c => {
+    const i = +c.dataset.i, l = GEN[id].loras[i], r = $('input[type=range]', c), n = $('input[type=number]', c);
+    r.oninput = () => { n.value = r.value; l.weight = +r.value; };
+    n.oninput = () => { r.value = n.value; l.weight = +n.value; };
+    $('[data-a=del]', c).onclick = () => { PromptUI.removeTags(id, l.inserted || []); restoreQuality(id, l); GEN[id].loras.splice(i, 1); renderLoraChips(id); promptChanged(id); };
+    const v = $('[data-a=var]', c); if (v) v.onchange = () => { l.variant = +v.value; applyActivation(id, l); };
+    const rg = $('[data-a=reg]', c); if (rg) rg.onchange = () => { l.region = rg.value === '' ? null : +rg.value; };
+    const lk = $('[data-a=look]', c); if (lk) lk.onchange = () => { l.withLook = lk.checked; applyActivation(id, l); };
+    const ed = $('[data-a=edit]', c); if (ed) ed.onclick = () => editActivation(l.name, act => { l.act = act; applyActivation(id, l); });
+  });
+}
+
+const promptChanged = id => document.dispatchEvent(new CustomEvent('prompt-changed', { detail: id }));
+
+async function fetchActivation(name, refresh = false) {
+  return (await api(`/api/loras/activation?name=${encodeURIComponent(name)}${refresh ? '&refresh=true' : ''}`)).activation;
+}
+
+function activationTags(l) {
+  const a = l.act || { trigger: [], core: [], variants: [] };
+  const v = l.variant >= 0 ? a.variants?.[l.variant] : null;
+  return { trigger: [...a.trigger, ...(v?.trigger || [])], look: [...(a.core || []), ...(v?.tags || [])] };
+}
+
+/* Fügt Trigger (+ optional Aussehen) der LoRA in den Prompt ein; vorher von ihr eingefügte Tags werden ersetzt. */
+function applyActivation(id, l) {
+  if (l.inserted?.length) PromptUI.removeTags(id, l.inserted);
+  const { trigger, look } = activationTags(l);
+  l.trigger = trigger.map(escapeTagParens);
+  const kind = l.act?.kind;
+  const key = ['stil', 'pose', 'kleidung', 'ort'].includes(kind) ? kind : 'charakter';
+  const added = PromptUI.addTags(id, trigger, { forceKey: key });
+  const added2 = l.withLook ? PromptUI.addTags(id, look, { triggers: trigger }) : [];
+  l.inserted = [...added, ...added2];
+  renderLoraChips(id);
+  promptChanged(id);
+}
+
+/* Manche Stil-LoRAs (z. B. Pixel-Art) vertragen keine Qualitäts-Tags: "masterpiece/best quality" und
+   "lowres/low quality" im Negativ arbeiten direkt gegen den Stil. Auf Wunsch des Erstellers abschalten. */
+const LOWQ_NEG = /^(lowres|low quality|bad quality|worst quality|worst detail|jpeg artifacts|low res|blurry|pixelated|pixel art|sketch)$/i;
+function dropQuality(id, l) {
+  const q = $('#' + id + '-quality'), n = $('#' + id + '-negative');
+  const undo = { quality: null, neg: [] };
+  if (q && q.checked) { q.checked = false; undo.quality = true; q.dispatchEvent(new Event("change", { bubbles: true })); }
+  if (n) {
+    const parts = n.value.split(',').map(t => t.trim()).filter(Boolean);
+    undo.neg = parts.filter(t => LOWQ_NEG.test(t.replace(/[()]/g, '').replace(/:[\d.]+$/, '')));
+    if (undo.neg.length) n.value = parts.filter(t => !undo.neg.includes(t)).join(", "); n.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  l.undoQuality = undo;
+  return undo;
+}
+function restoreQuality(id, l) {
+  const u = l.undoQuality;
+  if (!u || GEN[id].loras.some(x => x !== l && x.undoQuality)) return;
+  const q = $('#' + id + '-quality'), n = $('#' + id + '-negative');
+  if (u.quality && q) { q.checked = true; q.dispatchEvent(new Event("change", { bubbles: true })); }
+  if (u.neg.length && n) n.value = [n.value.trim(), ...u.neg].filter(Boolean).join(", "); n && n.dispatchEvent(new Event("input", { bubbles: true }));
+  if (u.quality || u.neg.length) toast('Qualitäts-Tags wiederhergestellt');
+}
+
+async function addLora(id, l, weight = null) {
+  if (GEN[id].loras.some(x => x.name === l.name)) return toast('LoRA ist bereits aktiv.');
+  const entry = { name: l.name, title: l.title, preview: l.preview, weight: weight ?? 0.8, act: null, variant: -1, inserted: [], loading: true,
+    family: l.family, compat: l.compat };
+  const cp = loraCompat(entry);
+  if (cp.cls === 'bad' || cp.cls === 'mid') toast(cp.tip);
+  GEN[id].loras.push(entry);
+  renderLoraChips(id);
+  try {
+    const r = await api(`/api/loras/activation?name=${encodeURIComponent(l.name)}`);
+    entry.act = r.activation; entry.hints = r.hints || {};
+    if (weight == null && entry.hints.weight != null) entry.weight = entry.hints.weight;  // Empfehlung des Erstellers
+  }
+  catch (e) {
+    entry.act = { trigger: (l.trainedWords || []).flatMap(w => PromptUI.split(w)).slice(0, 1), core: [], variants: [], kind: 'sonstiges', sources: [] };
+    toast('Aktivierung konnte nicht ermittelt werden: ' + e.message, 'err');
+  }
+  entry.loading = false;
+  entry.variant = entry.act.variants?.length ? 0 : -1;
+  entry.withLook = ['charakter', 'kleidung'].includes(entry.act.kind) && !!(entry.act.core?.length || entry.act.variants?.length);
+  if (!GEN[id].loras.includes(entry)) return; // inzwischen entfernt
+  if (entry.hints?.no_quality) {
+    const u = dropQuality(id, entry);
+    if (u.quality || u.neg.length) toast(`${entry.title}: Laut Ersteller ohne Qualitäts-Tags verwenden – ${[u.quality ? 'Qualitäts-Tags aus' : '', u.neg.length ? 'aus Negativ entfernt: ' + u.neg.join(', ') : ''].filter(Boolean).join(' · ')}`, 'ok');
+  }
+  applyActivation(id, entry);
+  const n = (entry.trigger || []).length;
+  toast(n ? `Aktivierung eingefügt: ${entry.trigger.join(', ')}` : `${entry.title}: kein Trigger-Wort nötig${entry.withLook ? ' – Aussehen eingefügt' : ''}`, 'ok');
+}
+
+async function editActivation(name, onSaved) {
+  let r;
+  try { r = await api(`/api/loras/activation?name=${encodeURIComponent(name)}`); } catch (e) { return toast(e.message, 'err'); }
+  const draw = a => {
+    const body = modal(`<h3>Aktivierungs-Prompt · ${esc(r.title)}</h3>
+      <div class="hint">Ermittelt aus: ${esc((a.sources || []).join(' · ') || 'keine Quelle gefunden')}${a.edited ? ' · <b>manuell bearbeitet</b>' : ''}</div><br>
+      <div class="act-edit">
+        <label>Trigger-Wort(e) – aktivieren die LoRA <textarea id="ae-trig" rows="2">${esc(a.trigger.join(', '))}</textarea></label>
+        <label>Typisches Aussehen / Outfit <textarea id="ae-core" rows="4">${esc((a.core || []).join(', '))}</textarea></label>
+        ${a.variants?.length ? `<h4>Varianten (Outfits)</h4>${a.variants.map(v => `<div class="folder"><span class="chip act">${esc(v.name)}</span><b>${esc(v.trigger.join(', '))}</b><span class="hint">${esc(v.tags.join(', '))}</span></div>`).join('')}` : ''}
+        ${r.trainedWords?.length ? `<h4>Original-Trigger auf Civitai</h4><div class="params">${esc(r.trainedWords.join('\n'))}</div>` : ''}
+      </div><br>
+      <div class="row"><button class="btn primary" id="ae-save">Speichern</button><button class="btn" id="ae-refresh">⟳ Neu ermitteln</button></div>`);
+    $('#ae-save', body).onclick = async () => {
+      const res = await post('/api/loras/activation', { name, trigger: PromptUI.split($('#ae-trig').value), core: PromptUI.split($('#ae-core').value) });
+      closeModal(); toast('Aktivierung gespeichert', 'ok'); onSaved && onSaved(res.activation);
+    };
+    $('#ae-refresh', body).onclick = async () => {
+      $('#ae-refresh').disabled = true; $('#ae-refresh').textContent = 'Ermittle …';
+      try { r = await api(`/api/loras/activation?name=${encodeURIComponent(name)}&refresh=true`); draw(r.activation); }
+      catch (e) { toast(e.message, 'err'); }
+    };
+  };
+  draw(r.activation);
+}
+
+/* Klammern in Tag-Namen wie "rossi_(arknights)" maskieren – sonst werden sie als Gewichtung gelesen.
+   Echte Gewichtungen wie "(tag:1.2)" und bereits maskierte "\(" bleiben unverändert. */
+function escapeTagParens(text) {
+  const weights = [];
+  let t = String(text).replace(/\((?:[^()]*?):\s*-?[0-9.]+\)/g, m => `\u0000${weights.push(m) - 1}\u0000`);
+  t = t.replace(/(^|[^\\])\(/g, '$1\\(').replace(/(^|[^\\])\)/g, '$1\\)');
+  t = t.replace(/(^|[^\\])\(/g, '$1\\(').replace(/(^|[^\\])\)/g, '$1\\)'); // direkt aufeinanderfolgende
+  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => weights[+i]);
+}
+
+/* Suche in installierten LoRAs: Titel, Dateiname, Trigger, Aussehen, Outfit-Varianten, Art, Familie.
+   Mehrere Wörter = alle müssen vorkommen („fox ears“, „frieren winter“, „stil pixel“). */
+function loraMatches(l, q) {
+  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const a = l.activation || {};
+  const hay = [l.title, l.name, l.version, a.kind, l.compat || l.family, FAM_NAME[l.compat || l.family], ...(a.trigger || []), ...(a.core || []),
+    ...(a.variants || []).flatMap(v => [v.name, ...v.trigger, ...v.tags]), ...(l.trainedWords || [])].filter(Boolean).join(' ').toLowerCase().replace(/_/g, ' ');
+  return words.every(w => hay.includes(w));
+}
+
+async function openLoraPicker(onPick) {
+  let list = [];
+  try { list = await api('/api/loras'); } catch (e) { return toast(e.message, 'err'); }
+  const body = modal(`<h3>LoRA aus Sammlung wählen</h3>
+    <div class="row"><input id="lp-filter" placeholder="Suchen: Name, Trigger, Aussehen (z. B. fox ears), Outfit, Stil …" style="flex:1" data-noac>
+    <button class="btn small" id="lp-browse">Neue LoRAs im Browser suchen</button></div>
+    <div class="hint">Der Aktivierungs-Prompt (Trigger-Wörter, Outfit-Varianten, typisches Aussehen) wird automatisch ermittelt und in die passenden Prompt-Felder einsortiert.</div><br>
+    <div class="picker-grid" id="lp-grid"></div>`);
+  const draw = () => {
+    const f = $('#lp-filter').value.toLowerCase();
+    const rank = { ok: 0, mid: 1, unk: 2, bad: 3 };
+    const items = list.filter(l => loraMatches(l, f))
+      .sort((a, b) => rank[loraCompat(a).cls] - rank[loraCompat(b).cls]);
+    $('#lp-grid').innerHTML = items.length ? items.map((l, i) => `
+      <div class="lcard" data-n="${esc(l.name)}">
+        <div class="thumb">${l.preview ? `<img src="${l.preview}" loading="lazy">` : ''}</div>
+        <div class="meta"><div class="title">${esc(l.title)}</div><div class="sub">${loraCompat(l).html} ${esc(l.version || '')} · ${l.size_mb} MB</div></div>
+      </div>`).join('') : '<span class="hint">Noch keine LoRAs installiert. Im LoRA-Browser kannst du welche herunterladen.</span>';
+    $$('#lp-grid .lcard').forEach(c => c.onclick = () => { onPick(list.find(l => l.name === c.dataset.n)); closeModal(); });
+  };
+  $('#lp-filter', body).oninput = draw;
+  $('#lp-browse', body).onclick = () => { closeModal(); showTab('browser'); };
+  draw();
+}
+
+function collectParams(id) {
+  const style = OPTIONS.styles[$('#' + id + '-style').value];
+  const user = PromptUI.get(id);
+  const parts = [];
+  if ($('#' + id + '-quality').checked && OPTIONS.default_positive) parts.push(OPTIONS.default_positive);
+  if (style?.positive) parts.push(style.positive);
+  if (user) parts.push(user);
+  const negParts = [$('#' + id + '-negative').value.trim()];
+  if (style?.negative) negParts.push(style.negative);
+  const p = {
+    prompt: parts.join(', '), negative: negParts.filter(Boolean).join(', '),
+    sampler: $('#' + id + '-sampler').value, steps: num(id + '-steps'), cfg: num(id + '-cfg'),
+    width: +$('#' + id + '-width').value, height: +$('#' + id + '-height').value,
+    seed: parseInt($('#' + id + '-seed').value || '-1'), batch: +$('#' + id + '-batch').value || 1,
+    loras: GEN[id].loras.map(l => ({ name: l.name, weight: l.weight })),  // Bereich (Regional LoRA) ergänzt Regions.collect
+    ui: { prompt: user, pstate: PromptUI.state(id), negative: $('#' + id + '-negative').value, quality: $('#' + id + '-quality').checked, style: $('#' + id + '-style').value },
+  };
+  if (GEN[id].ip.length) p.ip = { images: GEN[id].ip, variant: $('#' + id + '-ip-variant').value, scale: num(id + '-ip-scale') };
+  if ($('#' + id + '-hires')?.checked) p.hires = { scale: num(id + '-hscale'), denoise: num(id + '-hden'), steps: num(id + '-hsteps') };
+  const cnType = $('#' + id + '-cn-type')?.value;
+  if (cnType) {
+    if (!GEN[id].cn) throw new Error('ControlNet ist aktiv, aber kein Steuerbild gewählt.');
+    p.controlnet = { type: cnType, image: GEN[id].cn, preprocess: $('#' + id + '-cn-pre').value,
+      scale: num(id + '-cn-scale'), start: num(id + '-cn-start'), end: num(id + '-cn-end') };
+  }
+  Regions.collect(id, p);
+  return p;
+}
+
+async function applyParams(id, p, { size = true, seed = true } = {}) {
+  if (!p) return;
+  if (p.ui) {
+    if (p.ui.pstate) PromptUI.restore(id, p.ui.pstate); else PromptUI.setText(id, p.ui.prompt ?? '');
+    $('#' + id + '-negative').value = p.ui.negative ?? '';
+    $('#' + id + '-quality').checked = !!p.ui.quality;
+    $('#' + id + '-style').value = p.ui.style ?? '';
+  } else {
+    PromptUI.setText(id, p.prompt ?? '');
+    $('#' + id + '-negative').value = p.negative ?? '';
+    $('#' + id + '-quality').checked = false; $('#' + id + '-style').value = '';
+  }
+  if (p.sampler) $('#' + id + '-sampler').value = p.sampler;
+  if (p.steps) setNum(id + '-steps', p.steps);
+  if (p.cfg) setNum(id + '-cfg', p.cfg);
+  if (size && p.width) { $('#' + id + '-width').value = p.width; $('#' + id + '-height').value = p.height; $('#' + id + '-width').oninput(); }
+  if (seed && p.seed != null) $('#' + id + '-seed').value = p.seed;
+  if (p.loras) {
+    const local = await api('/api/loras').catch(() => []);
+    GEN[id].loras = [];
+    const missing = [];
+    p.loras.forEach(l => {
+      const m = local.find(x => x.name === l.name);
+      if (m) GEN[id].loras.push({ name: m.name, title: m.title, preview: m.preview, weight: l.weight, act: m.activation, variant: -1,
+        inserted: [], trigger: (m.activation?.trigger || []).map(escapeTagParens), region: l.region ?? null });
+      else missing.push(l.name);
+    });
+    renderLoraChips(id);
+    if (missing.length) toast('Nicht installierte LoRAs: ' + missing.join(', '), 'err');
+  }
+  Regions.restore(id, p);
+  if (p.hires && $('#' + id + '-hires')) {
+    $('#' + id + '-hires').checked = true;
+    setNum(id + '-hscale', p.hires.scale); setNum(id + '-hden', p.hires.denoise); setNum(id + '-hsteps', p.hires.steps);
+  }
+}
+
+// ============================================================ Ausgabe & Jobs
+const OUT = {};
+
+function outputHTML(id) {
+  return `<div class="out-card">
+    <div class="go-row"><button class="btn primary big" id="${id}-go">Generieren <span style="opacity:.6;font-weight:400">· Strg+Enter</span></button>
+      <button class="btn big stop" id="${id}-stop" disabled title="Laufende Generierung abbrechen">■ Abbrechen</button></div>
+    <div class="row"><label class="chk"><input type="checkbox" id="${id}-loop"> Endlos generieren</label>
+      <span class="hint" id="${id}-msg" style="margin-left:auto"></span></div>
+    <div class="progress"><div id="${id}-bar"></div></div>
+    <div class="out-main" id="${id}-main"><span class="empty">Hier erscheinen deine Bilder</span></div>
+    <div class="out-actions" id="${id}-actions"></div>
+    <div class="out-thumbs" id="${id}-thumbs"></div>
+  </div>`;
+}
+
+function initOutput(id, container, collect) {
+  OUT[id] = { history: [], sel: null, jobs: new Set(), collect };
+  container.innerHTML = outputHTML(id);
+  $('#' + id + '-go').onclick = () => generate(id);
+  $('#' + id + '-stop').onclick = () => {
+    $('#' + id + '-loop').checked = false;
+    OUT[id].jobs.forEach(j => post(`/api/jobs/${j}/cancel`));
+    $('#' + id + '-msg').textContent = 'Wird abgebrochen …';
+  };
+}
+
+/* Während einer Generierung: „Generieren“ gesperrt (kein versehentlicher Doppelklick), „Abbrechen“ aktiv. */
+function setBusy(id, busy) {
+  OUT[id].busy = busy;
+  const go = $('#' + id + '-go'), stop = $('#' + id + '-stop');
+  if (go) { go.disabled = busy; go.classList.toggle('busy', busy); go.firstChild.textContent = busy ? 'Generiert … ' : 'Generieren '; }
+  if (stop) stop.disabled = !busy;
+}
+
+async function pollJob(jobId, onUpdate) {
+  for (;;) {
+    await sleep(450);
+    let j;
+    try { j = await api('/api/jobs/' + jobId); } catch { continue; }
+    onUpdate && onUpdate(j);
+    if (['fertig', 'fehler', 'abgebrochen'].includes(j.status)) return j;
+  }
+}
+
+async function generate(id, again = false, override = null) {
+  if (OUT[id].busy && !again) return;  // läuft schon
+  setBusy(id, true);
+  let params;
+  try { params = override || await OUT[id].collect(); } catch (e) { setBusy(id, false); return toast(e.message, 'err'); }
+  let jobId;
+  try { jobId = (await post('/api/generate', params)).job_id; } catch (e) { setBusy(id, false); return toast(e.message, 'err'); }
+  OUT[id].jobs.add(jobId);
+  const j = await pollJob(jobId, j => {
+    $('#' + id + '-bar').style.width = (100 * j.step / Math.max(1, j.total)) + '%';
+    $('#' + id + '-msg').textContent = j.message || '';
+    if (j.preview) $('#' + id + '-main').innerHTML = `<img src="${j.preview}" style="image-rendering:auto;filter:blur(1px)">`;
+  });
+  OUT[id].jobs.delete(jobId);
+  $('#' + id + '-bar').style.width = '0%';
+  if (j.status === 'fehler') { toast(j.error, 'err'); $('#' + id + '-msg').textContent = 'Fehler'; }
+  j.images.forEach(im => addResult(id, im, params));
+  if (j.images.length) { GEN[id] && (GEN[id].lastSeed = j.images[0].seed); showResult(id, OUT[id].history[0]); }
+  if (j.status === 'fertig' && $('#' + id + '-loop').checked) return generate(id, true);
+  setBusy(id, false);
+  if (j.status === 'abgebrochen') $('#' + id + '-msg').textContent = 'Abgebrochen';
+}
+
+function addResult(id, im, params) {
+  OUT[id].history.unshift({ ...im, params: { ...params, seed: im.seed } });
+  OUT[id].history = OUT[id].history.slice(0, 60);
+  renderThumbs(id);
+}
+function renderThumbs(id) {
+  $('#' + id + '-thumbs').innerHTML = OUT[id].history.map((h, i) => {
+    const u = h.url.includes('/_unsaved/');
+    return `<span class="othumb ${u ? '' : 'saved'}" title="${u ? 'Nicht gespeichert' : 'In der Galerie gespeichert'}"><img src="${h.url}" data-i="${i}" loading="lazy" class="${OUT[id].sel === h ? 'sel' : ''}"></span>`;
+  }).join('');
+  $$('#' + id + '-thumbs img').forEach(t => t.onclick = () => showResult(id, OUT[id].history[+t.dataset.i]));
+}
+
+/* „✨ Mehr davon“: 4 Varianten mit demselben Ausgangsrauschen (leicht gemischt). */
+let MORE_SHIFT = false;
+document.addEventListener('mousedown', e => { MORE_SHIFT = e.shiftKey; }, true);
+function moreLikeThis(id, r, strong = false) {
+  const src = r.params?.variation ? r.params.variation.seed : r.seed;  // Variante einer Variante → vom Original aus
+  const params = { ...r.params, batch: 4, seed: Math.floor(Math.random() * 4294967295), variation: { seed: src, strength: strong ? 0.35 : 0.2 } };
+  toast(`✨ 4 Varianten von Seed ${src}${strong ? ' (stärker abweichend)' : ''}`);
+  return generate(id, false, params);
+}
+
+/* „💾 Speichern“: erst jetzt kommt das Bild in die Galerie. */
+async function saveResult(id, r) {
+  if (!r || !r.url.includes('/_unsaved/')) return toast('Schon in der Galerie gespeichert.');
+  try {
+    const res = await post('/api/images/keep', { url: r.url });
+    r.url = res.url;
+    GAL.loaded = false;
+    toast('In der Galerie gespeichert', 'ok');
+    if (OUT[id].sel === r) showResult(id, r); else renderThumbs(id);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function showResult(id, r) {
+  if (!r) return;
+  OUT[id].sel = r;
+  $('#' + id + '-main').innerHTML = `<img src="${r.url}" title="Klicken für Vollbild">`;
+  $('#' + id + '-main img').onclick = () => window.open(r.url, '_blank');
+  $$('#' + id + '-thumbs img').forEach(t => t.classList.toggle('sel', OUT[id].history[+t.dataset.i] === r));
+  $('#' + id + '-msg').textContent = `Seed ${r.seed} · ${r.width}×${r.height}`;
+  $('#' + id + '-actions').innerHTML = `
+    <button class="btn small" data-a="i2i">→ Variation</button>
+    <button class="btn small" data-a="inpaint">→ Inpainting</button>
+    <button class="btn small" data-a="upscale">→ Hochskalieren</button>
+    ${(r.params?.mode || 'txt2img') === 'txt2img' ? '<button class="btn small" data-a="more" title="4 Varianten dieses Bildes: gleiche Komposition, leicht andere Details (Shift-Klick: stärker abweichend)">✨ Mehr davon</button>' : ''}
+    <button class="btn small" data-a="seed">Seed übernehmen</button>
+    <button class="btn small" data-a="comic">→ Comic-Panel</button>
+    <button class="btn small" data-a="ref" title="Ausschnitt als IP-Adapter-Referenz (gleichbleibende Figur)">👤 Als Referenz</button>
+    <a class="btn small" href="${r.url}" download title="Als Datei herunterladen">⬇ Download</a>`;
+  const unsaved = r.url.includes('/_unsaved/');
+  $('#' + id + '-actions').insertAdjacentHTML('afterbegin', unsaved
+    ? '<button class="btn small primary" data-a="save" title="In der Galerie speichern (Strg+S)">💾 Speichern</button>'
+    : '<span class="saved-ok">✓ In der Galerie</span>');
+  renderThumbs(id);
+  $$('#' + id + '-actions button').forEach(b => b.onclick = () => resultAction(id, r, b.dataset.a));
+}
+
+async function resultAction(id, r, a) {
+  if (a === 'save') return saveResult(id, r);
+  if (a === 'more') return moreLikeThis(id, r, MORE_SHIFT);
+  if (a === 'seed') { if (GEN[id]) $('#' + id + '-seed').value = r.seed; return toast('Seed ' + r.seed + ' übernommen'); }
+  if (a === 'comic') return Comic.receiveImage(r.url, r.seed);
+  if (a === 'ref') return RefCrop.open(r.url, id === 'i2i' ? 'i2i' : 't2i');
+  await I2I.fromURL(r.url, { i2i: 'img2img', inpaint: 'inpaint', upscale: 'upscale' }[a], r.params);
+}
+
+// Strg+Enter
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
+    const t = activeTab(), id = t === 'txt2img' ? 't2i' : t === 'img2img' ? 'i2i' : null;
+    if (id && OUT[id]?.sel) { e.preventDefault(); saveResult(id, OUT[id].sel); }
+  }
+  if (e.ctrlKey && e.key === 'Enter') {
+    const t = activeTab();
+    if (t === 'txt2img') generate('t2i'); else if (t === 'img2img') generate('i2i');
+  }
+});
+
+// ============================================================ Bild → Bild
+const I2I = {
+  mode: 'img2img', src: null, erase: false, hasImage: false,
+  init() {
+    initGenPanel('i2i', $('#i2i-controls'), true);
+    $('#i2i-strength-wrap').innerHTML = slider('i2i-strength', 'Stärke (Denoise)', 0.05, 1, 0.01, 0.55)
+      + slider('i2i-blur', 'Masken-Weichzeichnung', 0, 64, 1, 8);
+    bindSliders($('#i2i-strength-wrap'));
+    initOutput('i2i', $('#i2i-output'), () => this.collect());
+
+    const drop = $('#i2i-drop'), file = $('#i2i-file');
+    drop.onclick = () => { if (this.mode !== 'inpaint' || !this.hasImage) file.click(); };
+    file.onchange = async () => { if (file.files[0]) this.setImage(await fileToDataURL(file.files[0])); file.value = ''; };
+    drop.ondragover = e => { e.preventDefault(); drop.classList.add('drag'); };
+    drop.ondragleave = () => drop.classList.remove('drag');
+    drop.ondrop = async e => {
+      e.preventDefault(); drop.classList.remove('drag');
+      const f = e.dataTransfer.files[0];
+      if (f) this.setImage(await fileToDataURL(f));
+    };
+    document.addEventListener('paste', async e => {
+      if (activeTab() !== 'img2img') return;
+      const it = [...e.clipboardData.items].find(i => i.type.startsWith('image'));
+      if (it) this.setImage(await fileToDataURL(it.getAsFile()));
+    });
+    $$('#i2i-mode button').forEach(b => b.onclick = () => this.setMode(b.dataset.mode));
+    $('#i2i-eraser').onclick = () => { this.erase = !this.erase; $('#i2i-eraser').classList.toggle('primary', this.erase); };
+    $('#i2i-clear').onclick = () => { const m = $('#i2i-mask'); m.getContext('2d').clearRect(0, 0, m.width, m.height); };
+    $('#i2i-invert').onclick = () => this.invertMask();
+    $('#i2i-fit').onclick = () => this.fitSize();
+    $('#i2i-tag').onclick = () => this.tag();
+    $('#i2i-pnginfo').onclick = () => this.pngInfo();
+    this.initMask();
+    this.setMode('img2img');
+  },
+  setMode(m) {
+    this.mode = m;
+    $$('#i2i-mode button').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+    $('#i2i-mask-tools').classList.toggle('hidden', m !== 'inpaint');
+    $('#i2i-mask').classList.toggle('hidden', m !== 'inpaint');
+    $('#i2i-outpaint-tools').classList.toggle('hidden', m !== 'outpaint');
+    $('#i2i-upscale-tools').classList.toggle('hidden', m !== 'upscale');
+    setNum('i2i-strength', { img2img: 0.55, inpaint: 0.75, outpaint: 1, upscale: 0.3 }[m]);
+  },
+  async setImage(dataURL) {
+    this.src = dataURL;
+    const img = await loadImage(dataURL);
+    const c = $('#i2i-img'), m = $('#i2i-mask');
+    c.width = m.width = img.width; c.height = m.height = img.height;
+    c.getContext('2d').drawImage(img, 0, 0);
+    $('#i2i-canvas-wrap').classList.remove('hidden');
+    $('.drop-hint', $('#i2i-drop')).classList.add('hidden');
+    this.hasImage = true;
+    this.fitSize();
+  },
+  async fromURL(url, mode, params) {
+    await this.setImage(await urlToDataURL(url));
+    if (mode) this.setMode(mode);
+    if (params) await applyParams('i2i', params, { size: false, seed: false });
+    this.fitSize();
+    showTab('img2img');
+  },
+  fitSize() {
+    const c = $('#i2i-img');
+    if (!c.width) return;
+    const s = Math.sqrt((1024 * 1024) / (c.width * c.height));
+    const snap = v => Math.max(512, Math.round(v / 64) * 64);
+    $('#i2i-width').value = snap(c.width * Math.min(s, 1.5)); $('#i2i-height').value = snap(c.height * Math.min(s, 1.5));
+    $('#i2i-width').oninput();
+  },
+  initMask() {
+    const m = $('#i2i-mask'), ctx = m.getContext('2d');
+    let drawing = false, last = null;
+    const pos = e => { const r = m.getBoundingClientRect(); return [(e.clientX - r.left) * m.width / r.width, (e.clientY - r.top) * m.height / r.height]; };
+    const line = (a, b) => {
+      const r = m.getBoundingClientRect();
+      ctx.globalCompositeOperation = this.erase ? 'destination-out' : 'source-over';
+      ctx.strokeStyle = '#ff3d6e'; ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.lineWidth = +$('#i2i-brush').value * m.width / r.width;
+      ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke();
+    };
+    m.onpointerdown = e => { e.stopPropagation(); drawing = true; last = pos(e); line(last, last); m.setPointerCapture(e.pointerId); };
+    m.onpointermove = e => { if (!drawing) return; const p = pos(e); line(last, p); last = p; };
+    m.onpointerup = () => drawing = false;
+    m.onclick = e => e.stopPropagation();
+  },
+  invertMask() {
+    const m = $('#i2i-mask'), ctx = m.getContext('2d');
+    const d = ctx.getImageData(0, 0, m.width, m.height);
+    for (let i = 0; i < d.data.length; i += 4) {
+      const on = d.data[i + 3] > 20;
+      d.data[i] = 255; d.data[i + 1] = 61; d.data[i + 2] = 110; d.data[i + 3] = on ? 0 : 255;
+    }
+    ctx.putImageData(d, 0, 0);
+  },
+  maskDataURL() {
+    const m = $('#i2i-mask');
+    const d = m.getContext('2d').getImageData(0, 0, m.width, m.height);
+    let any = false;
+    const out = document.createElement('canvas'); out.width = m.width; out.height = m.height;
+    const octx = out.getContext('2d'), od = octx.createImageData(m.width, m.height);
+    for (let i = 0; i < d.data.length; i += 4) {
+      const v = d.data[i + 3] > 20 ? 255 : 0; if (v) any = true;
+      od.data[i] = od.data[i + 1] = od.data[i + 2] = v; od.data[i + 3] = 255;
+    }
+    octx.putImageData(od, 0, 0);
+    return any ? out.toDataURL('image/png') : null;
+  },
+  collect() {
+    if (!this.hasImage) throw new Error('Bitte zuerst ein Bild laden.');
+    const p = collectParams('i2i');
+    p.mode = this.mode;
+    p.init_image = $('#i2i-img').toDataURL('image/png');
+    p.strength = num('i2i-strength');
+    p.mask_blur = num('i2i-blur');
+    if (this.mode === 'inpaint') {
+      p.mask = this.maskDataURL();
+      if (!p.mask) throw new Error('Bitte den zu ändernden Bereich auf dem Bild übermalen.');
+      p.inpaint_only_masked = $('#i2i-onlymasked').checked;
+    }
+    if (this.mode === 'outpaint') p.outpaint = { left: +$('#op-left').value, right: +$('#op-right').value, top: +$('#op-top').value, bottom: +$('#op-bottom').value };
+    if (this.mode === 'upscale') p.upscale_factor = +$('#up-factor').value;
+    return p;
+  },
+  async tag() {
+    if (!this.hasImage) return toast('Erst ein Bild laden.', 'err');
+    toast('Analysiere Bild … (erster Start lädt den Tagger ~400 MB)');
+    try {
+      const r = await post('/api/tag', { image: await shrinkDataURL(this.src, 1024) });
+      PromptUI.setText('i2i', r.prompt);
+      toast(`Tags erkannt · Rating: ${r.rating}${r.characters.length ? ' · Charakter: ' + r.characters.map(c => c[0]).join(', ') : ''}`, 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  async pngInfo() {
+    if (!this.src) return toast('Erst ein Bild laden.', 'err');
+    try {
+      const r = await post('/api/pnginfo', { image: this.src });
+      if (r.params) {
+        await applyParams('i2i', r.params, { size: false });
+        const b = modal(`<h3>Parameter im Bild gefunden</h3><div class="params">${esc(r.parameters)}</div><br>
+          <button class="btn primary" id="pi-t2i">In Prompt → Bild übernehmen</button>`);
+        $('#pi-t2i', b).onclick = () => { applyParams('t2i', r.params); closeModal(); showTab('txt2img'); };
+        toast('Parameter übernommen', 'ok');
+      } else if (r.parameters) {
+        modal(`<h3>Bild-Infos (A1111/Forge)</h3><div class="params">${esc(r.parameters)}</div>`);
+        const [pos, rest] = r.parameters.split('\nNegative prompt:');
+        PromptUI.setText('i2i', pos.trim()); $('#i2i-quality').checked = false;
+        if (rest) $('#i2i-negative').value = rest.split('\n')[0].trim();
+      } else toast('Keine Generierungsdaten im Bild gefunden.');
+    } catch (e) { toast(e.message, 'err'); }
+  },
+};
+
+// ============================================================ LoRA-Browser
+// ============================================================ PC nach LoRAs durchsuchen
+const SCAN = {
+  timer: null, sel: new Set(), seen: new Set(),
+  key: f => `${f.kind || 'lora'}|${f.folder}`,
+  async open() {
+    modal(`<h3>💻 PC nach LoRAs und Modellen durchsuchen</h3>
+      <div class="hint">Durchsucht alle Laufwerke nach LoRAs und Modellen (Checkpoints wie WAI, NoobAI) und prüft, ob sie mit SDXL/WAI/NoobAI funktionieren.
+        Gelesen wird nur der Dateikopf – das dauert meist unter einer Minute. Systemordner und bereits eingebundene Ordner werden übersprungen.
+        Eingebundene Dateien werden <b>direkt aus ihrem Ordner geladen</b> – nichts wird verschoben oder doppelt gespeichert.</div>
+      <div class="row" style="margin:10px 0"><button class="btn primary" id="sc-go">Suche starten</button>
+        <button class="btn" id="sc-stop" disabled>Abbrechen</button><span class="hint" id="sc-state"></span></div>
+      <div id="sc-list" class="sc-list"></div>
+      <div class="row wrap" id="sc-act" style="margin-top:10px;display:none">
+        <button class="btn primary" id="sc-link" title="Ordner bleibt, wo er ist – WAI Studio lädt LoRAs und Modelle direkt von dort (kein zusätzlicher Speicher)">Ausgewählte Ordner einbinden</button>
+        <button class="btn" id="sc-copy" title="Nur LoRAs: nach models/loras kopieren (Modelle werden immer eingebunden)">LoRAs stattdessen kopieren</button>
+        <span class="hint">Einbinden belegt keinen zusätzlichen Platz; Unterordner werden mit eingebunden.</span></div>`);
+    $('#sc-go').onclick = async () => { this.sel.clear(); this.seen.clear(); await post('/api/loras/scan', {}); this.poll(); };
+    $('#sc-stop').onclick = () => post('/api/loras/scan', { cancel: true });
+    $('#sc-link').onclick = () => this.add('link');
+    $('#sc-copy').onclick = () => this.add('copy');
+    const s = await api('/api/loras/scan');
+    if (s.running || s.folders?.length) { (s.folders || []).forEach(f => this.seen.add(this.key(f))); this.draw(s); if (s.running) this.poll(); }
+  },
+  async poll() {
+    clearTimeout(this.timer);
+    if (!$('#sc-list')) return;
+    let s; try { s = await api('/api/loras/scan'); } catch (e) { return toast(e.message, 'err'); }
+    this.draw(s);
+    if (s.running) this.timer = setTimeout(() => this.poll(), 700);
+    else if (!s.error) {
+      const n = k => (s.folders || []).filter(f => (f.kind || 'lora') === k).reduce((a, f) => a + f.ok, 0);
+      toast(`Suche fertig: ${n('ckpt')} Modelle, ${n('lora')} LoRAs gefunden`, 'ok');
+    }
+  },
+  famLabel(x) {
+    if (x.kind === 'ckpt') return x.family === 'andere' ? 'SDXL (anderer Stil, nicht WAI/NoobAI)' : esc(FAM_NAME[x.family] || x.family) + (x.vpred ? ' · V-Pred' : '');
+    return x.family === 'unbekannt' ? 'SDXL – Basismodell nicht angegeben, meist passend' : esc(FAM_NAME[x.family] || x.family);
+  },
+  draw(s) {
+    if (!$('#sc-list')) return;
+    $('#sc-go').disabled = !!s.running; $('#sc-stop').disabled = !s.running;
+    $('#sc-state').textContent = s.error ? 'Fehler: ' + s.error
+      : `${s.running ? '⏳ ' : '✓ '}${s.dirs || 0} Ordner, ${s.files || 0} Dateien geprüft · ${s.seconds || 0} s`
+        + (s.running && s.current ? ` · ${s.current.slice(-60)}` : '');
+    const folders = s.folders || [];
+    folders.forEach(f => { const k = this.key(f); if (!this.seen.has(k)) { this.seen.add(k); if (f.ok && (f.kind !== 'ckpt' || f.files.some(x => x.ok && x.family !== 'andere'))) this.sel.add(k); } });
+    const famCount = f => Object.entries(f.files.filter(x => x.ok).reduce((a, x) => (a[x.family] = (a[x.family] || 0) + 1, a), {}))
+      .map(([k, n]) => `<span class="fam ${k === 'unbekannt' || k === 'andere' ? 'unk' : k === 'wai' || k === 'beide' ? 'ok' : k === 'noobai' && MODELS.fam !== 'noobai' ? 'mid' : 'unk'}">${n}× ${k === 'unbekannt' || k === 'andere' ? 'SDXL' : esc(FAM_NAME[k] || k)}</span>`).join(' ');
+    const block = (kind, title) => {
+      const fs = folders.filter(f => (f.kind || 'lora') === kind);
+      if (!fs.length) return '';
+      return `<h4 class="sc-h">${title}</h4>` + fs.map(f => `
+      <details class="sc-f ${f.ok ? '' : 'off'}"><summary>
+        <input type="checkbox" data-k="${esc(this.key(f))}" ${this.sel.has(this.key(f)) ? 'checked' : ''} ${f.ok ? '' : 'disabled'}>
+        <b>${esc(f.folder)}</b> <span class="hint">${f.ok} passend${f.dups ? ` · ${f.dups} schon vorhanden` : ''}${f.other ? ` · ${f.other} für andere Modelle` : ''}</span> ${famCount(f)}</summary>
+        <div class="sc-files">${f.files.map(x => `<div class="${x.ok ? '' : 'off'}">${esc(x.name)} <span class="hint">${x.size_mb >= 1000 ? (x.size_mb / 1000).toFixed(1) + ' GB' : x.size_mb + ' MB'} · ${x.dup ? 'schon in deiner Sammlung' : x.ok ? this.famLabel(x) : 'anderes Modell (z. B. SD 1.5, Flux, Wan, Anima) – passt nicht'}</span></div>`).join('')}</div>
+      </details>`).join('');
+    };
+    $('#sc-list').innerHTML = folders.length ? block('ckpt', '🧠 Modelle (Checkpoints)') + block('lora', '🧩 LoRAs')
+      : (s.running ? '<span class="hint">Noch nichts gefunden …</span>' : s.dirs ? '<span class="hint">Nichts Neues gefunden – alles schon eingebunden.</span>' : '');
+    $$('#sc-list [data-k]').forEach(c => {
+      c.onclick = e => e.stopPropagation();
+      c.onchange = () => { c.checked ? this.sel.add(c.dataset.k) : this.sel.delete(c.dataset.k); };
+    });
+    $('#sc-act').style.display = folders.some(f => f.ok) ? '' : 'none';
+  },
+  async add(mode) {
+    const by = { lora: [], ckpt: [] };
+    [...this.sel].forEach(k => { const [kind, ...rest] = k.split('|'); by[kind].push(rest.join('|')); });
+    if (!by.lora.length && !by.ckpt.length) return toast('Keinen Ordner ausgewählt.', 'err');
+    const msg = [];
+    try {
+      if (by.ckpt.length) { const r = await post('/api/loras/scan/add', { folders: by.ckpt, mode: 'link', kind: 'ckpt' }); msg.push(`${r.linked.length} Modell-Ordner eingebunden`); }
+      if (by.lora.length) {
+        const r = await post('/api/loras/scan/add', { folders: by.lora, mode, kind: 'lora' });
+        msg.push(mode === 'copy' ? `${r.copied} LoRAs kopiert` : `${r.linked.length} LoRA-Ordner eingebunden`);
+      }
+      toast(msg.join(' · '), 'ok');
+      closeModal(); BR.local(); MODELS.refresh();
+    } catch (e) { toast(e.message, 'err'); }
+  },
+};
+
+const BR = {
+  src: 'online', cursor: null, loaded: false, busy: false, items: [],
+  creator: '', favs: [],
+  isFav(name) { return !!name && this.favs.some(f => f.name.toLowerCase() === name.toLowerCase()); },
+  async loadFavs() { try { this.favs = await api('/api/creators/favs'); } catch { this.favs = []; } },
+  async toggleFav(name, on = !this.isFav(name)) {
+    if (!name) return;
+    try { this.favs = await post('/api/creators/favs', { name, on }); } catch (e) { return toast(e.message, 'err'); }
+    toast(on ? `★ ${name} gemerkt – unter „★ Ersteller“` : `${name} aus den Lieblings-Erstellern entfernt`, 'ok');
+    $$(`[data-fav-c]`).forEach(b => { if (b.dataset.favC.toLowerCase() === name.toLowerCase()) { b.classList.toggle('on', on); b.textContent = on ? '★' : '☆'; } });
+  },
+  /* Nur LoRAs eines Erstellers (online) zeigen. */
+  showCreator(name) {
+    this.creator = name || '';
+    if (this.src !== 'online') {
+      this.src = 'online';
+      $$('#br-source button').forEach(x => x.classList.toggle('active', x.dataset.src === 'online'));
+    }
+    if (name) { $('#br-query').value = ''; $('#br-sort').value = 'Newest'; }
+    showTab('browser');
+    this.search(true);
+  },
+  async favsDialog() {
+    await this.loadFavs();
+    const body = modal(`<h3>★ Lieblings-Ersteller</h3>
+      <div class="hint">Anklicken zeigt nur die LoRAs dieses Erstellers. Merken kannst du Ersteller über den ☆ neben ihrem Namen (auf den Karten und in der Detailansicht).</div>
+      <div class="row" style="margin:10px 0"><input id="fv-new" placeholder="Civitai-Benutzername hinzufügen …" style="flex:1" data-noac><button class="btn" id="fv-add">＋ Merken</button></div>
+      <div class="fav-list" id="fv-list"></div>`);
+    const draw = () => {
+      $('#fv-list').innerHTML = this.favs.length ? this.favs.map(f => `
+        <div class="fav-row ${f.name === this.creator ? 'cur' : ''}" data-n="${esc(f.name)}">
+          <span class="fav-av">${f.avatar ? `<img src="${esc(f.avatar)}">` : esc(f.name[0].toUpperCase())}</span>
+          <b>${esc(f.name)}</b><span class="hint">seit ${esc(f.added || '')}</span>
+          <button class="btn small" data-show="${esc(f.name)}">Ihre LoRAs zeigen</button>
+          <button class="btn small danger" data-rm="${esc(f.name)}" title="Aus den Favoriten entfernen">✕</button></div>`).join('')
+        : '<span class="hint">Noch keine Ersteller gemerkt.</span>';
+      $$('#fv-list .fav-row').forEach(r => r.onclick = e => { if (e.target.closest('[data-rm]')) return; closeModal(); this.showCreator(r.dataset.n); });
+      $$('#fv-list [data-rm]').forEach(b => b.onclick = async e => { e.stopPropagation(); await this.toggleFav(b.dataset.rm, false); draw(); });
+    };
+    $('#fv-add', body).onclick = async () => { const n = $('#fv-new').value.trim(); if (n) { await this.toggleFav(n, true); $('#fv-new').value = ''; draw(); } };
+    $('#fv-new', body).onkeydown = e => { if (e.key === 'Enter') $('#fv-add').click(); };
+    draw();
+  },
+  init() {
+    this.loadFavs();
+    $('#br-favs').onclick = () => this.favsDialog();
+    $('#br-search').onclick = () => this.search(true);
+    $('#br-query').onkeydown = e => { if (e.key === 'Enter') this.search(true); };
+    // „Installiert“: schon beim Tippen filtern
+    $('#br-query').oninput = () => { if (this.src === 'local') { clearTimeout(this._qt); this._qt = setTimeout(() => this.local(), 200); } };
+    $('#br-sort').onchange = $('#br-period').onchange = () => this.search(true);
+    $('#br-more').onclick = () => this.search(false);
+    $$('#br-source button').forEach(b => b.onclick = () => {
+      this.src = b.dataset.src;
+      $$('#br-source button').forEach(x => x.classList.toggle('active', x === b));
+      this.search(true);
+    });
+  },
+  async search(reset) {
+    if (this.busy && !reset) return;
+    const req = this.req = (this.req || 0) + 1; // nur die zuletzt angeforderte Ansicht zählt
+    this.busy = true; this.loaded = true;
+    if (reset) { this.cursor = null; this.items = []; $('#br-grid').innerHTML = ''; }
+    $('#br-info').textContent = 'Lade …';
+    try {
+      if (this.src === 'local') return await this.local();
+      const qs = new URLSearchParams({ query: $('#br-query').value.trim(), sort: $('#br-sort').value, period: $('#br-period').value });
+      if (this.cursor) qs.set('cursor', this.cursor);
+      if (this.creator) qs.set('username', this.creator);
+      const r = await api('/api/civitai/loras?' + qs);
+      if (req !== this.req || this.src !== 'online') return;
+      this.cursor = r.nextCursor; this.blur = r.blur;
+      this.items.push(...r.items);
+      r.items.forEach(m => $('#br-grid').appendChild(this.card(m)));
+      $('#br-info').innerHTML = (this.creator ? `<span class="creator-filter">${this.isFav(this.creator) ? '★' : '👤'} Nur von <b>${esc(this.creator)}</b> <button class="btn small" id="br-cr-x" title="Filter aufheben">✕</button></span> ` : '')
+        + `${this.items.length} LoRAs · nur kompatibel mit WAI (Basis: ${esc(r.bases.join(', '))})`;
+      if ($('#br-cr-x')) $('#br-cr-x').onclick = () => this.showCreator('');
+      $('#br-more').classList.toggle('hidden', !this.cursor);
+    } catch (e) { if (req === this.req) { $('#br-info').textContent = ''; toast(e.message, 'err'); } }
+    finally { if (req === this.req) this.busy = false; }
+  },
+  media(img, cls = '') {
+    const blur = this.blur && img.nsfwLevel > 1;
+    const m = img.type === 'video'
+      ? `<video src="${img.url}" muted loop autoplay playsinline class="${blur ? 'blur' : ''} ${cls}"></video>`
+      : `<img src="${img.url}" loading="lazy" class="${blur ? 'blur' : ''} ${cls}">`;
+    return m + (blur ? '<div class="nsfw-cover">NSFW</div>' : '');
+  },
+  card(m) {
+    const v = m.versions[0];
+    const imgs = m.versions.flatMap(x => x.images);
+    const img = imgs[0];
+    const el = document.createElement('div');
+    el.className = 'lcard';
+    el.innerHTML = `<div class="thumb ring-host" data-files="${esc(JSON.stringify(m.versions.map(x => x.file.name)))}">${img ? this.media(img) : ''}
+        <span class="tagb">${esc(v.baseModel)}</span>${m.versions.some(x => x.installed) ? '<span class="tagb r">✓ installiert</span>' : ''}</div>
+      <div class="meta"><div class="title" title="${esc(m.name)}">${esc(m.name)}</div>
+      <div class="sub"><span>⬇ ${fmtNum(m.stats.downloadCount)}</span><span>👍 ${fmtNum(m.stats.thumbsUpCount)}</span>${m.creator ? `<span class="cr-link" data-cr="${esc(m.creator)}" title="Nur LoRAs von ${esc(m.creator)} zeigen">${esc(m.creator)}</span><button class="fav-c ${this.isFav(m.creator) ? 'on' : ''}" data-fav-c="${esc(m.creator)}" title="Ersteller merken">${this.isFav(m.creator) ? '★' : '☆'}</button>` : ''}</div></div>`;
+    const crl = $('.cr-link', el); if (crl) crl.onclick = e => { e.stopPropagation(); this.showCreator(m.creator); };
+    const fvb = $('.fav-c', el); if (fvb) fvb.onclick = e => { e.stopPropagation(); this.toggleFav(m.creator); };
+    const second = imgs[1];
+    if (second && second.type !== 'video') {
+      const t = $('.thumb img', el);
+      if (t) { el.onmouseenter = () => t.src = second.url; el.onmouseleave = () => t.src = img.url; }
+    }
+    el.onclick = () => this.detail(m);
+    return el;
+  },
+  detail(m, vIndex = 0) {
+    const v = m.versions[vIndex];
+    const opts = m.versions.map((x, i) => `<option value="${i}" ${i === vIndex ? 'selected' : ''}>${esc(x.name)} (${esc(x.baseModel)})${x.installed ? ' ✓' : ''}</option>`).join('');
+    const base = (CONFIG?.civitai_base_url || 'https://civitai.red');
+    const body = modal(`
+      <div class="detail">
+        <div>
+          <div class="ring-host big" data-files="${esc(JSON.stringify([v.file.name]))}">
+          ${v.images[0] ? (v.images[0].type === 'video' ? `<video class="detail-big" id="ld-big" src="${v.images[0].full}" controls autoplay muted loop></video>` : `<img class="detail-big" id="ld-big" src="${v.images[0].full}">`) : '<div class="detail-big" style="height:300px"></div>'}
+          </div>
+          <div class="detail-imgs">${v.images.map((im, i) => `<div style="position:relative" data-i="${i}">${this.media(im)}</div>`).join('')}</div>
+        </div>
+        <div>
+          <h2 style="margin-top:0">${esc(m.name)}</h2>
+          <div class="hint">von <span class="cr-link" data-cr="${esc(m.creator || '')}">${esc(m.creator)}</span> <button class="fav-c ${this.isFav(m.creator) ? 'on' : ''}" data-fav-c="${esc(m.creator || '')}" title="Ersteller merken">${this.isFav(m.creator) ? '★' : '☆'}</button> · ⬇ ${fmtNum(m.stats.downloadCount)} · 👍 ${fmtNum(m.stats.thumbsUpCount)} · ${esc(m.type)}</div>
+          <br><label>Version <select id="ld-ver">${opts}</select></label>
+          <div class="hint">Basis: <b>${esc(v.baseModel)}</b> · Datei: ${esc(v.file.name)} · ${(v.file.sizeKB / 1024).toFixed(0)} MB</div><br>
+          ${v.trainedWords.length ? `<h4>Trigger-Wörter <span class="hint">(klicken = kopieren)</span></h4><div class="words">${v.trainedWords.map(w => `<span class="word">${esc(w)}</span>`).join('')}</div><br>` : '<div class="hint">Keine Trigger-Wörter nötig.</div><br>'}
+          <div class="row wrap" id="ld-actions"></div>
+          <div class="hint" id="ld-dl"></div>
+          <div class="row"><a href="${base}/models/${m.id}?modelVersionId=${v.id}" target="_blank">Auf Civitai öffnen ↗</a></div>
+          <h4>Beschreibung</h4><div class="desc">${sanitizeHTML(v.description || m.description) || '<span class="hint">–</span>'}</div>
+          <div class="words" style="margin-top:8px">${m.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>
+        </div>
+      </div>`);
+    $$('[data-fav-c]', body).forEach(b => b.onclick = e => { e.stopPropagation(); this.toggleFav(b.dataset.favC); });
+    $$('.cr-link', body).forEach(c => c.onclick = () => { closeModal(); this.showCreator(c.dataset.cr); });
+    $('#ld-ver', body).onchange = e => this.detail(m, +e.target.value);
+    $$('.word', body).forEach(w => w.onclick = () => { navigator.clipboard.writeText(w.textContent); toast('Kopiert: ' + w.textContent); });
+    $$('.detail-imgs > div', body).forEach(d => d.onclick = () => {
+      const im = v.images[+d.dataset.i]; const b = $('#ld-big', body);
+      if (b && im.type !== 'video' && b.tagName === 'IMG') b.src = im.full;
+      $('.blur', d)?.classList.remove('blur'); $('.nsfw-cover', d)?.remove();
+    });
+    this.renderActions(m, v);
+    DL.paint();
+  },
+  renderActions(m, v) {
+    const el = $('#ld-actions'); if (!el) return;
+    const local = { name: v.file.name, title: m.name, trainedWords: v.trainedWords, preview: v.images[0]?.url };
+    if (v.installed) {
+      el.innerHTML = `<span class="chip ok">✓ Installiert</span>
+        <button class="btn small primary" id="ld-use">In Prompt → Bild verwenden</button>
+        <button class="btn small" id="ld-use-comic">Im Comic verwenden</button>`;
+      $('#ld-use').onclick = () => { addLora('t2i', local); closeModal(); showTab('txt2img'); };
+      $('#ld-use-comic').onclick = () => { Comic.addLora(local); closeModal(); showTab('comic'); };
+    } else if (DL.active(v.file.name)) {
+      el.innerHTML = '<span class="chip">⬇ wird heruntergeladen …</span>';
+    } else {
+      el.innerHTML = `<button class="btn primary" id="ld-dl-btn">⬇ Herunterladen (${(v.file.sizeKB / 1024).toFixed(0)} MB)</button>`;
+      $('#ld-dl-btn').onclick = () => this.download(m, v);
+    }
+  },
+  async download(m, v) {
+    const sfw = v.images.find(i => i.nsfwLevel <= 1 && i.type !== 'video') || v.images.find(i => i.type !== 'video');
+    try {
+      const r = await post('/api/download', {
+        url: v.file.downloadUrl, filename: v.file.name, kind: 'lora',
+        meta: { modelId: m.id, modelName: m.name, versionId: v.id, versionName: v.name, baseModel: v.baseModel, modelTags: m.tags,
+                trainedWords: v.trainedWords, preview: sfw?.url, creator: m.creator },
+      });
+      toast(`Download gestartet: ${v.file.name}`);
+      DL.list.push({ id: r.id, name: v.file.name, kind: 'lora', status: 'startet', done: 0, total: 0, speed: 0 });
+      this.renderActions(m, v); DL.paint(); DL.poll();
+      DL.watch(r.id, d => {
+        if (d.status === 'fertig') {
+          v.installed = true;
+          if ($('#ld-actions') && $('#ld-ver')?.value != null && m.versions[+$('#ld-ver').value] === v) this.renderActions(m, v);
+          toast(`LoRA installiert: ${m.name}`, 'ok');
+        }
+        if (d.status === 'fehler') { toast(d.error, 'err'); this.renderActions(m, v); }
+      });
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  async local() {
+    try {
+      const list = await api('/api/loras');
+      if (this.src !== 'local') return;
+      const f = $('#br-query').value.toLowerCase();
+      const ff = this.famFilter || '';
+      const famOk = l => !ff || (ff === 'passend' ? loraCompat(l).cls !== 'bad'
+        : (l.compat || l.family) === ff || (l.compat === 'beide' && ['wai', 'noobai'].includes(ff)));
+      const items = list.filter(l => loraMatches(l, f) && famOk(l));
+      const missing = list.filter(l => !l.activation).length;
+      const noPrev = list.filter(l => !l.preview && !LPREV.busy(l.name));
+      const upd = list.filter(l => l.update);
+      const famSel = `<select id="br-fam" title="Nach Modellfamilie filtern">${[['', 'Alle Familien'], ['passend', `Passend zu ${FAM_NAME[MODELS.fam] || 'aktivem Modell'}`], ['wai', 'WAI'], ['noobai', 'NoobAI'], ['beide', 'WAI + NoobAI'], ['unbekannt', 'unbekannt']]
+        .map(([v, t]) => `<option value="${v}" ${v === ff ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select> `;
+      $('#br-info').innerHTML = famSel + `${items.length} installierte LoRAs` + (missing
+        ? ` · <b>${missing}</b> ohne ermittelte Aktivierung <button class="btn small primary" id="br-analyze">Aktivierung für alle ermitteln</button>` : ' · Aktivierung für alle ermittelt ✓')
+        + (noPrev.length ? ` · <b>${noPrev.length}</b> ohne Vorschau <button class="btn small" id="br-prev-all">🖼 Vorschau für alle erzeugen</button>` : '')
+        + (upd.length ? ` · <b class="upd-txt">${upd.length} Update${upd.length > 1 ? 's' : ''} verfügbar</b>` : '')
+        + ' <button class="btn small" id="br-upd-check" title="Auf Civitai nach neueren Versionen suchen">⬆ Nach Updates suchen</button>'
+        + ' <button class="btn small" id="br-scan" title="Alle Laufwerke nach LoRAs durchsuchen, die mit WAI/NoobAI funktionieren – z. B. aus ComfyUI, Forge, Downloads">💻 PC durchsuchen</button>';
+      $('#br-scan').onclick = () => SCAN.open();
+      $('#br-fam').onchange = e => { this.famFilter = e.target.value; this.local(); };
+      if ($('#br-analyze')) $('#br-analyze').onclick = () => this.analyzeAll();
+      if ($('#br-prev-all')) $('#br-prev-all').onclick = () => { noPrev.forEach(l => LPREV.make(l.name)); toast(`${noPrev.length} Vorschaubilder werden erzeugt (Warteschlange)`); };
+      $('#br-upd-check').onclick = () => UPD.checkLoras(true);
+      $('#br-more').classList.add('hidden');
+      const actText = a => {
+        if (!a) return '<span class="hint">Aktivierung noch nicht ermittelt</span>';
+        const t = [...a.trigger, ...(a.variants || []).flatMap(v => v.trigger)];
+        return t.length ? `Trigger: <b>${esc(t.slice(0, 4).join(', '))}${t.length > 4 ? ' …' : ''}</b>` : '<span class="hint">kein Trigger nötig</span>';
+      };
+      const have = new Set(list.map(l => l.name.split('/').pop()));
+      const loading = DL.list.filter(d => d.kind === 'lora' && !['fertig', 'fehler', 'abgebrochen'].includes(d.status) && !have.has(d.name));
+      $('#br-grid').innerHTML = loading.map(d => `
+        <div class="lcard dl-card"><div class="thumb ring-host" data-files="${esc(JSON.stringify([d.name]))}">${d.preview ? `<img src="${d.preview}">` : ''}<span class="tagb">wird geladen</span></div>
+          <div class="meta"><div class="title">${esc(d.title || d.name)}</div><div class="sub">${esc(d.name)}</div></div></div>`).join('')
+        + (items.map(l => `
+        <div class="lcard" data-n="${esc(l.name)}">
+          <div class="thumb ring-host" data-files="${esc(JSON.stringify(l.update?.file ? [l.update.file] : []))}">${l.preview ? `<img src="${l.preview}" loading="lazy">`
+            : `<button class="btn small mkprev" data-a="prev">🖼 Vorschau erzeugen</button>`}<span class="tagb">${esc(l.baseModel || '?')}</span>${l.external ? '<span class="tagb r" style="background:#555">eingebunden</span>' : ''}
+            ${l.update ? `<span class="tagb upd" title="Neue Version auf Civitai: ${esc(l.update.versionName)}">⬆ Update</span>` : ''}</div>
+          <div class="meta"><div class="title">${esc(l.title)}</div><div class="sub">${esc(l.version || '')} · ${l.size_mb} MB</div>
+          <div class="sub famrow">${loraCompat(l).html}
+            <select data-a="compat" title="Für welches Modell ist die LoRA geeignet? (eigene Markierung)">
+              <option value="">Auto (${esc(FAM_NAME[l.family] || l.family)})</option>
+              ${['wai', 'noobai', 'beide'].map(v => `<option value="${v}" ${l.compat === v ? 'selected' : ''}>${FAM_NAME[v]}</option>`).join('')}
+            </select></div>
+          <div class="sub" style="display:block;margin-top:4px">${actText(l.activation)}</div>
+          ${l.update ? `<div class="sub upd-txt" style="display:block">Neu: <b>${esc(l.update.versionName)}</b> · ${(l.update.sizeKB / 1024).toFixed(0)} MB</div>` : ''}
+          <div class="row wrap"><button class="btn small" data-a="t2i">→ Prompt</button><button class="btn small" data-a="comic">→ Comic</button>
+          <button class="btn small" data-a="act" title="Aktivierungs-Prompt ansehen/bearbeiten">✎ Aktivierung</button>
+          ${l.update ? `<button class="btn small primary" data-a="upd">⬆ ${esc(l.update.versionName)} laden</button>` : ''}
+          ${l.preview ? `<button class="btn small" data-a="prev" title="Neues Testbild als Vorschau erzeugen">🖼</button>` : ''}
+          ${l.modelId ? '<button class="btn small" data-a="info">Info</button>' : ''}${l.external ? '' : '<button class="btn small danger" data-a="del">Löschen</button>'}</div></div>
+        </div>`).join('') || (loading.length ? '' : '<span class="hint">Noch keine LoRAs installiert.</span>'));
+      $$('#br-grid .lcard[data-n]').forEach(c => {
+        const l = list.find(x => x.name === c.dataset.n);
+        LPREV.attach(l.name, $('.thumb', c));
+        $('[data-a=compat]', c).onclick = e => e.stopPropagation();
+        $('[data-a=compat]', c).onchange = async e => {
+          try { await post('/api/loras/compat', { name: l.name, compat: e.target.value }); toast('Markierung gespeichert', 'ok'); this.local(); }
+          catch (er) { toast(er.message, 'err'); }
+        };
+        $$('button', c).forEach(b => b.onclick = async e => {
+          e.stopPropagation();
+          if (b.dataset.a === 't2i') { addLora('t2i', l); showTab('txt2img'); }
+          if (b.dataset.a === 'comic') { Comic.addLora(l); showTab('comic'); }
+          if (b.dataset.a === 'act') { b.textContent = 'Ermittle …'; await editActivation(l.name, () => this.local()); b.textContent = '✎ Aktivierung'; }
+          if (b.dataset.a === 'info') { try { this.blur = CONFIG.blur_nsfw; this.detail(await api('/api/civitai/model/' + l.modelId)); } catch (er) { toast(er.message, 'err'); } }
+          if (b.dataset.a === 'prev' && (!l.preview || confirm('Ein neues Testbild als Vorschau erzeugen? Das bisherige Vorschaubild wird ersetzt.'))) LPREV.make(l.name);
+          if (b.dataset.a === 'upd') UPD.updateLora(l);
+          if (b.dataset.a === 'del' && confirm(`LoRA "${l.title}" löschen?`)) { await del('/api/loras/' + encodeURIComponent(l.name)); this.local(); }
+        });
+      });
+      DL.paint();
+    } finally { this.busy = false; }
+  },
+  async analyzeAll() {
+    await post('/api/loras/analyze_all');
+    for (;;) {
+      const s = await api('/api/loras/analyze_all');
+      $('#br-info').textContent = s.running ? `Ermittle Aktivierung … ${s.done}/${s.total} · ${s.current || ''}` : 'Fertig';
+      if (!s.running) break;
+      await sleep(800);
+    }
+    toast('Aktivierung für alle LoRAs ermittelt', 'ok');
+    this.local();
+  },
+};
+
+// ============================================================ Downloads
+const DONE = ['fertig', 'fehler', 'abgebrochen'];
+const DL = {
+  watchers: {}, list: [], doneAt: {}, timer: null, first: true,
+  watch(id, cb) { this.watchers[id] = cb; },
+  active(name) { return this.list.some(d => d.name === name && !DONE.includes(d.status)); },
+  async poll() {
+    clearTimeout(this.timer);
+    let list = [];
+    try { list = await api('/api/downloads'); } catch { this.timer = setTimeout(() => this.poll(), 3000); return; }
+    this.list = list;
+    list.forEach(d => {
+      const cb = this.watchers[d.id];
+      if (cb) { cb(d); if (DONE.includes(d.status)) delete this.watchers[d.id]; }
+      if (DONE.includes(d.status) && !(d.id in this.doneAt)) {
+        this.doneAt[d.id] = this.first ? 0 : Date.now();
+        if (!this.first && d.kind === 'lora' && d.status === 'fertig') this.loraDone(d);
+      }
+    });
+    this.first = false;
+    this.paint();
+    this.timer = setTimeout(() => this.poll(), list.some(d => !DONE.includes(d.status)) ? 600 : 2000);
+    const el = $('#upd-downloads');
+    el.innerHTML = list.length ? list.map(d => `<div class="dl">
+        <div class="row"><b style="flex:1">${esc(d.name)}</b><span class="hint">${esc(d.status)}${d.error ? ': ' + esc(d.error) : ''}</span>
+        ${d.status === 'lädt' ? `<button class="btn small" data-c="${d.id}">✕</button>` : ''}</div>
+        <div class="progress"><div style="width:${d.total ? 100 * d.done / d.total : (d.status === 'fertig' ? 100 : 0)}%"></div></div>
+        <div class="hint">${(d.done / 1e9).toFixed(2)} / ${(d.total / 1e9).toFixed(2)} GB ${d.speed ? '· ' + (d.speed / 1e6).toFixed(1) + ' MB/s' : ''}</div></div>`).join('')
+      : '<span class="hint">Keine aktiven Downloads.</span>';
+    $$('[data-c]', el).forEach(b => b.onclick = () => post(`/api/downloads/${b.dataset.c}/cancel`));
+  },
+  /* Ladekreis mit Fortschritt auf allen Vorschauen, deren Datei gerade geladen wird */
+  paint() {
+    const now = Date.now();
+    $$('.ring-host[data-files]').forEach(h => {
+      if (h.dataset.busy) return; // dort läuft gerade eine Vorschau-Erzeugung
+      let files = [];
+      try { files = JSON.parse(h.dataset.files); } catch { /* leer */ }
+      const d = [...this.list].reverse().find(x => x.kind === 'lora' && files.includes(x.name));
+      let s = d ? dlRingState(d) : null;
+      if (d && this.doneAt[d.id] != null && now - this.doneAt[d.id] > (d.status === 'fehler' ? 8000 : 3500)) s = null;
+      setRing(h, s);
+    });
+  },
+  loraDone(d) {
+    $$('#br-grid .ring-host[data-files]').forEach(h => {
+      if (JSON.parse(h.dataset.files).includes(d.name) && !$('.tagb.r', h)) h.insertAdjacentHTML('beforeend', '<span class="tagb r">✓ installiert</span>');
+    });
+    if (BR.src === 'local' && activeTab() === 'browser') setTimeout(() => BR.local(), 3700);
+    UPD.lorasLoaded && UPD.renderLoras();
+    setTimeout(() => this.paint(), 3600);
+  },
+};
+
+// ============================================================ LoRA-Vorschau erzeugen (Testbild)
+const LPREV = {
+  jobs: {}, // name -> letzter Job-Status
+  busy(name) { return name in this.jobs; },
+  host(name) { return $(`#br-grid .lcard[data-n="${CSS.escape(name)}"] .thumb`); },
+  attach(name, host) {
+    if (!this.busy(name) || !host) return;
+    host.dataset.busy = '1';
+    setRing(host, jobRingState(this.jobs[name]));
+  },
+  async make(name) {
+    if (this.busy(name)) return;
+    this.jobs[name] = null;
+    this.attach(name, this.host(name));
+    let jobId;
+    try { jobId = (await post('/api/loras/preview', { name })).job_id; }
+    catch (e) { delete this.jobs[name]; toast(e.message, 'err'); return this.release(name); }
+    const j = await pollJob(jobId, j => { this.jobs[name] = j; this.attach(name, this.host(name)); });
+    delete this.jobs[name];
+    if (j.status === 'fehler') toast(`Vorschau für ${name}: ${j.error}`, 'err');
+    const h = this.release(name);
+    if (j.images?.length && h) {
+      const old = $('img', h), btn = $('.mkprev', h);
+      if (old) old.src = j.images[0].url; else { btn?.remove(); h.insertAdjacentHTML('afterbegin', `<img src="${j.images[0].url}">`); }
+    }
+    if (!Object.keys(this.jobs).length && BR.src === 'local' && activeTab() === 'browser') BR.local();
+  },
+  release(name) {
+    const h = this.host(name);
+    if (h) { delete h.dataset.busy; setRing(h, null); }
+    return h;
+  },
+};
+
+// ============================================================ Galerie
+const GAL = {
+  offset: 0, loaded: false, folder: '', items: [], total: 0, selecting: false, sel: new Set(), compareA: null, cur: -1, collections: [],
+  init() {
+    $('#gal-refresh').onclick = () => this.load(true);
+    $('#gal-more').onclick = () => this.load(false);
+    $$('#gal-src button').forEach(b => b.onclick = () => {
+      this.folder = b.dataset.src; $$('#gal-src button').forEach(x => x.classList.toggle('active', x === b)); this.load(true);
+    });
+    let t;
+    $('#gal-q').oninput = () => { clearTimeout(t); t = setTimeout(() => this.load(true), 300); };
+    ['gal-lora', 'gal-col', 'gal-from', 'gal-to', 'gal-sort'].forEach(i => $('#' + i).onchange = () => this.load(true));
+    $('#gal-reset').onclick = () => {
+      ['gal-q', 'gal-lora', 'gal-col', 'gal-from', 'gal-to'].forEach(i => $('#' + i).value = '');
+      $('#gal-sort').value = 'new'; this.load(true);
+    };
+    $('#gal-select').onclick = () => this.setSelecting(!this.selecting);
+    $('#gal-colmenu').onclick = () => this.manageCollection();
+    $('#gal-sel-all').onclick = () => { this.items.forEach(it => this.sel.add(it.path)); $$('.gitem').forEach(d => d.classList.add('sel')); this.selbar(); };
+    $('#gal-sel-fav').onclick = () => this.favorite([...this.sel], true);
+    $('#gal-sel-col').onclick = async () => {
+      const name = await this.pickCollection(`${this.sel.size} Bild(er) zu Sammlung hinzufügen`);
+      if (!name) return;
+      await post('/api/gallery/collection', { name, add: [...this.sel] });
+      toast(`${this.sel.size} Bild(er) in „${name}“`, 'ok'); this.setSelecting(false); this.load(true);
+    };
+    $('#gal-sel-uncol').onclick = async () => {
+      await post('/api/gallery/collection', { name: this.colName(), remove: [...this.sel] });
+      this.setSelecting(false); this.load(true);
+    };
+    $('#gal-sel-cmp').onclick = () => { const [a, b] = [...this.sel].map(p => this.items.find(i => i.path === p)); this.compare(a, b); };
+    $('#gal-sel-del').onclick = async () => {
+      if (!confirm(`${this.sel.size} Bild(er) endgültig löschen?`)) return;
+      for (const p of this.sel) await del('/api/gallery?path=' + encodeURIComponent(p));
+      this.setSelecting(false); this.load(true);
+    };
+    $('#gal-sel-x').onclick = () => this.setSelecting(false);
+    document.addEventListener('keydown', e => {
+      if (!$('#modal-body .gal-view') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); this.step(e.key === 'ArrowRight' ? 1 : -1); }
+    });
+  },
+  colName() { const c = $('#gal-col').value; return c.startsWith('c:') ? c.slice(2) : ''; },
+  query() {
+    const c = $('#gal-col').value;
+    return new URLSearchParams({ folder: this.folder, q: $('#gal-q').value.trim(), lora: $('#gal-lora').value, fav: c === '__fav',
+      collection: this.colName(), date_from: $('#gal-from').value, date_to: $('#gal-to').value, sort: $('#gal-sort').value });
+  },
+  async load(reset) {
+    if (reset) { this.offset = 0; this.items = []; $('#gal-grid').innerHTML = ''; }
+    this.loaded = true;
+    const qs = this.query(); qs.set('offset', this.offset); qs.set('limit', 80);
+    let r;
+    try { r = await api('/api/gallery?' + qs); } catch (e) { return toast(e.message, 'err'); }
+    this.offset += r.items.length; this.total = r.total;
+    this.items.push(...r.items);
+    const filtered = [...this.query().entries()].some(([k, v]) => !['folder', 'sort', 'fav'].includes(k) && v) || $('#gal-col').value;
+    $('#gal-count').textContent = `${r.total} Bilder${filtered ? ' gefunden' : ''}`;
+    $('#gal-reset').classList.toggle('hidden', !filtered);
+    this.facets(r);
+    r.items.forEach(it => $('#gal-grid').appendChild(this.tile(it)));
+    if (!r.total) $('#gal-grid').innerHTML = `<span class="hint">${filtered ? 'Keine Bilder passend zum Filter.' : 'Noch keine Bilder.'}</span>`;
+    $('#gal-more').classList.toggle('hidden', this.offset >= r.total);
+    this.selbar();
+  },
+  facets(r) {
+    const ls = $('#gal-lora'), lv = ls.value;
+    ls.innerHTML = '<option value="">Alle LoRAs</option>' + r.loras.map(l => `<option value="${esc(l)}">${esc(l.split('/').pop().replace(/\.safetensors$/, ''))}</option>`).join('');
+    ls.value = r.loras.includes(lv) ? lv : '';
+    const cs = $('#gal-col'), cv = cs.value;
+    this.collections = Object.keys(r.collections);
+    cs.innerHTML = `<option value="">Alle Bilder</option><option value="__fav">★ Favoriten (${r.favorites})</option>`
+      + Object.entries(r.collections).map(([k, n]) => `<option value="c:${esc(k)}">▣ ${esc(k)} (${n})</option>`).join('');
+    cs.value = [...cs.options].some(o => o.value === cv) ? cv : '';
+    $('#gal-colmenu').classList.toggle('hidden', !this.colName());
+  },
+  tile(it) {
+    const d = document.createElement('div');
+    d.className = 'gitem' + (this.sel.has(it.path) ? ' sel' : '');
+    d.innerHTML = `<img src="${it.thumb}" loading="lazy" title="${esc(it.time)}${it.seed != null ? ' · Seed ' + it.seed : ''}">
+      <button class="gstar ${it.fav ? 'on' : ''}" title="Favorit">★</button><span class="gcheck" title="Auswählen">✓</span>
+      ${it.cols.length ? `<span class="gcol" title="In: ${esc(it.cols.join(', '))}">▣</span>` : ''}`;
+    $('img', d).onclick = e => { if (this.selecting || e.shiftKey || e.ctrlKey) this.toggle(it, d); else this.view(it); };
+    $('.gstar', d).onclick = e => { e.stopPropagation(); this.favorite([it.path], !it.fav); };
+    $('.gcheck', d).onclick = e => { e.stopPropagation(); this.toggle(it, d); };
+    it._el = d;
+    return d;
+  },
+  async favorite(paths, on) {
+    await post('/api/gallery/favorite', { paths, on });
+    this.items.filter(i => paths.includes(i.path)).forEach(i => { i.fav = on; $('.gstar', i._el)?.classList.toggle('on', on); });
+    if ($('#gal-col').value === '__fav' && !on) this.load(true);
+    else if (paths.length > 1) toast(`${paths.length} Bilder als Favorit markiert`, 'ok');
+  },
+  toggle(it, d) {
+    if (!this.selecting) this.setSelecting(true);
+    if (this.sel.has(it.path)) this.sel.delete(it.path); else this.sel.add(it.path);
+    d.classList.toggle('sel', this.sel.has(it.path));
+    if (this.compareA && this.sel.size === 2) {
+      const b = this.items.find(i => i.path !== this.compareA.path && this.sel.has(i.path));
+      const a = this.compareA;
+      this.setSelecting(false);
+      return this.compare(a, b);
+    }
+    this.selbar();
+  },
+  setSelecting(on) {
+    this.selecting = on;
+    if (!on) { this.sel.clear(); this.compareA = null; $$('.gitem.sel').forEach(x => x.classList.remove('sel')); }
+    $('#gal-grid').classList.toggle('selecting', on);
+    $('#gal-select').classList.toggle('primary', on);
+    this.selbar();
+  },
+  selbar() {
+    const n = this.sel.size;
+    $('#gal-selbar').classList.toggle('hidden', !this.selecting);
+    $('#gal-seln').textContent = this.compareA ? 'Zweites Bild zum Vergleichen anklicken' : `${n} ausgewählt`;
+    ['gal-sel-fav', 'gal-sel-col', 'gal-sel-del'].forEach(i => $('#' + i).disabled = !n);
+    $('#gal-sel-cmp').disabled = n !== 2;
+    $('#gal-sel-uncol').classList.toggle('hidden', !this.colName());
+    $('#gal-sel-uncol').disabled = !n;
+  },
+  pickCollection(title) {
+    return new Promise(res => {
+      const body = modal(`<h3>${esc(title)}</h3>
+        <div class="col-pick">${this.collections.map(c => `<button class="btn" data-c="${esc(c)}">▣ ${esc(c)}</button>`).join('') || '<span class="hint">Noch keine Sammlungen.</span>'}</div><br>
+        <div class="row"><input id="cp-new" placeholder="Neue Sammlung, z. B. „Frieren beste“" style="flex:1"><button class="btn primary" id="cp-ok">Anlegen</button></div>`);
+      const done = v => { closeModal(); res(v); };
+      $$('[data-c]', body).forEach(b => b.onclick = () => done(b.dataset.c));
+      $('#cp-ok', body).onclick = () => { const v = $('#cp-new').value.trim(); if (v) done(v); };
+      $('#cp-new', body).onkeydown = e => { if (e.key === 'Enter') $('#cp-ok').click(); };
+      $('#cp-new', body).focus();
+    });
+  },
+  manageCollection() {
+    const name = this.colName();
+    const body = modal(`<h3>Sammlung „${esc(name)}“</h3>
+      <div class="row"><input id="gc-rename" value="${esc(name)}" style="flex:1"><button class="btn" id="gc-rn">Umbenennen</button></div><br>
+      <button class="btn danger" id="gc-delcol">Sammlung löschen</button> <span class="hint">Die Bilder selbst bleiben erhalten.</span>`);
+    $('#gc-rn', body).onclick = async () => {
+      const nn = $('#gc-rename').value.trim(); if (!nn || nn === name) return closeModal();
+      await post('/api/gallery/collection', { name, rename: nn }); closeModal();
+      await this.load(true); $('#gal-col').value = 'c:' + nn; this.load(true);
+    };
+    $('#gc-delcol', body).onclick = async () => {
+      if (!confirm(`Sammlung „${name}“ löschen?`)) return;
+      await post('/api/gallery/collection', { name, delete: true }); closeModal(); $('#gal-col').value = ''; this.load(true);
+    };
+  },
+  step(d) {
+    const i = this.cur + d;
+    if (i < 0) return;
+    if (i >= this.items.length) {
+      if (this.offset < this.total) this.load(false).then(() => this.items[i] && this.view(this.items[i]));
+      return;
+    }
+    this.view(this.items[i]);
+  },
+  async view(it) {
+    this.cur = this.items.indexOf(it);
+    const info = await api('/api/gallery/info?path=' + encodeURIComponent(it.path)).catch(() => ({}));
+    const p = info.params;
+    const body = modal(`<div class="gal-view"><div class="gv-img"><img src="${it.url}">
+        ${this.cur > 0 ? '<button class="gv-nav l" data-a="prev" title="Vorheriges (←)">‹</button>' : ''}
+        ${this.cur < this.total - 1 ? '<button class="gv-nav r" data-a="next" title="Nächstes (→)">›</button>' : ''}</div>
+      <div><h3>${esc(it.time)} <button class="gstar big ${it.fav ? 'on' : ''}" data-a="fav" title="Favorit">★</button></h3>
+        ${it.cols.length ? `<div class="hint">In Sammlung: ${it.cols.map(esc).join(', ')}</div>` : ''}
+        <div class="params">${esc(info.parameters || 'Keine Metadaten')}</div><br>
+        <div class="row wrap">
+          ${p ? '<button class="btn small primary" data-a="apply">Einstellungen übernehmen</button>' : ''}
+          <button class="btn small" data-a="img2img">→ Variation</button>
+          <button class="btn small" data-a="inpaint">→ Inpainting</button>
+          <button class="btn small" data-a="upscale">→ Hochskalieren</button>
+          <button class="btn small" data-a="comic">→ Comic-Panel</button>
+          <button class="btn small" data-a="ref" title="Ausschnitt als IP-Adapter-Referenz (gleichbleibende Figur)">👤 Als Referenz</button>
+        </div><div class="row wrap">
+          <button class="btn small" data-a="col">▣ Zur Sammlung</button>
+          <button class="btn small" data-a="cmp">⇆ Vergleichen mit …</button>
+          <a class="btn small" href="${it.url}" download>⬇ Speichern</a>
+          <button class="btn small danger" data-a="del">Löschen</button>
+        </div></div></div>`);
+    $$('[data-a]', body).forEach(b => b.onclick = async () => {
+      const a = b.dataset.a;
+      if (a === 'prev' || a === 'next') return this.step(a === 'next' ? 1 : -1);
+      if (a === 'fav') { await this.favorite([it.path], !it.fav); b.classList.toggle('on', it.fav); return; }
+      if (a === 'ref') return RefCrop.open(it.url, 'cm');
+      closeModal();
+      if (a === 'apply') { await applyParams('t2i', p); showTab('txt2img'); }
+      else if (a === 'comic') Comic.receiveImage(it.url, p?.seed);
+      else if (a === 'col') {
+        const name = await this.pickCollection('Zu Sammlung hinzufügen');
+        if (name) { await post('/api/gallery/collection', { name, add: [it.path] }); toast(`In „${name}“ gespeichert`, 'ok'); this.load(true); }
+      } else if (a === 'cmp') {
+        this.setSelecting(true); this.compareA = it; this.sel.add(it.path); it._el?.classList.add('sel'); this.selbar();
+        toast('Jetzt das zweite Bild anklicken');
+      } else if (a === 'del') {
+        if (confirm('Bild löschen?')) {
+          await del('/api/gallery?path=' + encodeURIComponent(it.path));
+          it._el?.remove(); this.items.splice(this.items.indexOf(it), 1); this.total--;
+          $('#gal-count').textContent = `${this.total} Bilder`;
+        }
+      } else await I2I.fromURL(it.url, a, p);
+    });
+  },
+  async compare(a, b) {
+    if (!a || !b) return;
+    const [ia, ib] = await Promise.all([a, b].map(x => api('/api/gallery/info?path=' + encodeURIComponent(x.path)).catch(() => ({}))));
+    const pa = ia.params || {}, pb = ib.params || {};
+    const ta = PromptUI.split(pa.prompt || (ia.parameters || '').split('\nNegative prompt:')[0]);
+    const tb = PromptUI.split(pb.prompt || (ib.parameters || '').split('\nNegative prompt:')[0]);
+    const na = new Set(ta.map(PromptUI.norm)), nb = new Set(tb.map(PromptUI.norm));
+    const fmt = (tags, other) => tags.map(t => other.has(PromptUI.norm(t)) ? esc(t) : `<mark>${esc(t)}</mark>`).join(', ');
+    const facts = p => [p.seed != null && `Seed ${p.seed}`, p.width && `${p.width}×${p.height}`, p.sampler, p.steps && `${p.steps} Schritte`, p.cfg && `CFG ${p.cfg}`,
+      (p.loras || []).map(l => `${l.name.split('/').pop().replace('.safetensors', '')}:${l.weight}`).join(', ')].filter(Boolean).map(esc).join(' · ');
+    const w = a.w || 1, h = a.h || 1;
+    const body = modal(`<h3>Vergleich <span class="hint">Maus über das Bild bewegen oder Regler ziehen</span></h3>
+      <div class="cmp" id="cmp" style="width:min(100%, calc(68vh * ${w / h}));aspect-ratio:${w}/${h}">
+        <img src="${b.url}"><img src="${a.url}" class="top" id="cmp-top"><div class="cmp-line" id="cmp-line"></div>
+        <span class="cmp-lab l">A</span><span class="cmp-lab r">B</span></div>
+      <input type="range" id="cmp-r" min="0" max="100" step="0.1" value="50" style="width:100%">
+      <div class="cmp-info"><div><b>A</b> · ${esc(a.time)}<div class="hint">${facts(pa)}</div><div class="params">${fmt(ta, nb)}</div></div>
+        <div><b>B</b> · ${esc(b.time)}<div class="hint">${facts(pb)}</div><div class="params">${fmt(tb, na)}</div></div></div>
+      <div class="hint">Markiert = Tags, die nur in diesem Bild vorkommen.</div>`);
+    const set = v => { $('#cmp-top').style.clipPath = `inset(0 ${100 - v}% 0 0)`; $('#cmp-line').style.left = v + '%'; $('#cmp-r').value = v; };
+    $('#cmp-r', body).oninput = e => set(+e.target.value);
+    $('#cmp', body).onpointermove = e => { const r = e.currentTarget.getBoundingClientRect(); set(Math.max(0, Math.min(100, 100 * (e.clientX - r.left) / r.width))); };
+    set(50);
+  },
+};
+
+// ============================================================ Update-Center
+const UPD = {
+  flags: { ckpt: false, noob: false, lora: 0 }, loraState: null, lorasLoaded: false, checking: false,
+  init() {
+    $('#upd-clear').onclick = async () => { await post('/api/downloads/clear'); DL.poll(); };
+    $('#upd-unload').onclick = async () => { await post('/api/unload'); toast('Modell wird entladen'); };
+    $('#upd-pkg-check').onclick = () => this.packages();
+    $('#upd-lora-check').onclick = () => this.checkLoras(true);
+    $('#upd-lora-all').onclick = () => (this.loraState?.updates || []).filter(l => !DL.active(l.update.file)).forEach(l => this.updateLora(l));
+  },
+  async refresh() { this.checkpoint(); this.local(); this.app(); this.renderLoras(); },
+  badge() {
+    const n = (this.flags.ckpt ? 1 : 0) + (this.flags.noob ? 1 : 0) + this.flags.lora;
+    $('#upd-badge').textContent = n > 1 ? n : '!';
+    $('#upd-badge').classList.toggle('hidden', !n);
+  },
+  /* LoRA-Updates: force = jetzt bei Civitai prüfen, sonst höchstens 1× pro Tag automatisch */
+  async checkLoras(force) {
+    if (this.checking) return;
+    this.checking = true;
+    try {
+      let s = force ? await post('/api/loras/updates') : await api('/api/loras/updates?auto=true');
+      while (s.running) {
+        $('#upd-loras').innerHTML = `<span class="hint">Prüfe LoRAs auf Civitai … ${s.done}/${s.total}${s.current ? ' · ' + esc(s.current) : ''}</span>`;
+        if (BR.src === 'local' && $('#br-upd-check')) $('#br-upd-check').textContent = `Prüfe … ${s.done}/${s.total}`;
+        await sleep(900);
+        s = await api('/api/loras/updates');
+      }
+      this.loraState = s; this.lorasLoaded = true;
+      this.flags.lora = s.updates.length; this.badge();
+      this.renderLoras(false);
+      if (force) toast(s.updates.length ? `${s.updates.length} LoRA-Update(s) verfügbar` : 'Alle LoRAs sind aktuell ✓', 'ok');
+      if (BR.src === 'local' && activeTab() === 'browser') BR.local();
+    } catch (e) { if (force) toast(e.message, 'err'); }
+    finally { this.checking = false; }
+  },
+  async renderLoras(reload = true) {
+    if (reload && this.lorasLoaded && !this.checking) {
+      try { this.loraState = await api('/api/loras/updates'); this.flags.lora = this.loraState.updates.length; this.badge(); } catch { /* egal */ }
+    }
+    const s = this.loraState, el = $('#upd-loras');
+    if (!s) return;
+    const last = s.last ? new Date(s.last * 1000).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'noch nie';
+    $('#upd-lora-all').classList.toggle('hidden', s.updates.length < 2);
+    el.innerHTML = (s.updates.length ? s.updates.map(l => `<div class="ver">
+        <div class="ring-host mini" data-files="${esc(JSON.stringify([l.update.file]))}">${l.update.preview || l.preview ? `<img src="${l.update.preview || l.preview}">` : '<img>'}</div>
+        <div><div class="t">${esc(l.title)}</div>
+          <div class="hint">installiert: ${esc(l.version || '?')} → <b style="color:var(--text)">${esc(l.update.versionName)}</b> · ${esc(l.update.baseModel || '')} · ${(l.update.sizeKB / 1024).toFixed(0)} MB${l.update.published ? ' · ' + new Date(l.update.published).toLocaleDateString('de-DE') : ''}</div></div>
+        <div>${DL.active(l.update.file) ? '<span class="chip">lädt …</span>' : `<button class="btn small primary" data-u="${esc(l.name)}">⬆ Laden</button>`}</div></div>`).join('')
+      : '<div class="hint">✓ Alle LoRAs mit Civitai-Herkunft sind aktuell.</div>')
+      + `<div class="hint" style="margin-top:6px">Zuletzt geprüft: ${last} · automatisch einmal täglich. Die alte Version bleibt erhalten.</div>`;
+    $$('[data-u]', el).forEach(b => b.onclick = () => this.updateLora(s.updates.find(l => l.name === b.dataset.u)));
+    DL.paint();
+  },
+  async updateLora(l) {
+    try {
+      const r = await post('/api/loras/update', { name: l.name });
+      DL.list.push({ id: r.id, name: r.file, kind: 'lora', status: 'startet', done: 0, total: 0, speed: 0 });
+      toast(`Update wird geladen: ${l.title} ${l.update.versionName}`);
+      this.renderLoras(false); DL.poll();
+      DL.watch(r.id, d => {
+        if (d.status === 'fertig') { toast(`Update installiert: ${l.title} ${l.update.versionName}`, 'ok'); this.renderLoras(); }
+        if (d.status === 'fehler') toast(d.error, 'err');
+      });
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  async checkpoint() { return Promise.all([this.family('wai'), this.family('noobai')]); },
+  async family(fam) {
+    const el = $(fam === 'wai' ? '#upd-ckpt' : '#upd-noob');
+    const BR_NAME = { eps: 'Epsilon', vpred: 'V-Pred', main: '' };
+    try {
+      const r = await api('/api/updates/checkpoint?family=' + fam);
+      this.flags[fam === 'wai' ? 'ckpt' : 'noob'] = !!r.update_available; this.badge();
+      const newest = new Set(Object.values(r.branches || {}));
+      const upd = r.versions.filter(v => (r.updates || []).includes(v.id));
+      const anyInst = r.versions.some(v => v.installed);
+      let head;
+      if (upd.length) head = upd.map(v => `<div class="card" style="border-color:var(--accent2);margin-bottom:8px">🎉 Neue Version <b>${esc(v.name)}</b> verfügbar!</div>`).join('');
+      else if (anyInst) head = `<div class="hint" style="margin-bottom:8px">✓ Neueste Version${fam === 'noobai' ? ' deines Zweigs' : ''} ist installiert.</div>`;
+      else head = `<div class="hint" style="margin-bottom:8px">Noch keine ${fam === 'wai' ? 'WAI' : 'NoobAI'}-Version installiert.</div>`;
+      if (fam === 'noobai') head += `<div class="hint" style="margin-bottom:8px"><b>Epsilon</b> = normales Modell, nimmt fast alle WAI-LoRAs. <b>V-Pred</b> = andere Rausch-Vorhersage: kräftigere Farben und echtes Schwarz, wird automatisch erkannt (Sampler Euler / Euler a, CFG 3–5).</div>`;
+      const shown = fam === 'wai' ? r.versions.slice(0, 8) : r.versions;
+      el.innerHTML = head + shown.map(v => `<div class="ver">
+          ${v.image ? `<img src="${v.image}">` : '<img>'}
+          <div><div class="t">${esc(v.name.replace(/-Version$| Version$/, ''))} ${BR_NAME[v.branch] ? `<span class="chip">${BR_NAME[v.branch]}</span>` : ''}${newest.has(v.id) ? '<span class="chip new">Neueste</span>' : ''}${v.installed ? '<span class="chip ok">Installiert</span>' : ''}${v.active ? '<span class="chip act">Aktiv</span>' : ''}</div>
+          <div class="hint">${esc(v.local_name || v.file)} · ${(v.sizeKB / 1024 / 1024).toFixed(1)} GB · ${v.published ? new Date(v.published).toLocaleDateString('de-DE') : ''}</div></div>
+          <div>${v.installed ? (v.active ? '' : `<button class="btn small" data-act="${esc(v.local_name)}">Aktivieren</button>`)
+            : `<button class="btn small ${(r.updates || []).includes(v.id) ? 'primary' : ''}" data-dl="${v.id}">Herunterladen</button>`}</div></div>`).join('');
+      $$('[data-dl]', el).forEach(b => b.onclick = async () => {
+        const v = r.versions.find(x => x.id === +b.dataset.dl);
+        if (!confirm(`${v.name} herunterladen (${(v.sizeKB / 1024 / 1024).toFixed(1)} GB)?`)) return;
+        try {
+          const d = await post('/api/updates/checkpoint/download', { versionId: v.id, family: fam });
+          toast(`Checkpoint-Download gestartet (~${(v.sizeKB / 1024 / 1024).toFixed(1)} GB)`);
+          b.disabled = true;
+          DL.watch(d.id, s => {
+            if (s.status === 'fertig') {
+              toast('Checkpoint heruntergeladen', 'ok');
+              if (!r.current || confirm(`${v.name} jetzt als aktives Modell verwenden?`)) post('/api/checkpoints/select', { name: v.file }).then(() => { this.refresh(); MODELS.refresh().then(() => MODELS.changed()); });
+              else this.refresh();
+            }
+            if (s.status === 'fehler') toast(s.error, 'err');
+          });
+        } catch (e) { toast(e.message, 'err'); }
+      });
+      $$('[data-act]', el).forEach(b => b.onclick = async () => {
+        await post('/api/checkpoints/select', { name: b.dataset.act }); toast('Aktiviert – wird beim nächsten Generieren geladen', 'ok');
+        this.refresh(); MODELS.refresh().then(() => MODELS.changed());
+      });
+      return r;
+    } catch (e) { el.innerHTML = `<span class="hint">Konnte Civitai nicht abfragen: ${esc(e.message)}</span>`; }
+  },
+  async local() {
+    const list = await api('/api/checkpoints');
+    const el = $('#upd-local');
+    el.innerHTML = list.length ? list.map(c => `<div class="row"><span style="flex:1" title="${esc(c.path)}">${esc(c.name)} <span class="hint">${c.size_gb} GB</span>
+        ${c.external ? '<span class="chip">eingebunden</span>' : ''}${c.arch !== 'SDXL' ? `<span class="chip">${esc(c.arch)}</span>` : ''}${c.family === 'wai' ? '<span class="chip">WAI</span>' : c.family === 'noobai' ? `<span class="chip">NoobAI${c.vpred ? ' V-Pred' : ''}</span>` : ''}${c.active ? '<span class="chip act">Aktiv</span>' : ''}</span>
+      ${c.active ? '' : `<button class="btn small" data-a="${esc(c.name)}">Aktivieren</button>`}${c.active || c.external ? '' : `<button class="btn small danger" data-d="${esc(c.name)}">Löschen</button>`}</div>`).join('')
+      : '<span class="hint">Noch kein Checkpoint vorhanden – lade oben die neueste WAI-Version herunter oder binde unter <b>Einstellungen</b> einen vorhandenen Modell-Ordner (z. B. ComfyUI) ein.</span>';
+    $$('[data-a]', el).forEach(b => b.onclick = async () => { await post('/api/checkpoints/select', { name: b.dataset.a }); this.refresh(); MODELS.refresh().then(() => MODELS.changed()); });
+    $$('[data-d]', el).forEach(b => b.onclick = async () => {
+      if (!confirm(`${b.dataset.d} löschen?`)) return;
+      try { await del('/api/checkpoints/' + encodeURIComponent(b.dataset.d)); this.refresh(); } catch (e) { toast(e.message, 'err'); }
+    });
+    return list;
+  },
+  async app() {
+    const el = $('#upd-app');
+    el.innerHTML = '<span class="hint">Prüfe …</span>';
+    let r; try { r = await api('/api/updates/app'); } catch (e) { el.innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
+    const src = r.repo ? `<div class="hint">Quelle: <a href="https://github.com/${esc(r.repo)}" target="_blank">github.com/${esc(r.repo)}</a></div>` : '';
+    let state;
+    if (!r.repo && !r.url) state = '<div class="hint">Keine Update-Quelle eingetragen (Einstellungen → GitHub-Repository).</div>';
+    else if (r.error) state = `<div class="hint">Prüfung fehlgeschlagen: ${esc(r.error)}</div>`;
+    else if (r.update_available) state = `<div class="chip new">Update ${esc(r.latest)} verfügbar${r.published ? ' · ' + esc(r.published) : ''}</div>
+        ${r.notes ? `<details class="upd-notes" open><summary>Neu in ${esc(r.latest)}</summary><pre>${esc(r.notes)}</pre></details>` : ''}
+        ${r.repo ? '<button class="btn primary" id="upd-app-go">⬇ Update installieren</button>' : ''}`;
+    else state = `<div class="chip ok">Aktuell</div>${r.latest ? ` <span class="hint">neueste Version: ${esc(r.latest)}</span>` : ''}`;
+    el.innerHTML = `<div>Installierte Version: <b>${esc(r.current)}</b></div>${src}${state}
+      <button class="btn small" id="upd-app-check" style="margin-top:6px">Erneut prüfen</button>
+      <pre class="upd-log hidden" id="upd-app-log"></pre>`;
+    $('#upd-app-check').onclick = () => this.app();
+    if ($('#upd-app-go')) $('#upd-app-go').onclick = () => this.appInstall(r);
+    if (r.update_available) { $('#upd-badge').classList.remove('hidden'); }
+  },
+  async appInstall(r) {
+    if (!confirm(`WAI Studio auf Version ${r.latest} aktualisieren?\n\nDeine Einstellungen, Modelle, LoRAs und Bilder bleiben erhalten; der alte Stand wird unter backup/ gesichert.`)) return;
+    try { await post('/api/updates/app/install', {}); } catch (e) { return toast(e.message, 'err'); }
+    $('#upd-app-go').disabled = true;
+    const log = $('#upd-app-log'); log.classList.remove('hidden');
+    for (;;) {
+      await sleep(800);
+      const s = await api('/api/updates/app/state');
+      log.textContent = s.log.join('\n');
+      if (s.done) {
+        if (s.error) { toast('Update fehlgeschlagen: ' + s.error, 'err'); $('#upd-app-go').disabled = false; return; }
+        log.insertAdjacentHTML('afterend', '<button class="btn primary" id="upd-restart">⟳ Jetzt neu starten</button>');
+        $('#upd-restart').onclick = async () => {
+          try { await post('/api/restart', {}); } catch { /* Server beendet sich */ }
+          document.body.innerHTML = '<div style="padding:40px;font:16px sans-serif;color:#ccc">WAI Studio startet neu … diese Seite lädt gleich von selbst.</div>';
+          for (let i = 0; i < 60; i++) { await sleep(1000); try { await fetch('/api/updates/app'); location.reload(); return; } catch { /* noch nicht da */ } }
+        };
+        toast('Update installiert – bitte neu starten', 'ok');
+        return;
+      }
+    }
+  },
+  async packages() {
+    const el = $('#upd-packages');
+    el.innerHTML = '<span class="hint">Prüfe …</span>';
+    const list = await api('/api/updates/packages');
+    el.innerHTML = `<table class="pk"><tr><th>Paket</th><th>Installiert</th><th>Neueste</th><th></th></tr>
+      ${list.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.installed || '–')}</td><td>${esc(p.latest || '?')}</td>
+        <td>${p.outdated ? (p.auto ? `<button class="btn small" data-p="${esc(p.name)}">Aktualisieren</button>` : '<span class="hint">manuell (CUDA)</span>') : (p.installed ? '<span class="chip ok">aktuell</span>' : '')}</td></tr>`).join('')}</table>`;
+    $$('[data-p]', el).forEach(b => b.onclick = async () => {
+      try { await post('/api/updates/pip', { package: b.dataset.p }); this.pipLog(); } catch (e) { toast(e.message, 'err'); }
+    });
+  },
+  async pipLog() {
+    const log = $('#upd-pip-log'); log.classList.remove('hidden');
+    for (;;) {
+      const s = await api('/api/updates/pip');
+      log.textContent = s.log; log.scrollTop = log.scrollHeight;
+      if (!s.running) break;
+      await sleep(1000);
+    }
+  },
+};
+
+// ============================================================ Einstellungen
+const SET = {
+  async init() {
+    $('#set-login').onclick = () => this.login();
+    $('#set-logout').onclick = async () => { await post('/api/civitai/logout'); toast('Abgemeldet'); this.load(); };
+    $('#set-save').onclick = () => this.save();
+    ['set-nsfw', 'set-blur', 'set-noobai', 'set-lowvram', 'set-vaefix'].forEach(i => $('#' + i).onchange = () => this.save(true));
+    $('#set-base').oninput = () => $('#key-link').href = $('#set-base').value.replace(/\/$/, '') + '/user/account';
+    $('#fold-add').onclick = () => this.addFolder($('#fold-path').value, $('#fold-kind').value);
+    $('#fold-detect').onclick = () => this.detect();
+    await this.load();
+    this.folders();
+  },
+  async load() {
+    CONFIG = await api('/api/config');
+    $('#set-base').value = CONFIG.civitai_base_url; $('#set-base').oninput();
+    $('#set-nsfw').checked = CONFIG.show_nsfw; $('#set-blur').checked = CONFIG.blur_nsfw;
+    $('#set-noobai').checked = CONFIG.include_noobai; $('#set-lowvram').checked = CONFIG.low_vram;
+    $('#set-vaefix').checked = CONFIG.vae_fp16_fix;
+    $('#set-pos').value = CONFIG.default_positive; $('#set-neg').value = CONFIG.default_negative;
+    $('#set-appurl').value = CONFIG.app_update_url || '';
+    $('#set-repo').value = CONFIG.github_repo || '';
+    $('#login-state').innerHTML = CONFIG.has_api_key
+      ? `<div class="chip ok" style="display:inline-block;margin-bottom:8px">✓ Angemeldet als ${esc(CONFIG.civitai_username)}</div>`
+      : '<div class="hint" style="margin-bottom:8px">Nicht angemeldet. Ohne Anmeldung funktionieren Suche & viele Downloads, für manche LoRAs (z. B. NSFW, Early Access) ist ein Login nötig.</div>';
+  },
+  async folders() {
+    const f = await api('/api/folders');
+    const row = (p, kind) => `<div class="folder"><span class="chip">${kind}</span><code title="${esc(p)}">${esc(p)}</code><button class="btn small" data-rm="${esc(p)}">Entfernen</button></div>`;
+    $('#fold-list').innerHTML = `<h4 style="margin:12px 0 4px">Eingebunden</h4>
+      <div class="folder"><span class="chip act">eigen</span><code>${esc(f.own.checkpoints)}</code></div>
+      <div class="folder"><span class="chip act">eigen</span><code>${esc(f.own.loras)}</code></div>
+      ${f.checkpoints.map(p => row(p, 'Checkpoints')).join('')}${f.loras.map(p => row(p, 'LoRAs')).join('')}`;
+    $$('[data-rm]', $('#fold-list')).forEach(b => b.onclick = async () => {
+      await post('/api/folders/remove', { path: b.dataset.rm }); this.folders(); MODELS.refresh();
+    });
+  },
+  async addFolder(path, kind = 'auto') {
+    if (!path.trim()) return toast('Bitte einen Ordnerpfad eingeben.', 'err');
+    try {
+      const r = await post('/api/folders/add', { path, kind });
+      toast(r.added.length ? 'Eingebunden: ' + r.added.join(', ') : 'Ordner war bereits eingebunden.', 'ok');
+      $('#fold-path').value = '';
+      this.folders(); MODELS.refresh(); UPD.refresh(); BR.loaded = false;
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  async detect() {
+    const el = $('#fold-detected');
+    el.innerHTML = '<div class="hint">Durchsuche Laufwerke … (kann etwas dauern)</div>';
+    try {
+      const hits = await post('/api/folders/detect');
+      const f = await api('/api/folders');
+      const have = new Set([...f.checkpoints, ...f.loras]);
+      el.innerHTML = hits.length ? '<h4 style="margin:12px 0 4px">Gefunden</h4>' + hits.map(h => `<div class="folder"><code title="${esc(h.models)}">${esc(h.models)}</code>
+          ${(h.checkpoints && !have.has(h.checkpoints)) || (h.loras && !have.has(h.loras)) ? `<button class="btn small primary" data-add="${esc(h.models)}">Einbinden</button>` : '<span class="chip ok">eingebunden</span>'}</div>`).join('')
+        : '<div class="hint">Keine ComfyUI-/Forge-/A1111-Installation gefunden. Pfad bitte manuell eingeben.</div>';
+      $$('[data-add]', el).forEach(b => b.onclick = async () => { await this.addFolder(b.dataset.add); this.detect(); });
+    } catch (e) { el.innerHTML = ''; toast(e.message, 'err'); }
+  },
+  async login() {
+    try {
+      const me = await post('/api/civitai/login', { api_key: $('#set-key').value, base_url: $('#set-base').value });
+      $('#set-key').value = '';
+      toast('Angemeldet als ' + me.username, 'ok');
+      this.load(); STATUS.poll();
+    } catch (e) { toast(e.message, 'err'); }
+  },
+  async save(quiet) {
+    CONFIG = await post('/api/config', {
+      show_nsfw: $('#set-nsfw').checked, blur_nsfw: $('#set-blur').checked, include_noobai: $('#set-noobai').checked,
+      low_vram: $('#set-lowvram').checked, vae_fp16_fix: $('#set-vaefix').checked,
+      default_positive: $('#set-pos').value, default_negative: $('#set-neg').value, app_update_url: $('#set-appurl').value.trim(), github_repo: $('#set-repo').value.trim(),
+    });
+    OPTIONS.default_positive = CONFIG.default_positive; OPTIONS.default_negative = CONFIG.default_negative;
+    BR.loaded = false;
+    if (!quiet) toast('Gespeichert', 'ok');
+  },
+};
+
+// ============================================================ Modell-Auswahl (oben)
+const MODELS = {
+  async refresh() {
+    const list = await api('/api/checkpoints').catch(() => []);
+    const sel = $('#ckpt-select');
+    const usable = list.filter(c => c.arch === 'SDXL' || c.arch === 'unbekannt');
+    const active = usable.find(c => c.active);
+    this.fam = active?.family || null; this.vpred = !!active?.vpred;
+    this.current = active ? active.name.split('/').pop().replace('.safetensors', '') : '';
+    const famTag = c => c.family === 'noobai' ? (c.vpred ? ' · NoobAI V-Pred' : ' · NoobAI') : c.family === 'wai' ? ' · WAI' : '';
+    sel.innerHTML = (active ? '' : '<option value="">Automatisch (neuestes WAI)</option>')
+      + usable.map(c => `<option value="${esc(c.name)}" ${c.active ? 'selected' : ''}>${esc(c.name.split('/').pop().replace('.safetensors', ''))}${famTag(c)}${c.external ? ' ↗' : ''}</option>`).join('');
+    sel.onchange = async () => {
+      if (!sel.value) return;
+      await post('/api/checkpoints/select', { name: sel.value });
+      toast('Modell gewechselt – wird beim nächsten Generieren geladen', 'ok');
+      UPD.local(); await this.refresh(); this.changed();
+    };
+    return usable;
+  },
+  changed() {  // Kompatibilitäts-Badges neu zeichnen
+    Object.keys(GEN).forEach(id => { if ($('#' + id + '-loras')) renderLoraChips(id); });
+    if (BR.src === 'local') BR.local();
+  },
+};
+
+// ============================================================ Status
+const STATUS = {
+  async poll() {
+    try {
+      const s = await api('/api/status');
+      const e = s.engine;
+      const m = $('#st-model');
+      m.textContent = 'Modell: ' + (e.loaded ? e.checkpoint.replace('.safetensors', '') : 'nicht geladen') + (e.state !== 'bereit' ? ` · ${e.state}` : '');
+      m.className = 'pill ' + (e.state !== 'bereit' ? 'busy' : e.loaded ? 'ok' : '');
+      $('#st-gpu').textContent = e.gpu ? `${e.gpu.name.replace('NVIDIA GeForce ', '')} · ${e.gpu.vram_used_gb}/${e.gpu.vram_total_gb} GB` : 'GPU: ' + (e.device || '–');
+      $('#st-queue').textContent = 'Warteschlange: ' + e.queue;
+      const c = $('#st-civitai');
+      c.textContent = s.civitai.logged_in ? 'Civitai: ' + s.civitai.username : 'Civitai: nicht angemeldet';
+      c.className = 'pill ' + (s.civitai.logged_in ? 'ok' : '');
+      $('#version').textContent = 'WAI Studio v' + s.version;
+    } catch { $('#st-model').textContent = 'Server nicht erreichbar'; }
+  },
+};
+
+// ============================================================ Start
+(async function boot() {
+  OPTIONS = await api('/api/options');
+  await SET.init();
+  initGenPanel('t2i', $('#t2i-controls'));
+  initOutput('t2i', $('#t2i-output'), () => ({ ...collectParams('t2i'), mode: 'txt2img' }));
+  I2I.init(); BR.init(); GAL.init(); UPD.init();
+  window.TRAIN && TRAIN.init();
+  window.Comic && Comic.init();
+  STATUS.poll(); setInterval(() => STATUS.poll(), 3000);
+  DL.poll();
+  UPD.checkLoras(false);
+  const local = await MODELS.refresh();
+  UPD.local();
+  const hashTab = location.hash.slice(1);
+  if (hashTab && hashTab !== 'txt2img') { showTab(hashTab); if (local.length) UPD.checkpoint(); }
+  else if (!local.length) {
+    showTab('settings');
+    toast('Willkommen! Binde deinen vorhandenen Modell-Ordner ein (z. B. ComfyUI) oder lade WAI im Update-Center herunter.', 'ok');
+    SET.detect();
+  } else {
+    UPD.checkpoint();
+  }
+})();

@@ -1,0 +1,22 @@
+# Persönliche Einstellungen (Civitai-API-Key, Benutzername, lokale Ordner) – niemals hochladen
+config.json
+
+# Python-Umgebung und Caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Modelle, LoRAs, Trainingsdaten, Bilder – gehören dem Nutzer, nicht ins Repository
+models/*
+!models/tagger/
+models/tagger/*
+!models/tagger/tags_de.json
+outputs/
+backup/
+
+# Sonstiges
+*.tmp
+*.part
+/WAI
+.claude/

@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WAI Studio</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%8E%A8%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">WAI <span>Studio</span></div>
+  <select id="ckpt-select" title="Aktives Modell (Checkpoint)"></select>
+  <div class="status" id="status">
+    <span class="pill" id="st-model">Modell: –</span>
+    <span class="pill" id="st-gpu">GPU: –</span>
+    <span class="pill" id="st-queue">Warteschlange: 0</span>
+    <span class="pill" id="st-civitai">Civitai: nicht angemeldet</span>
+  </div>
+</header>
+
+<nav class="sidebar" id="nav">
+  <button data-tab="txt2img" class="active"><i>✎</i>Prompt → Bild</button>
+  <button data-tab="img2img"><i>⇄</i>Bild → Bild</button>
+  <button data-tab="comic"><i>▦</i>Comic Studio</button>
+  <button data-tab="browser"><i>⌕</i>LoRA-Browser</button>
+  <button data-tab="gallery"><i>▣</i>Galerie</button>
+  <button data-tab="train"><i>🎓</i>LoRA trainieren</button>
+  <button data-tab="updates"><i>⟳</i>Update-Center <b class="badge hidden" id="upd-badge">!</b></button>
+  <button data-tab="settings"><i>⚙</i>Einstellungen</button>
+  <div class="nav-foot" id="version"></div>
+</nav>
+
+<main>
+  <!-- ============ Prompt → Bild ============ -->
+  <section class="tab active" id="tab-txt2img">
+    <div class="split">
+      <div class="controls" id="t2i-controls"></div>
+      <div class="output" id="t2i-output"></div>
+    </div>
+  </section>
+
+  <!-- ============ Bild → Bild ============ -->
+  <section class="tab" id="tab-img2img">
+    <div class="split">
+      <div class="controls">
+        <div class="card">
+          <div class="seg" id="i2i-mode">
+            <button data-mode="img2img" class="active">Variation</button>
+            <button data-mode="inpaint">Inpainting</button>
+            <button data-mode="outpaint">Outpainting</button>
+            <button data-mode="upscale">Hochskalieren</button>
+          </div>
+          <div class="dropzone" id="i2i-drop">
+            <div class="drop-hint">Bild hierher ziehen, einfügen (Strg+V) oder <u>klicken</u></div>
+            <div class="mask-wrap hidden" id="i2i-canvas-wrap">
+              <canvas id="i2i-img"></canvas><canvas id="i2i-mask"></canvas>
+            </div>
+            <input type="file" id="i2i-file" accept="image/*" hidden>
+          </div>
+          <div class="row wrap" id="i2i-mask-tools">
+            <label>Pinsel <input type="range" id="i2i-brush" min="5" max="200" value="50"></label>
+            <button class="btn small" id="i2i-eraser">Radierer</button>
+            <button class="btn small" id="i2i-clear">Maske leeren</button>
+            <button class="btn small" id="i2i-invert">Maske umkehren</button>
+            <label class="chk"><input type="checkbox" id="i2i-onlymasked" checked> Nur maskierten Bereich (Details)</label>
+          </div>
+          <div class="row wrap hidden" id="i2i-outpaint-tools">
+            <label>Links <input type="number" id="op-left" value="0" step="64" min="0"></label>
+            <label>Rechts <input type="number" id="op-right" value="0" step="64" min="0"></label>
+            <label>Oben <input type="number" id="op-top" value="0" step="64" min="0"></label>
+            <label>Unten <input type="number" id="op-bottom" value="256" step="64" min="0"></label>
+          </div>
+          <div class="row wrap hidden" id="i2i-upscale-tools">
+            <label>Faktor <select id="up-factor"><option>1.5</option><option selected>2</option><option>2.5</option></select></label>
+            <span class="hint">Hochskalieren + Details neu generieren (Stärke ~0.3)</span>
+          </div>
+          <div class="row wrap">
+            <button class="btn small" id="i2i-tag">✨ Prompt aus Bild (Tagger)</button>
+            <button class="btn small" id="i2i-pnginfo">Parameter aus Bild lesen</button>
+            <button class="btn small" id="i2i-fit">Größe vom Bild übernehmen</button>
+          </div>
+          <div id="i2i-strength-wrap"></div>
+        </div>
+        <div id="i2i-controls"></div>
+      </div>
+      <div class="output" id="i2i-output"></div>
+    </div>
+  </section>
+
+  <!-- ============ Comic Studio ============ -->
+  <section class="tab" id="tab-comic">
+    <div class="comic">
+      <aside class="comic-left">
+        <div class="card">
+          <h4>Projekt</h4>
+          <input id="cm-name" value="Mein Comic" placeholder="Projektname">
+          <div class="row wrap">
+            <button class="btn small" id="cm-new">Neu</button>
+            <button class="btn small" id="cm-save">Speichern</button>
+            <select id="cm-open"><option value="">Öffnen …</option></select>
+          </div>
+        </div>
+        <div class="card">
+          <h4>Seiten</h4>
+          <div id="cm-pages" class="page-list"></div>
+          <button class="btn small" id="cm-add-page">+ Seite</button>
+        </div>
+        <div class="card">
+          <h4>Layout der Seite</h4>
+          <div id="cm-layouts" class="layout-grid"></div>
+        </div>
+      </aside>
+      <div class="comic-center">
+        <div class="comic-toolbar">
+          <button class="btn small" data-bubble="speech">💬 Sprechblase</button>
+          <button class="btn small" data-bubble="thought">💭 Gedanke</button>
+          <button class="btn small" data-bubble="shout">💥 Ausruf</button>
+          <button class="btn small" data-bubble="caption">▭ Erzähltext</button>
+          <button class="btn small" data-bubble="sfx">SFX</button>
+          <span class="sep"></span>
+          <button class="btn small" id="cm-export">⬇ Seite als PNG</button>
+          <button class="btn small" id="cm-export-all">⬇ Alle Seiten</button>
+        </div>
+        <div class="comic-stage" id="cm-stage"><canvas id="cm-canvas"></canvas></div>
+        <div class="hint center">Panel anklicken zum Bearbeiten · Bild im Panel mit Alt+Ziehen verschieben, Alt+Mausrad zoomen · Sprechblasen ziehen, Doppelklick = Text, Spitze am gelben Punkt ziehen</div>
+      </div>
+      <aside class="comic-right" id="cm-right"></aside>
+    </div>
+  </section>
+
+  <!-- ============ LoRA-Browser ============ -->
+  <section class="tab" id="tab-browser">
+    <div class="browser-head">
+      <div class="seg" id="br-source">
+        <button data-src="online" class="active">Civitai durchsuchen</button>
+        <button data-src="local">Installiert</button>
+      </div>
+      <button class="btn" id="br-favs" title="Lieblings-Ersteller: anklicken zeigt nur ihre LoRAs">★ Ersteller</button>
+      <input id="br-query" placeholder="LoRA suchen (Charakter, Stil, Konzept …)">
+      <select id="br-sort">
+        <option>Most Downloaded</option><option>Highest Rated</option><option>Newest</option>
+      </select>
+      <select id="br-period">
+        <option value="AllTime">Gesamt</option><option value="Year">Jahr</option><option value="Month">Monat</option>
+        <option value="Week">Woche</option><option value="Day">Tag</option>
+      </select>
+      <button class="btn primary" id="br-search">Suchen</button>
+    </div>
+    <div class="hint" id="br-info"></div>
+    <div class="lora-grid" id="br-grid"></div>
+    <div class="center"><button class="btn hidden" id="br-more">Mehr laden</button></div>
+  </section>
+
+  <!-- ============ Galerie ============ -->
+  <section class="tab" id="tab-gallery">
+    <div class="browser-head">
+      <div class="seg" id="gal-src">
+        <button data-src="" class="active">Bilder</button>
+        <button data-src="comics">Comics</button>
+      </div>
+      <input id="gal-q" placeholder="Suchen: Prompt-Tags, Seed, Dateiname …" data-noac>
+      <select id="gal-col" title="Favoriten & Sammlungen"><option value="">Alle Bilder</option></select>
+      <button class="btn small hidden" id="gal-colmenu" title="Sammlung umbenennen / löschen">⚙</button>
+      <select id="gal-lora" title="Nur Bilder mit dieser LoRA"><option value="">Alle LoRAs</option></select>
+      <label class="date">von <input type="date" id="gal-from"></label>
+      <label class="date">bis <input type="date" id="gal-to"></label>
+      <select id="gal-sort"><option value="new">Neueste zuerst</option><option value="old">Älteste zuerst</option></select>
+      <button class="btn small hidden" id="gal-reset">Filter zurücksetzen</button>
+      <button class="btn small" id="gal-select" title="Mehrere Bilder auswählen (auch Strg/Shift+Klick)">☑ Auswählen</button>
+      <button class="btn small" id="gal-refresh" title="Aktualisieren">⟳</button>
+      <span class="hint" id="gal-count"></span>
+    </div>
+    <div class="selbar hidden" id="gal-selbar">
+      <b id="gal-seln">0 ausgewählt</b>
+      <button class="btn small" id="gal-sel-all">Alle geladenen</button>
+      <button class="btn small" id="gal-sel-fav">★ Favorit</button>
+      <button class="btn small" id="gal-sel-col">▣ Zur Sammlung</button>
+      <button class="btn small hidden" id="gal-sel-uncol">Aus Sammlung entfernen</button>
+      <button class="btn small" id="gal-sel-cmp" title="Genau 2 Bilder auswählen">⇆ Vergleichen</button>
+      <button class="btn small danger" id="gal-sel-del">Löschen</button>
+      <button class="btn small" id="gal-sel-x" style="margin-left:auto">Fertig</button>
+    </div>
+    <div class="gallery-grid" id="gal-grid"></div>
+    <div class="center"><button class="btn hidden" id="gal-more">Mehr laden</button></div>
+  </section>
+
+  <!-- ============ LoRA trainieren ============ -->
+  <section class="tab" id="tab-train"></section>
+
+  <!-- ============ Update-Center ============ -->
+  <section class="tab" id="tab-updates">
+    <div class="upd-grid">
+      <div class="card">
+        <h3>WAI-illustrious-SDXL <span class="hint">Checkpoint</span></h3>
+        <div id="upd-ckpt">Lade …</div>
+      </div>
+      <div class="card">
+        <h3>NoobAI-XL <span class="hint">Checkpoint · Epsilon &amp; V-Pred</span></h3>
+        <div id="upd-noob">Lade …</div>
+      </div>
+      <div class="card">
+        <h3>Downloads</h3>
+        <div id="upd-downloads" class="dl-list"><span class="hint">Keine aktiven Downloads.</span></div>
+        <button class="btn small" id="upd-clear">Erledigte entfernen</button>
+      </div>
+      <div class="card">
+        <h3>LoRA-Updates <button class="btn small" id="upd-lora-check">Jetzt prüfen</button>
+          <button class="btn small primary hidden" id="upd-lora-all">Alle aktualisieren</button></h3>
+        <div id="upd-loras"><span class="hint">Prüfe …</span></div>
+      </div>
+      <div class="card">
+        <h3>Installierte Checkpoints</h3>
+        <div id="upd-local"></div>
+        <button class="btn small" id="upd-unload">Modell aus VRAM entladen</button>
+      </div>
+      <div class="card">
+        <h3>Programm</h3>
+        <div id="upd-app"></div>
+      </div>
+      <div class="card wide">
+        <h3>Komponenten (Python-Pakete) <button class="btn small" id="upd-pkg-check">Prüfen</button></h3>
+        <div id="upd-packages"><span class="hint">„Prüfen" klicken, um Versionen mit PyPI zu vergleichen.</span></div>
+        <pre id="upd-pip-log" class="log hidden"></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Einstellungen ============ -->
+  <section class="tab" id="tab-settings">
+    <div class="upd-grid">
+      <div class="card">
+        <h3>Civitai-Anmeldung</h3>
+        <div id="login-state"></div>
+        <label>Civitai-Adresse <input id="set-base" value="https://civitai.red"></label>
+        <label>API-Key <input id="set-key" type="password" placeholder="Civitai API-Key"></label>
+        <div class="hint">Den API-Key erstellst du auf Civitai unter <a id="key-link" target="_blank">Konto → Einstellungen → API Keys</a>. Er wird nur lokal in <code>config.json</code> gespeichert.</div>
+        <div class="row"><button class="btn primary" id="set-login">Anmelden</button><button class="btn" id="set-logout">Abmelden</button></div>
+      </div>
+      <div class="card wide">
+        <h3>Vorhandene Modell-Ordner einbinden <span class="hint">(ComfyUI, Forge, A1111 …)</span></h3>
+        <div class="hint">Modelle, die du schon hast, müssen nicht doppelt heruntergeladen werden. Es werden nur WAI/SDXL-kompatible Checkpoints und LoRAs angezeigt – andere Architekturen (Flux, Anima, Z-Image, SD1.5 …) werden automatisch ausgeblendet.</div>
+        <div class="row wrap" style="margin-top:8px">
+          <input id="fold-path" placeholder="z. B. D:\ComfyUI\models  oder  D:\Forge\webui" style="flex:1;min-width:320px">
+          <select id="fold-kind"><option value="auto">Automatisch erkennen</option><option value="checkpoints">Nur Checkpoints</option><option value="loras">Nur LoRAs</option></select>
+          <button class="btn primary" id="fold-add">Einbinden</button>
+          <button class="btn" id="fold-detect">🔍 Laufwerke durchsuchen</button>
+        </div>
+        <div id="fold-detected"></div>
+        <div id="fold-list"></div>
+      </div>
+      <div class="card">
+        <h3>Inhalte & Kompatibilität</h3>
+        <label class="chk"><input type="checkbox" id="set-nsfw"> NSFW-Inhalte im LoRA-Browser anzeigen</label>
+        <label class="chk"><input type="checkbox" id="set-blur"> NSFW-Vorschaubilder unscharf (Klick zum Aufdecken)</label>
+        <label class="chk"><input type="checkbox" id="set-noobai"> Auch NoobAI-LoRAs zeigen (meist kompatibel)</label>
+        <div class="hint">Standard: Nur LoRAs mit Basismodell <b>Illustrious</b> – die Basis von WAI.</div>
+      </div>
+      <div class="card">
+        <h3>Leistung</h3>
+        <label class="chk"><input type="checkbox" id="set-lowvram"> Wenig VRAM (Modell-Offloading, langsamer, ab ~6 GB)</label>
+        <label class="chk"><input type="checkbox" id="set-vaefix"> SDXL-VAE fp16-fix verwenden (schneller, gegen schwarze Bilder)</label>
+        <div class="hint">Änderungen wirken beim nächsten Modell-Laden.</div>
+      </div>
+      <div class="card">
+        <h3>Standard-Prompts</h3>
+        <label>Qualitäts-Tags (positiv) <textarea id="set-pos" rows="2"></textarea></label>
+        <label>Negativ-Prompt <textarea id="set-neg" rows="3"></textarea></label>
+        <label>GitHub-Repository für Programm-Updates <input id="set-repo" placeholder="name/wai-studio" data-noac></label>
+        <div class="hint">Öffentliches Repository, aus dem das Update-Center neue Versionen lädt (Releases oder version.json im Hauptzweig).</div>
+        <label>Programm-Update-URL (version.json, alternativ) <input id="set-appurl" placeholder="optional"></label>
+        <button class="btn primary" id="set-save">Speichern</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Modal -->
+<div class="modal hidden" id="modal"><div class="modal-box"><button class="modal-x" id="modal-x">✕</button><div id="modal-body"></div></div></div>
+<div class="toasts" id="toasts"></div>
+
+<script src="prompt.js"></script>
+<script src="app.js"></script>
+<script src="extras.js"></script>
+<script src="comic.js"></script>
+<script src="pose.js"></script>
+<script src="train.js"></script>
+</body>
+</html>
