@@ -51,7 +51,7 @@ Beim Hinzufügen einer LoRA wird der Aktivierungs-Prompt ermittelt und in die pa
 
 **Empfehlungen des Erstellers:** Beim Hinzufügen wird das Gewicht übernommen, das der Ersteller in seinen Beispielbildern nutzt (sonst 0,8). Verlangt die Beschreibung, ohne Qualitäts-Tags zu arbeiten (z. B. bei Pixel-Art), werden die Qualitäts-Tags abgeschaltet und `lowres`/`low quality` aus dem Negativ entfernt. Beim Entfernen der LoRA wird das wiederhergestellt. Der Hinweistext steht unter „ⓘ Ersteller“ auf dem Chip.
 
-Auf dem LoRA-Chip lässt sich die Variante wählen und das Aussehen ein- oder ausschalten. Mit ✎ kann man den Prompt bearbeiten oder neu ermitteln. Wird die LoRA entfernt, verschwinden auch ihre eingefügten Tags.
+Auf dem LoRA-Chip lässt sich die Variante wählen; **Aussehen** (Haare, Augen, Frisur …) und **Kleidung** (Outfit, Accessoires) sind getrennt schaltbar – z. B. Kleidung aus, um der Figur ein eigenes Outfit zu geben (gilt auch in Bereichen). Der Tooltip zeigt die jeweiligen Tags. Mit ✎ kann man den Prompt bearbeiten oder neu ermitteln. Wird die LoRA entfernt, verschwinden auch ihre eingefügten Tags.
 
 Nach jedem Download wird automatisch analysiert. Im LoRA-Browser ermittelt „Aktivierung für alle ermitteln“ die Aktivierung für bereits vorhandene LoRAs.
 

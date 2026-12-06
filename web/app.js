@@ -297,6 +297,7 @@ function renderLoraChips(id) {
   el.innerHTML = GEN[id].loras.map((l, i) => {
     const a = l.act, vars = a?.variants || [];
     const trig = (l.trigger || []).join(', ');
+    const lt = a ? activationTags(lookFlags(l)) : { body: [], outfit: [] };
     return `
     <div class="lora-chip" data-i="${i}">
       ${l.preview ? `<img src="${l.preview}">` : '<div class="noimg"></div>'}
@@ -310,7 +311,8 @@ function renderLoraChips(id) {
         Aktivierung: ${trig ? `<b>${esc(trig)}</b>` : '<i>kein Trigger nötig</i>'}
         ${vars.length ? `<select data-a="var" title="Outfit / Variante">${['<option value="-1">– keine Variante –</option>', ...vars.map((v, k) =>
           `<option value="${k}" ${k === l.variant ? 'selected' : ''}>${esc(v.name)}${v.trigger.length ? ' · ' + esc(v.trigger.join(', ')) : ''}</option>`)].join('')}</select>` : ''}
-        ${a && (a.core?.length || vars.some(v => v.tags.length)) ? `<label class="chk" title="Typische Aussehens-/Outfit-Tags mit einfügen"><input type="checkbox" data-a="look" ${l.withLook ? 'checked' : ''}> Aussehen</label>` : ''}
+        ${lt.body.length ? `<label class="chk" title="Aussehen mit einfügen: ${esc(lt.body.join(', '))}"><input type="checkbox" data-a="body" ${l.withBody ? 'checked' : ''}> Aussehen</label>` : ''}
+        ${lt.outfit.length ? `<label class="chk" title="Kleidung mit einfügen: ${esc(lt.outfit.join(', '))}"><input type="checkbox" data-a="outfit" ${l.withOutfit ? 'checked' : ''}> Kleidung</label>` : ''}
         <button data-a="edit" title="Aktivierungs-Prompt ansehen/bearbeiten">bearbeiten</button>
         ${l.hints?.note ? `<span class="hint-c" title="${esc(l.hints.note)}">ⓘ Ersteller${l.hints.weight != null ? ` · Gewicht ${l.hints.weight}` : ''}${l.hints.no_quality ? ' · ohne Qualitäts-Tags' : ''}</span>` : ''}`}
       </div>
@@ -330,7 +332,8 @@ function renderLoraChips(id) {
     };
     const v = $('[data-a=var]', c); if (v) v.onchange = () => { l.variant = +v.value; applyActivation(id, l); };
     const rg = $('[data-a=reg]', c); if (rg) rg.onchange = () => Regions.moveLora(id, l, rg.value === '' ? null : +rg.value);
-    const lk = $('[data-a=look]', c); if (lk) lk.onchange = () => { l.withLook = lk.checked; applyActivation(id, l); };
+    const lb = $('[data-a=body]', c); if (lb) lb.onchange = () => { l.withBody = lb.checked; applyActivation(id, l); };
+    const lo = $('[data-a=outfit]', c); if (lo) lo.onchange = () => { l.withOutfit = lo.checked; applyActivation(id, l); };
     const ed = $('[data-a=edit]', c); if (ed) ed.onclick = () => editActivation(l.name, act => { l.act = act; applyActivation(id, l); });
   });
 }
@@ -341,26 +344,38 @@ async function fetchActivation(name, refresh = false) {
   return (await api(`/api/loras/activation?name=${encodeURIComponent(name)}${refresh ? '&refresh=true' : ''}`)).activation;
 }
 
+/* Tags einer LoRA: Trigger, Aussehen (Haare, Augen, Ohren …) und Kleidung (Outfit, Accessoires) getrennt. */
 function activationTags(l) {
   const a = l.act || { trigger: [], core: [], variants: [] };
   const v = l.variant >= 0 ? a.variants?.[l.variant] : null;
-  return { trigger: [...a.trigger, ...(v?.trigger || [])], look: [...(a.core || []), ...(v?.tags || [])] };
+  const trigger = [...a.trigger, ...(v?.trigger || [])], look = [...(a.core || []), ...(v?.tags || [])];
+  const outfit = look.filter(t => PromptUI.classify(t, trigger) === 'kleidung');
+  return { trigger, look, outfit, body: look.filter(t => !outfit.includes(t)) };
+}
+/* Ältere Einträge (ein gemeinsamer „Aussehen“-Schalter) auf die zwei Schalter umstellen. */
+function lookFlags(l) {
+  if (l.withBody === undefined) l.withBody = !!l.withLook;
+  if (l.withOutfit === undefined) l.withOutfit = !!l.withLook;
+  l.withLook = l.withBody || l.withOutfit;
+  return l;
 }
 
 /* Fügt Trigger (+ optional Aussehen) der LoRA in den Prompt ein; vorher von ihr eingefügte Tags werden ersetzt. */
 function applyActivation(id, l) {
   if (l.inserted?.length) PromptUI.removeTags(id, l.inserted);
-  const { trigger, look } = activationTags(l);
+  const { trigger, body, outfit } = activationTags(l);
+  lookFlags(l);
   l.trigger = trigger.map(escapeTagParens);
   const kind = l.act?.kind;
   const key = ['stil', 'pose', 'kleidung', 'ort'].includes(kind) ? kind : 'charakter';
   const added = PromptUI.addTags(id, trigger, { forceKey: key });
-  const added2 = l.withLook ? PromptUI.addTags(id, look, { triggers: trigger }) : [];
+  const look = [...(l.withBody ? body : []), ...(l.withOutfit ? outfit : [])];
+  const added2 = look.length ? PromptUI.addTags(id, look, { triggers: trigger }) : [];
   l.inserted = [...added, ...added2];
   renderLoraChips(id);
   promptChanged(id);
   // Bereiche schon an: neue/geänderte Charakter-LoRA gleich in ihren Bereich legen
-  if (GEN[id].regOn && kind === 'charakter' && typeof Regions !== 'undefined') { Regions.distribute(id, true); Regions.render(id); }
+  if (GEN[id].regOn && kind === 'charakter' && typeof Regions !== 'undefined') { l._redo = true; Regions.distribute(id, true); Regions.render(id); }
 }
 
 /* Manche Stil-LoRAs (z. B. Pixel-Art) vertragen keine Qualitäts-Tags: "masterpiece/best quality" und
@@ -406,7 +421,7 @@ async function addLora(id, l, weight = null) {
   }
   entry.loading = false;
   entry.variant = entry.act.variants?.length ? 0 : -1;
-  entry.withLook = ['charakter', 'kleidung'].includes(entry.act.kind) && !!(entry.act.core?.length || entry.act.variants?.length);
+  entry.withLook = entry.withBody = entry.withOutfit = ['charakter', 'kleidung'].includes(entry.act.kind) && !!(entry.act.core?.length || entry.act.variants?.length);
   if (!GEN[id].loras.includes(entry)) return; // inzwischen entfernt
   if (entry.hints?.no_quality) {
     const u = dropQuality(id, entry);

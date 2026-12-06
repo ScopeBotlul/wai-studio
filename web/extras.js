@@ -207,7 +207,7 @@ const CHARS = {
     const thumbs = [OUT[id]?.sel?.url, id === 'cm' && window.Comic?.currentImage?.(), ...(GEN[id]?.ip || [])].filter(Boolean);
     return {
       name: '', fields: Object.fromEntries(CHAR_FIELDS.map(k => [k, fields[k] || ''])),
-      loras: (GEN[id]?.loras || []).map(l => ({ name: l.name, title: l.title, weight: l.weight, variant: l.variant ?? -1, withLook: !!l.withLook })),
+      loras: (GEN[id]?.loras || []).map(l => ({ name: l.name, title: l.title, weight: l.weight, variant: l.variant ?? -1, withLook: !!l.withLook, withBody: !!l.withBody, withOutfit: !!l.withOutfit })),
       ip: [...(GEN[id]?.ip || [])], ipVariant: $(`#${id}-ip-variant`)?.value, ipScale: num(id + '-ip-scale'),
       seed: seed >= 0 ? seed : (GEN[id]?.lastSeed >= 0 ? GEN[id].lastSeed : -1), notes: '', _thumbs: thumbs,
     };
@@ -285,10 +285,10 @@ const CHARS = {
       if (!m) return missing.push(l.title || l.name);
       if (g.loras.some(x => x.name === l.name)) return;
       const e = { name: m.name, title: m.title, preview: m.preview, weight: l.weight, act: m.activation, variant: l.variant ?? -1,
-        withLook: !!l.withLook, inserted: [], loading: false };
-      const t = activationTags(e);
+        withLook: !!l.withLook, withBody: l.withBody, withOutfit: l.withOutfit, inserted: [], loading: false };
+      const t = activationTags(lookFlags(e));
       e.trigger = t.trigger.map(escapeTagParens);
-      if (!inRegion) e.inserted = [...t.trigger, ...(e.withLook ? t.look : [])].map(escapeTagParens).filter(x => have.has(PromptUI.norm(x)));
+      if (!inRegion) e.inserted = [...t.trigger, ...(e.withBody ? t.body : []), ...(e.withOutfit ? t.outfit : [])].map(escapeTagParens).filter(x => have.has(PromptUI.norm(x)));
       g.loras.push(e);
     });
     renderLoraChips(id);
@@ -385,11 +385,14 @@ const Regions = {
       const found = pick([...a.trigger, ...vs.flatMap(v => v.trigger), ...(a.core || []), ...vs.flatMap(v => v.tags)]);
       if (!found.length || l.keepGlobal) return;  // bewusst auf „ganzem Bild“ gestellt
       // schon verteilt und nur gemeinsame Tags (z. B. „long hair“ einer anderen Figur) im Hauptprompt → nicht neu verteilen
-      if (l.region != null && l.regTags?.length) { const had = new Set(l.regTags.map(N)); if (found.every(t => had.has(N(t)))) return; }
+      const redo = l._redo; l._redo = false;  // Variante/Aussehen/Kleidung an der LoRA geändert → neu verteilen
+      if (!redo && l.region != null && l.regTags?.length) { const had = new Set(l.regTags.map(N)); if (found.every(t => had.has(N(t)))) return; }
       // Im Bereich reicht der Trigger allein nicht – dort immer das komplette Aussehen der gewählten Variante,
-      // auch wenn „Aussehen“ an der LoRA aus ist (sonst vermischen sich die Figuren).
+      // auch wenn „Aussehen“ an der LoRA aus ist (sonst vermischen sich die Figuren). Kleidung nur, wenn „Kleidung“ an ist.
       const sel = all[l.variant] ? [all[l.variant]] : vs;
-      const look = [...a.trigger, ...sel.flatMap(v => v.trigger), ...(a.core || []), ...sel.flatMap(v => v.tags)].filter(t => !COUNT.test(N(t)));
+      const trg = [...a.trigger, ...sel.flatMap(v => v.trigger)], dress = t => PromptUI.classify(t, trg) === 'kleidung';
+      const look = [...trg, ...[...(a.core || []), ...sel.flatMap(v => v.tags)].filter(t => lookFlags(l).withOutfit || !dress(t))]
+        .filter(t => !COUNT.test(N(t)));
       const seen = new Set(), tags = [];
       [...found, ...look].forEach(t => { if (!seen.has(N(t))) { seen.add(N(t)); tags.push(t); } });
       const words = [l.title, l.name, ...trig].join(' ').toLowerCase();

@@ -1,10 +1,9 @@
 {
-  "version": "1.0.8",
+  "version": "1.0.9",
   "name": "WAI Studio",
   "changes": [
-    "Neu: Gesichts-Fix (wie ADetailer) – findet Gesichter, malt sie in hoher Auflösung neu und setzt sie nahtlos ein; mit Bereichen bekommt jedes Gesicht Prompt und LoRAs seines Bereichs",
-    "Bilder aus A1111/Forge nachstellen: Sampler (inkl. Karras), Schritte, CFG, Seed, Größe, LoRAs aus <lora:…>, Hires-Fix und ADetailer werden per Klick übernommen – auch in der Galerie",
-    "Fehlende LoRAs aus fremden Bildern direkt auf Civitai suchen; passendes Modell kann gleich aktiviert werden",
-    "Hires-Fix- und Gesichts-Fix-Einstellungen stehen jetzt auch in den A1111-Bild-Infos"
+    "LoRA-Schalter „Aussehen“ aufgeteilt: „Aussehen“ (Haare, Augen, Frisur …) und „Kleidung“ (Outfit, Accessoires) lassen sich getrennt ein- und ausschalten – Tooltip zeigt die jeweiligen Tags",
+    "Funktioniert auch mit Bereichen: Kleidung aus → die Figur behält im Bereich nur ihr Aussehen, eigene Kleidung kann man selbst schreiben",
+    "Bessere Erkennung von Kleidungs-Tags (miniskirt, brooch, headset, crop top, …) beim Einsortieren in die Prompt-Felder"
   ]
 }
