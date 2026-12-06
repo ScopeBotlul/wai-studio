@@ -1,7 +1,9 @@
 {
-  "version": "1.0.4",
+  "version": "1.0.5",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser und LoRA-Auswahl: Schalter „👤 Nur Charaktere“ (Civitai und installierte LoRAs)"
+    "LoRA „wirkt in“: Beim Wählen eines Bereichs wandern Trigger und Aussehen der Figur automatisch dorthin – bei „ganzem Bild“ zurück in den Hauptprompt",
+    "Bereich löschen: seine Tags gehen nicht mehr verloren, sondern zurück in den Hauptprompt; LoRA-Zuordnungen rücken richtig nach",
+    "Personenzahl (1girl / 2girls / 1boy, 1girl) passt sich auch beim Entfernen von LoRAs und Bereichen an"
   ]
 }

@@ -288,9 +288,13 @@ function renderLoraChips(id) {
     $('[data-a=del]', c).onclick = () => {
       PromptUI.removeTags(id, l.inserted || []); restoreQuality(id, l);
       const reg = l.regTags?.length && GEN[id].regions?.[l.region];  // ihre Tags auch aus dem Bereich nehmen
-      if (reg) { const rm = new Set(l.regTags.map(PromptUI.norm)); reg.prompt = PromptUI.split(reg.prompt).filter(t => !rm.has(PromptUI.norm(t))).join(', '); Regions.render(id); } GEN[id].loras.splice(i, 1); renderLoraChips(id); promptChanged(id); };
+      if (reg) { const rm = new Set(l.regTags.map(PromptUI.norm)); reg.prompt = PromptUI.split(reg.prompt).filter(t => !rm.has(PromptUI.norm(t))).join(', '); }
+      GEN[id].loras.splice(i, 1);
+      if (GEN[id].regOn) { Regions.fixCount(id); Regions.render(id); }
+      renderLoraChips(id); promptChanged(id);
+    };
     const v = $('[data-a=var]', c); if (v) v.onchange = () => { l.variant = +v.value; applyActivation(id, l); };
-    const rg = $('[data-a=reg]', c); if (rg) rg.onchange = () => { l.region = rg.value === '' ? null : +rg.value; };
+    const rg = $('[data-a=reg]', c); if (rg) rg.onchange = () => Regions.moveLora(id, l, rg.value === '' ? null : +rg.value);
     const lk = $('[data-a=look]', c); if (lk) lk.onchange = () => { l.withLook = lk.checked; applyActivation(id, l); };
     const ed = $('[data-a=edit]', c); if (ed) ed.onclick = () => editActivation(l.name, act => { l.act = act; applyActivation(id, l); });
   });

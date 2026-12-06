@@ -349,7 +349,7 @@ const Regions = {
       } else this.gather(id);
       this.render(id);
     };
-    $(`#${id}-reg-split`).onclick = () => { if (!g.regOn) { g.regOn = true; if (!g.regions.length) this.preset(id, '2v'); } this.distribute(id); this.render(id); };
+    $(`#${id}-reg-split`).onclick = () => { g.loras.forEach(l => { l.keepGlobal = false; }); if (!g.regOn) { g.regOn = true; if (!g.regions.length) this.preset(id, '2v'); } this.distribute(id); this.render(id); };
     $$(`#${id}-reg [data-preset]`).forEach(b => b.onclick = () => this.preset(id, b.dataset.preset));
     $(`#${id}-reg-add`).onclick = () => {
       if (g.regions.length >= 4) return toast('Maximal 4 Bereiche.', 'err');
@@ -379,7 +379,9 @@ const Regions = {
       const vs = on.length ? on : all.filter((v, i) => i === l.variant);
       const trig = pick([...a.trigger, ...vs.flatMap(v => v.trigger)]);
       const found = pick([...a.trigger, ...vs.flatMap(v => v.trigger), ...(a.core || []), ...vs.flatMap(v => v.tags)]);
-      if (!found.length) return;
+      if (!found.length || l.keepGlobal) return;  // bewusst auf „ganzem Bild“ gestellt
+      // schon verteilt und nur gemeinsame Tags (z. B. „long hair“ einer anderen Figur) im Hauptprompt → nicht neu verteilen
+      if (l.region != null && l.regTags?.length) { const had = new Set(l.regTags.map(N)); if (found.every(t => had.has(N(t)))) return; }
       // Im Bereich reicht der Trigger allein nicht – dort immer das komplette Aussehen der gewählten Variante,
       // auch wenn „Aussehen“ an der LoRA aus ist (sonst vermischen sich die Figuren).
       const sel = all[l.variant] ? [all[l.variant]] : vs;
@@ -451,6 +453,8 @@ const Regions = {
     figs.forEach(f => { if (f.lora) f.lora.region = slot.get(f); });
     renderLoraChips(id);
     const moved = new Set(figs.flatMap(f => f.tags.map(N)));
+    // Tags von LoRAs, die bewusst im ganzen Bild wirken, bleiben im Hauptprompt (z. B. gemeinsames „long hair“)
+    g.loras.filter(l => l.keepGlobal).forEach(l => this.loraTags(l).forEach(t => moved.delete(N(t))));
     PromptUI.removeTags(id, [...moved]);
     g.loras.forEach(l => { if (l.inserted) l.inserted = l.inserted.filter(t => !moved.has(N(t))); });
     this.fixCount(id);
@@ -483,7 +487,10 @@ const Regions = {
       if (!s.length) return null;
       return s.includes('1boy') ? 'boy' : 'girl';
     }).filter(Boolean);
-    if (sexes.length < 2) return;
+    // Figuren, deren Tags (noch) im Hauptprompt stehen, zählen mit
+    this.figures(id).filter(f => f.lora?.region == null).forEach(f => sexes.push(f.lora ? this.sexOf(f.lora) : 'girl'));
+    g.loras.filter(l => l.keepGlobal && l.act?.kind === 'charakter').forEach(l => sexes.push(this.sexOf(l)));
+    if (!sexes.length) return;
     const b = sexes.filter(s => s === 'boy').length, w = sexes.length - b;
     const want = [b ? (b === 1 ? '1boy' : `${b}boys`) : null, w ? (w === 1 ? '1girl' : `${w}girls`) : null].filter(Boolean);
     const isCount = t => /^(\d\+?(girl|boy)s?|solo|multiple (girls|boys))$/.test(N(t));
@@ -498,7 +505,7 @@ const Regions = {
     if (!tags.length) return;
     PromptUI.addTags(id, tags, { triggers: g.loras.flatMap(l => l.trigger || []) });
     g.regions.forEach(r => r.prompt = '');
-    g.loras.forEach(l => { l.region = null; l.regTags = null; });
+    g.loras.forEach(l => { l.region = null; l.regTags = null; l.keepGlobal = false; });
     renderLoraChips(id);
     promptChanged(id);
     toast('Bereiche aus – ihre Tags stehen wieder im Hauptprompt.');
@@ -540,10 +547,76 @@ const Regions = {
     // 1girl ↔ 1boy im Bereich geändert → Personenzahl im Hauptprompt nachziehen
     $$(`#${id}-reg-list textarea`).forEach(t => t.onchange = () => { if (g.regOn) { this.fixCount(id); promptChanged(id); } });
     $$(`#${id}-reg-list [data-ch]`).forEach(b => b.onclick = () => CHARS.open({ id, region: +b.dataset.ch }));
-    $$(`#${id}-reg-list [data-del]`).forEach(b => b.onclick = () => { g.regions.splice(+b.dataset.del, 1); if (!g.regions.length) g.regOn = false; this.render(id); });
+    $$(`#${id}-reg-list [data-del]`).forEach(b => b.onclick = () => this.removeRegion(id, +b.dataset.del));
     $$('.reg-box', st).forEach(box => box.onpointerdown = e => this.drag(id, e, box));
     g.loras.forEach(l => { if (l.region != null && l.region >= g.regions.length) l.region = null; });
     if (this._chipsFor !== `${g.regOn}|${g.regions.length}`) { this._chipsFor = `${g.regOn}|${g.regions.length}`; renderLoraChips(id); }
+  },
+  /* Bereich löschen: seine Tags gehen zurück in den Hauptprompt (nichts geht verloren),
+     LoRAs in diesem Bereich wirken wieder im ganzen Bild, die Nummern dahinter rücken auf. */
+  removeRegion(id, k) {
+    const g = GEN[id], N = PromptUI.norm, r = g.regions[k];
+    if (!r) return;
+    const tags = PromptUI.split(r.prompt).filter(t => !/^1(girl|boy)$/.test(N(t)));
+    g.regions.splice(k, 1);
+    g.loras.forEach(l => {
+      if (l.region === k) {
+        l.region = null;
+        if (l.regTags?.length) { const mine = new Set(l.regTags.map(N)); l.inserted = [...(l.inserted || []), ...tags.filter(t => mine.has(N(t)))]; }
+        l.regTags = null;
+      } else if (l.region != null && l.region > k) l.region--;
+    });
+    if (tags.length) {
+      PromptUI.addTags(id, tags, { triggers: g.loras.flatMap(l => l.trigger || []) });
+      toast(`Bereich ${k + 1} entfernt – seine Tags stehen wieder im Hauptprompt.`);
+    }
+    if (!g.regions.length) g.regOn = false;
+    if (g.regOn) this.fixCount(id);
+    this._chipsFor = null;
+    this.render(id);
+    promptChanged(id);
+  },
+  /* Trigger + Aussehen einer LoRA (gewählte Variante), ohne Personenzahl. */
+  loraTags(l) {
+    const a = l.act || {}, N = PromptUI.norm, v = (a.variants || [])[l.variant];
+    const t = [...(a.trigger || []), ...(v?.trigger || []), ...(a.core || []), ...(v?.tags || [])]
+      .filter(x => !/^(\d\+?(girl|boy|other)s?|solo|solo focus|multiple (girls|boys))$/.test(N(x)));
+    return [...new Map(t.map(x => [N(x), x])).values()];
+  },
+  /* „wirkt in“ an einer LoRA geändert: ihre Tags wandern mit – in den Bereich oder zurück in den Hauptprompt. */
+  moveLora(id, l, k) {
+    const g = GEN[id], N = PromptUI.norm;
+    if (k != null && !g.regions[k]) k = null;
+    const tags = l.regTags?.length ? l.regTags.filter(t => !/^1(girl|boy)$/.test(N(t))) : this.loraTags(l);
+    const rm = new Set(tags.map(N));
+    // alte Stelle aufräumen
+    if (l.region != null && g.regions[l.region]) {
+      const r = g.regions[l.region];
+      const left = PromptUI.split(r.prompt).filter(t => !rm.has(N(t)));
+      r.prompt = left.every(t => /^1(girl|boy)$/.test(N(t))) ? '' : left.join(', ');
+    } else {
+      PromptUI.removeTags(id, tags);
+      if (l.inserted) l.inserted = l.inserted.filter(t => !rm.has(N(t)));
+    }
+    // neue Stelle
+    if (k == null) {
+      l.inserted = [...(l.inserted || []), ...PromptUI.addTags(id, tags, { triggers: l.trigger || [] })];
+      l.regTags = null;
+    } else {
+      const r = g.regions[k], old = PromptUI.split(r.prompt);
+      const own = old.find(t => /^1(girl|boy)$/.test(N(t)));
+      const sex = own ? [own] : [this.sexOf(l) === 'boy' ? '1boy' : '1girl'];
+      const seen = new Set(), out = [];
+      [...sex, ...tags, ...old].forEach(t => { if (!seen.has(N(t))) { seen.add(N(t)); out.push(t); } });
+      r.prompt = out.join(', ');
+      l.regTags = own ? [...tags] : [...sex, ...tags];
+    }
+    l.region = k;
+    l.keepGlobal = k == null;
+    if (g.regOn) this.fixCount(id);
+    this._chipsFor = null;
+    this.render(id);
+    promptChanged(id);
   },
   drag(id, e, box) {
     e.preventDefault();
