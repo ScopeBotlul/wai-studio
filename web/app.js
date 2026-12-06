@@ -36,6 +36,38 @@ $('#modal-x').onclick = closeModal;
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
+/* Eigene Rückfrage statt Browser-confirm()/prompt() (die zeigen „127.0.0.1 meldet …“).
+   ask('Bild löschen?', { ok: 'Löschen', danger: true }) → Promise<boolean>
+   ask('Name?', { input: 'Vorschlag' })                → Promise<string|null>
+   Liegt über einem offenen Dialog; Enter = OK, Esc = Abbrechen. */
+function ask(text, { title = '', ok = 'OK', cancel = 'Abbrechen', danger = false, input = null, placeholder = '' } = {}) {
+  return new Promise(res => {
+    const box = document.createElement('div');
+    box.className = 'ask';
+    box.innerHTML = `<div class="ask-box" role="dialog">
+      ${title ? `<h3>${esc(title)}</h3>` : ''}<div class="ask-text">${esc(text).replace(/\n/g, '<br>')}</div>
+      ${input != null ? `<input class="ask-in" value="${esc(input)}" placeholder="${esc(placeholder)}" data-noac>` : ''}
+      <div class="ask-btns"><button class="btn" data-r="0">${esc(cancel)}</button>
+        <button class="btn ${danger ? 'danger solid' : 'primary'}" data-r="1">${esc(ok)}</button></div></div>`;
+    document.body.appendChild(box);
+    const inp = $('.ask-in', box);
+    const done = v => {
+      window.removeEventListener('keydown', key, true); box.remove();
+      res(input != null ? (v ? inp.value.trim() || null : null) : v);
+    };
+    const key = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(true); }
+      else if (e.target !== inp) e.stopPropagation();  // nichts anderes auslösen, solange die Frage offen ist
+    };
+    window.addEventListener('keydown', key, true);
+    box.addEventListener('mousedown', e => { if (e.target === box) done(false); });
+    $$('[data-r]', box).forEach(b => b.onclick = () => done(b.dataset.r === '1'));
+    (inp || $('[data-r="1"]', box)).focus();
+    if (inp) inp.select();
+  });
+}
+
 function fileToDataURL(file) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
 }
@@ -1271,9 +1303,9 @@ const BR = {
           if (b.dataset.a === 'comic') { Comic.addLora(l); showTab('comic'); }
           if (b.dataset.a === 'act') { b.textContent = 'Ermittle …'; await editActivation(l.name, () => this.local()); b.textContent = '✎ Aktivierung'; }
           if (b.dataset.a === 'info') { try { this.blur = CONFIG.blur_nsfw; this.detail(await api('/api/civitai/model/' + l.modelId)); } catch (er) { toast(er.message, 'err'); } }
-          if (b.dataset.a === 'prev' && (!l.preview || confirm('Ein neues Testbild als Vorschau erzeugen? Das bisherige Vorschaubild wird ersetzt.'))) LPREV.make(l.name);
+          if (b.dataset.a === 'prev' && (!l.preview || await ask('Ein neues Testbild als Vorschau erzeugen? Das bisherige Vorschaubild wird ersetzt.', { ok: 'Vorschau erzeugen' }))) LPREV.make(l.name);
           if (b.dataset.a === 'upd') UPD.updateLora(l);
-          if (b.dataset.a === 'del' && confirm(`LoRA "${l.title}" löschen?`)) { await del('/api/loras/' + encodeURIComponent(l.name)); this.local(); }
+          if (b.dataset.a === 'del' && await ask(`LoRA „${l.title}“ löschen?`, { ok: 'Löschen', danger: true })) { await del('/api/loras/' + encodeURIComponent(l.name)); this.local(); }
         });
       });
       DL.paint();
@@ -1432,14 +1464,28 @@ const GAL = {
     };
     $('#gal-sel-cmp').onclick = () => { const [a, b] = [...this.sel].map(p => this.items.find(i => i.path === p)); this.compare(a, b); };
     $('#gal-sel-del').onclick = async () => {
-      if (!confirm(`${this.sel.size} Bild(er) endgültig löschen?`)) return;
-      for (const p of this.sel) await del('/api/gallery?path=' + encodeURIComponent(p));
-      this.setSelecting(false); this.load(true);
+      if (!await ask(`${this.sel.size} Bild${this.sel.size > 1 ? 'er' : ''} endgültig löschen?`, { ok: 'Löschen', danger: true })) return;
+      const n = this.sel.size;
+      for (const p of [...this.sel]) {
+        await del('/api/gallery?path=' + encodeURIComponent(p));
+        const it = this.items.find(i => i.path === p);
+        if (it) this.drop(it);  // an Ort und Stelle entfernen – Scroll-Position bleibt
+      }
+      this.setSelecting(false); this.refreshAlbums();
+      toast(`${n} Bild${n > 1 ? 'er' : ''} gelöscht`, 'ok');
     };
     $('#gal-sel-x').onclick = () => this.setSelecting(false);
     document.addEventListener('keydown', e => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
       const v = $('#modal-body .gal-view');
-      if (!v || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+      // Raster (kein Dialog offen): Entf löscht die ausgewählten Bilder, Strg+A wählt alle geladenen, Esc beendet die Auswahl
+      if (!v && $('#modal').classList.contains('hidden') && $('#tab-gallery').classList.contains('active')) {
+        if (e.key === 'Delete' && this.sel.size) { e.preventDefault(); $('#gal-sel-del').click(); }
+        else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); if (!this.selecting) this.setSelecting(true); $('#gal-sel-all').click(); }
+        else if (e.key === 'Escape' && this.selecting) this.setSelecting(false);
+        return;
+      }
+      if (!v) return;
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); this.step(e.key === 'ArrowRight' ? 1 : -1); }
       else if (e.key.toLowerCase() === 'f') $('[data-a=fav]', v)?.click();
       else if (e.key === 'Delete') $('[data-a=del]', v)?.click();
@@ -1575,6 +1621,15 @@ const GAL = {
       }
     });
   },
+  /* Bild aus der Ansicht nehmen (nach Löschen / Entfernen aus dem Album). */
+  drop(it) {
+    const i = this.items.indexOf(it);
+    if (i < 0) return;
+    it._el?.remove(); this.items.splice(i, 1); this.total--; this.offset--; this.sel.delete(it.path);
+    $('#gal-count').textContent = `${this.total} Bilder`;
+    const g = this.days?.[it.day];
+    if (g) { g.n--; $('.gday-n', g.sec).textContent = g.n; if (!g.n) { g.sec.remove(); delete this.days[it.day]; } }
+  },
   dragPaths(e) { try { return JSON.parse(e.dataTransfer.getData('text/wai-paths') || '[]'); } catch { return []; } },
   async refreshAlbums() {
     const qs = this.query(); qs.set('offset', 0); qs.set('limit', 0);
@@ -1681,7 +1736,7 @@ const GAL = {
     };
     $('#gc-cov0', body).onclick = async () => { await post('/api/gallery/collection', { name, cover: '' }); closeModal(); this.refreshAlbums(); };
     $('#gc-delcol', body).onclick = async () => {
-      if (!confirm(`Album „${name}“ löschen? Die Bilder bleiben erhalten.`)) return;
+      if (!await ask(`Album „${name}“ löschen? Die Bilder bleiben erhalten.`, { ok: 'Album löschen', danger: true })) return;
       await post('/api/gallery/collection', { name, delete: true }); closeModal(); $('#gal-col').value = ''; this.load(true);
     };
   },
@@ -1754,15 +1809,11 @@ const GAL = {
       if (a === 'del' || out) {  // löschen bzw. aus dem Album nehmen – und gleich das nächste Bild zeigen
         if (out) await post('/api/gallery/collection', { name: this.colName(), remove: [it.path] });
         else {
-          if (!confirm('Bild löschen?')) return;
+          if (!await ask('Bild löschen?', { ok: 'Löschen', danger: true })) return;
           await del('/api/gallery?path=' + encodeURIComponent(it.path));
         }
         const i = this.items.indexOf(it);
-        it._el?.remove(); this.items.splice(i, 1); this.total--;
-        $('#gal-count').textContent = `${this.total} Bilder`;
-        const g = this.days?.[it.day];
-        if (g) { g.n--; $('.gday-n', g.sec).textContent = g.n; if (!g.n) { g.sec.remove(); delete this.days[it.day]; } }
-        if (out) this.refreshAlbums();
+        this.drop(it); this.refreshAlbums();
         const next = this.items[i] || this.items[i - 1];
         return next ? this.view(next) : closeModal();
       }
@@ -1902,7 +1953,7 @@ const UPD = {
         + (older.length ? `<details class="older"><summary>Ältere Versionen (${older.length})</summary>${older.map(verHTML).join('')}</details>` : '');
       $$('[data-dl]', el).forEach(b => b.onclick = async () => {
         const v = r.versions.find(x => x.id === +b.dataset.dl);
-        if (!confirm(`${v.name} herunterladen (${(v.sizeKB / 1024 / 1024).toFixed(1)} GB)?`)) return;
+        if (!await ask(`${v.name} herunterladen (${(v.sizeKB / 1024 / 1024).toFixed(1)} GB)?`, { ok: 'Herunterladen' })) return;
         try {
           const d = await post('/api/updates/checkpoint/download', { versionId: v.id, family: fam });
           toast(`Checkpoint-Download gestartet (~${(v.sizeKB / 1024 / 1024).toFixed(1)} GB)`);
@@ -1910,8 +1961,10 @@ const UPD = {
           DL.watch(d.id, s => {
             if (s.status === 'fertig') {
               toast('Checkpoint heruntergeladen', 'ok');
-              if (!r.current || confirm(`${v.name} jetzt als aktives Modell verwenden?`)) post('/api/checkpoints/select', { name: v.file }).then(() => { this.refresh(); MODELS.refresh().then(() => MODELS.changed()); });
-              else this.refresh();
+              (r.current ? ask(`${v.name} jetzt als aktives Modell verwenden?`, { ok: 'Verwenden' }) : Promise.resolve(true)).then(use => {
+                if (!use) return this.refresh();
+                post('/api/checkpoints/select', { name: v.file }).then(() => { this.refresh(); MODELS.refresh().then(() => MODELS.changed()); });
+              });
             }
             if (s.status === 'fehler') toast(s.error, 'err');
           });
@@ -1933,7 +1986,7 @@ const UPD = {
       : '<span class="hint">Noch kein Checkpoint vorhanden – lade oben die neueste WAI-Version herunter oder binde unter <b>Einstellungen</b> einen vorhandenen Modell-Ordner (z. B. ComfyUI) ein.</span>';
     $$('[data-a]', el).forEach(b => b.onclick = async () => { await post('/api/checkpoints/select', { name: b.dataset.a }); this.refresh(); MODELS.refresh().then(() => MODELS.changed()); });
     $$('[data-d]', el).forEach(b => b.onclick = async () => {
-      if (!confirm(`${b.dataset.d} löschen?`)) return;
+      if (!await ask(`${b.dataset.d} löschen?`, { ok: 'Löschen', danger: true })) return;
       try { await del('/api/checkpoints/' + encodeURIComponent(b.dataset.d)); this.refresh(); } catch (e) { toast(e.message, 'err'); }
     });
     return list;
@@ -1958,7 +2011,7 @@ const UPD = {
     if (r.update_available) { $('#upd-badge').classList.remove('hidden'); }
   },
   async appInstall(r) {
-    if (!confirm(`WAI Studio auf Version ${r.latest} aktualisieren?\n\nDeine Einstellungen, Modelle, LoRAs und Bilder bleiben erhalten; der alte Stand wird unter backup/ gesichert.`)) return;
+    if (!await ask(`WAI Studio auf Version ${r.latest} aktualisieren?\n\nDeine Einstellungen, Modelle, LoRAs und Bilder bleiben erhalten; der alte Stand wird unter backup/ gesichert.`, { title: 'Programm-Update', ok: 'Aktualisieren' })) return;
     try { await post('/api/updates/app/install', {}); } catch (e) { return toast(e.message, 'err'); }
     $('#upd-app-go').disabled = true;
     const log = $('#upd-app-log'); log.classList.remove('hidden');

@@ -66,7 +66,7 @@ const TRAIN = (() => {
     $('#tr-files').onchange = async e => { await addFiles([...e.target.files]); e.target.value = ''; };
     $('#tr-gal').onclick = fromGallery;
     $('#tr-retag').onclick = async () => {
-      if (!cur || !confirm('Tags aller Bilder neu erkennen? Eigene Änderungen gehen verloren.')) return;
+      if (!cur || !await ask('Tags aller Bilder neu erkennen? Eigene Änderungen gehen verloren.', { ok: 'Neu erkennen', danger: true })) return;
       busyMsg('Erkenne Tags …'); cur = await post('/api/train/caption', { name: cur.name, auto: true }); draw(); busyMsg('');
     };
     $('#tr-trig').onchange = $('#tr-kind').onchange = saveInfo;
@@ -145,7 +145,7 @@ const TRAIN = (() => {
   }
 
   async function newSet() {
-    const name = prompt('Name des Datensatzes (wird auch der Name der LoRA):', '');
+    const name = await ask('Name des Datensatzes (wird auch der Name der LoRA):', { input: '', placeholder: 'z. B. frieren_v1', ok: 'Anlegen' });
     if (!name) return;
     try {
       const s = await post('/api/train/set', { name, trigger: name.toLowerCase().replace(/[^a-z0-9]+/g, '_'), kind: 'charakter' });
@@ -153,7 +153,7 @@ const TRAIN = (() => {
     } catch (e) { toast(e.message, 'err'); }
   }
   async function delSet() {
-    if (!cur || !confirm(`Datensatz „${cur.name}“ mit allen Bildern löschen? Eine fertige LoRA bleibt erhalten.`)) return;
+    if (!cur || !await ask(`Datensatz „${cur.name}“ mit allen Bildern löschen? Eine fertige LoRA bleibt erhalten.`, { ok: 'Löschen', danger: true })) return;
     await del('/api/train/set?name=' + encodeURIComponent(cur.name));
     cur = null; await refreshSets();
   }
@@ -209,7 +209,7 @@ const TRAIN = (() => {
     const settings = { steps: +$('#tr-steps').value, rank: +$('#tr-rank').value, lr: +$('#tr-lr').value,
       resolution: +$('#tr-res').value, flip: $('#tr-flip').checked };
     await post('/api/train/set', { name: cur.name, trigger: $('#tr-trig').value.trim(), kind: $('#tr-kind').value, settings });
-    if (!confirm(`Training „${cur.name}“ starten? ${settings.steps} Schritte – die Grafikkarte ist so lange belegt (Generieren wartet in der Warteschlange).`)) return;
+    if (!await ask(`Training „${cur.name}“ starten? ${settings.steps} Schritte – die Grafikkarte ist so lange belegt (Generieren wartet in der Warteschlange).`, { ok: 'Training starten' })) return;
     try { job = (await post('/api/train/start', { name: cur.name, trigger: $('#tr-trig').value.trim(), ...settings })).job_id; }
     catch (e) { return toast(e.message, 'err'); }
     $('#tr-go').disabled = true; $('#tr-stop').disabled = false; $('#tr-done').innerHTML = '';

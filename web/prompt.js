@@ -137,7 +137,7 @@ const PromptUI = (() => {
       write(id, sort(text, { triggers: triggersOf(id) }));
       toast('Prompt nach Kategorien sortiert', 'ok');
     };
-    $(`#${id}-pclear`).onclick = () => { if (confirm('Prompt leeren?')) setText(id, ''); };
+    $(`#${id}-pclear`).onclick = async () => { if (await ask('Prompt leeren?', { ok: 'Leeren', danger: true })) setText(id, ''); };
   }
   const triggersOf = id => (window.GEN?.[id]?.loras || []).flatMap(l => l.trigger || []);
   const get = id => mode(id) === 'free' ? $(`#${id}-prompt`).value.trim() : join(read(id));

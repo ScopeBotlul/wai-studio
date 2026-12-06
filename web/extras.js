@@ -185,7 +185,7 @@ const CHARS = {
         card.onclick = async e => {
           const a = e.target.closest('[data-a]')?.dataset.a || 'use';
           if (a === 'del') {
-            if (!confirm(`Charakter „${c.name}“ löschen?`)) return;
+            if (!await ask(`Charakter „${c.name}“ löschen?`, { ok: 'Löschen', danger: true })) return;
             await del('/api/characters/' + c.id); list = list.filter(x => x !== c); return draw();
           }
           if (a === 'edit') return this.edit(await api('/api/characters/' + c.id), target);

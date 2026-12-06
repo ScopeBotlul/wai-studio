@@ -203,9 +203,9 @@ const Comic = (() => {
     $$('.page-item', el).forEach(it => {
       const i = +it.dataset.i, c = $('canvas', it).getContext('2d');
       c.scale(1 / 20, 1 / 20); drawPage(c, P.pages[i]);
-      it.onclick = e => {
+      it.onclick = async e => {
         if (e.target.dataset.del) {
-          if (!confirm('Seite löschen?')) return;
+          if (!await ask('Seite löschen?', { ok: 'Löschen', danger: true })) return;
           P.pages.splice(i, 1); pageIdx = Math.min(pageIdx, P.pages.length - 1);
         } else pageIdx = i;
         sel = { type: 'panel', i: 0 }; refreshAll();
@@ -223,9 +223,9 @@ const Comic = (() => {
       b.onclick = () => setLayout(b.dataset.l);
     });
   }
-  function setLayout(l) {
+  async function setLayout(l) {
     const pg = page(), n = LAYOUTS[l].r.length;
-    if (pg.panels.slice(n).some(p => p.url || p.prompt) && !confirm('Das neue Layout hat weniger Panels – überzählige Panels gehen verloren. Fortfahren?')) return;
+    if (pg.panels.slice(n).some(p => p.url || p.prompt) && !await ask('Das neue Layout hat weniger Panels – überzählige Panels gehen verloren. Fortfahren?', { ok: 'Fortfahren', danger: true })) return;
     pg.layout = l;
     while (pg.panels.length < n) pg.panels.push(newPanel());
     pg.panels.length = n;
@@ -305,8 +305,8 @@ const Comic = (() => {
       $('[data-a=name]', row).onchange = () => renderSel();
       $('[data-a=cloth]', row).oninput = e => { o.kleidung = e.target.value; };
       $('[data-a=lock]', row).onclick = () => lockLook(o.id);
-      $('[data-a=del]', row).onclick = () => {
-        if (!confirm(`Outfit „${o.name}“ löschen? Panels damit tragen dann wieder Standard.`)) return;
+      $('[data-a=del]', row).onclick = async () => {
+        if (!await ask(`Outfit „${o.name}“ löschen? Panels damit tragen dann wieder Standard.`, { ok: 'Löschen', danger: true })) return;
         allPanels().forEach(x => { if (x.p.outfit === o.id) x.p.outfit = ''; });
         outfits().splice(+row.dataset.k, 1); renderOutfits(); renderSel();
       };
@@ -415,7 +415,7 @@ const Comic = (() => {
       e.target.value = ''; renderIP('cm');
     };
     $('#cm-gen-empty').onclick = () => genMany(false);
-    $('#cm-gen-all').onclick = () => { if (confirm('Alle Panels dieser Seite neu generieren?')) genMany(true); };
+    $('#cm-gen-all').onclick = async () => { if (await ask('Alle Panels dieser Seite neu generieren?', { ok: 'Neu generieren' })) genMany(true); };
     $('#cm-stop').onclick = () => { stopAll = true; page().panels.forEach(p => p._job && post(`/api/jobs/${p._job}/cancel`)); };
   }
 
@@ -564,7 +564,7 @@ const Comic = (() => {
     const all = PromptUI.sort(tags.join(', '));
     const f = Object.fromEntries(PANEL_KEYS.map(k => [k, all[k] || '']));
     if (!PANEL_KEYS.some(k => f[k].trim())) return;
-    if (hasText(p) && !p.prefill && !confirm('Das Bild enthält einen Prompt. Die Panel-Felder damit ersetzen?')) return;
+    if (hasText(p) && !p.prefill && !await ask('Das Bild enthält einen Prompt. Die Panel-Felder damit ersetzen?', { ok: 'Ersetzen' })) return;
     p.fields = f; p.prompt = PromptUI.join(f, PANEL_KEYS); p.prefill = null; p.prefillDone = true;
     toast('Prompt aus dem Bild in die Panel-Felder übernommen', 'ok');
   }
@@ -611,7 +611,7 @@ const Comic = (() => {
           <div class="hint">Bisher: Aussehen „${esc(cur.aussehen || '–')}“ · Kleidung „${esc(cur.kleidung || '–')}“</div><br>
           <div class="row"><button class="btn primary" id="lk-ok">Für alle Panels übernehmen</button><button class="btn" id="lk-x">Abbrechen</button></div>`);
         $('#lk-x', b2).onclick = closeModal;
-        $('#lk-ok', b2).onclick = () => {
+        $('#lk-ok', b2).onclick = async () => {
           const nf = PromptUI.read('cm'), tgt = $('#lk-target').value, cloth = $('#lk-cloth').value.trim();
           if ($('#lk-look-on').checked) nf.aussehen = $('#lk-look').value.trim();
           if ($('#lk-char')?.checked) nf.charakter = [nf.charakter, ...known].filter(Boolean).join(', ');
@@ -620,7 +620,7 @@ const Comic = (() => {
           else {
             let o = outfits().find(x => x.id === tgt);
             if (tgt === 'new') {
-              const name = prompt('Name des Outfits:', 'Outfit ' + (outfits().length + 2));
+              const name = await ask('Name des Outfits:', { input: 'Outfit ' + (outfits().length + 2), ok: 'Anlegen' });
               if (!name) return;
               o = addOutfit(name);
               x.p.outfit = o.id;  // das ausgelesene Panel trägt dieses Outfit
@@ -816,8 +816,8 @@ const Comic = (() => {
       if (r) r.pages.forEach((u, i) => download(u, `${P.name}_seite${i + 1}.png`));
     };
     $('#cm-save').onclick = () => save(false);
-    $('#cm-new').onclick = () => {
-      if (!confirm('Neues Projekt beginnen? Nicht gespeicherte Änderungen gehen verloren.')) return;
+    $('#cm-new').onclick = async () => {
+      if (!await ask('Neues Projekt beginnen? Nicht gespeicherte Änderungen gehen verloren.', { ok: 'Neues Projekt', danger: true })) return;
       P = newProject(); pageIdx = 0; sel = { type: 'panel', i: 0 };
       $('#cm-right').innerHTML = settingsHTML(); bindSettings(); refreshAll();
     };
