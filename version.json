@@ -1,10 +1,7 @@
 {
-  "version": "1.1.4",
+  "version": "1.1.5",
   "name": "WAI Studio",
   "changes": [
-    "start.bat öffnet WAI Studio jetzt ohne Konsolenfenster – Meldungen und Fehler stehen in logs/wai.log",
-    "Startet das Programm nicht, erscheint eine Windows-Meldung mit dem Grund",
-    "Zur Fehlersuche: start_mit_konsole.bat (wie bisher mit sichtbarer Konsole)",
-    "Neustart nach Updates und Paket-Installationen ebenfalls ohne Konsolenfenster"
+    "Fenster schließen beendet WAI Studio jetzt sicher und sofort – inklusive Webserver, laufender Generierung und belegtem Grafikspeicher (kein unsichtbarer Prozess im Hintergrund)"
   ]
 }

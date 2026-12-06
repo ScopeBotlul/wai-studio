@@ -12,6 +12,7 @@ if sys.stdout is None or sys.stderr is None:
     sys.stdout = sys.stderr = open(LOG, "a", encoding="utf-8", buffering=1)
 
 import argparse
+import os
 import threading
 import time
 import webbrowser
@@ -44,6 +45,11 @@ def main():
         time.sleep(2)
         webview.create_window("WAI Studio", url, width=1500, height=950)
         webview.start()
+        # Fenster zu → Programm sofort ganz beenden (Webserver, Generierung, Grafikspeicher). Ein normales
+        # Python-Ende kann an GPU-Bibliotheken hängen bleiben – ohne Konsole liefe dann unsichtbar ein Prozess weiter.
+        print(f"Fenster geschlossen – beende WAI Studio ({time.strftime('%H:%M:%S')})")
+        sys.stdout.flush()
+        os._exit(0)
     else:
         if not args.no_browser:
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
