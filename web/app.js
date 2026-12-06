@@ -151,6 +151,13 @@ function genPanelHTML(id, i2i = false) {
     ${slider(id + '-hden', 'Denoise', 0.1, 0.8, 0.05, 0.4)}
     ${slider(id + '-hsteps', 'Schritte', 5, 50, 1, 15)}
   </details>`}
+  <details data-sum="face"><summary>Gesichts-Fix (wie ADetailer) <span class="sum-state" id="${id}-sum-face"></span></summary>
+    <label class="chk"><input type="checkbox" id="${id}-face"> Aktivieren <span class="info" title="Findet nach dem Generieren alle Gesichter, malt jedes in hoher Auflösung neu und setzt es nahtlos ein – schärfere Augen und Gesichter, besonders bei kleinen Figuren. Mit Bereichen bekommt jedes Gesicht den Prompt und die LoRAs seines Bereichs.">ⓘ</span></label>
+    ${slider(id + '-fden', 'Denoise', 0.1, 0.8, 0.05, 0.4)}
+    ${slider(id + '-fconf', 'Erkennung ab', 0.1, 0.9, 0.05, 0.3)}
+    ${slider(id + '-fpad', 'Rand (px)', 0, 128, 8, 32)}
+    <label>Zusatz-Prompt fürs Gesicht <input type="text" id="${id}-fprompt" placeholder="optional, z. B. detailed eyes, smile"></label>
+  </details>
   <details data-sum="ip"><summary>IP-Adapter (Referenzbild für Stil/Charakter) <span class="sum-state" id="${id}-sum-ip"></span></summary>
     <div class="row wrap"><input type="file" id="${id}-ip-file" accept="image/*" multiple hidden>
       <button class="btn small" id="${id}-ip-add">+ Referenzbild</button>
@@ -259,6 +266,7 @@ function updateSums(id) {
   const set = (k, text, on = !!text) => { const el = $(`#${id}-sum-${k}`); if (el) { el.textContent = text ? '· ' + text : ''; el.classList.toggle('on', on); } };
   if ($(`#${id}-sampler`)) set('sampler', `${$(`#${id}-sampler`).value} · ${num(id + '-steps')} Schritte · CFG ${num(id + '-cfg')}`, false);
   if ($(`#${id}-hires`)) set('hires', $(`#${id}-hires`).checked ? `aktiv · ×${num(id + '-hscale')}` : '');
+  if ($(`#${id}-face`)) set('face', $(`#${id}-face`).checked ? `aktiv · Denoise ${num(id + '-fden')}` : '');
   if (GEN[id]) set('ip', GEN[id].ip.length ? `${GEN[id].ip.length} Bild${GEN[id].ip.length > 1 ? 'er' : ''} · Stärke ${num(id + '-ip-scale')}` : '');
   const ct = $(`#${id}-cn-type`);
   if (ct) set('cn', ct.value ? `${ct.selectedOptions[0].textContent.split(/[(–-]/)[0].trim()} · ${GEN[id].cn ? 'Bild ✓' : 'Steuerbild fehlt'}` : '');
@@ -503,6 +511,8 @@ function collectParams(id) {
   };
   if (GEN[id].ip.length) p.ip = { images: GEN[id].ip, variant: $('#' + id + '-ip-variant').value, scale: num(id + '-ip-scale') };
   if ($('#' + id + '-hires')?.checked) p.hires = { scale: num(id + '-hscale'), denoise: num(id + '-hden'), steps: num(id + '-hsteps') };
+  if ($('#' + id + '-face')?.checked) p.facefix = { on: true, strength: num(id + '-fden'), conf: num(id + '-fconf'),
+    padding: num(id + '-fpad'), blur: 4, dilate: 4, prompt: $('#' + id + '-fprompt').value.trim() };
   const cnType = $('#' + id + '-cn-type')?.value;
   if (cnType) {
     if (!GEN[id].cn) throw new Error('ControlNet ist aktiv, aber kein Steuerbild gewählt.');
@@ -511,6 +521,26 @@ function collectParams(id) {
   }
   Regions.collect(id, p);
   return p;
+}
+
+/* Bild-Infos aus A1111/Forge (vom Server übersetzt) zeigen und per Klick in „Prompt → Bild“ übernehmen. */
+function importA1111(a, raw) {
+  const P = a.params;
+  const ck = P.checkpoint && P.checkpoint.split('/').pop().replace('.safetensors', '') !== MODELS.current ? P.checkpoint : null;
+  const sum = [P.width && `${P.width}×${P.height}`, P.sampler, P.steps && `${P.steps} Schritte`, P.cfg && `CFG ${P.cfg}`,
+    P.seed != null && `Seed ${P.seed}`, P.loras.length && `${P.loras.length} LoRA${P.loras.length > 1 ? 's' : ''}`,
+    P.hires && `Hires ×${P.hires.scale}`, P.facefix?.on && 'Gesichts-Fix'].filter(Boolean).join(' · ');
+  const b = modal(`<h3>Bild-Infos aus ${esc(a.source)}</h3><p><b>${esc(sum)}</b></p>
+    ${a.notes.length ? `<ul class="hint">${a.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+    <div class="params">${esc(raw)}</div><br><div class="row wrap">
+    <button class="btn primary" id="pi-t2i">In Prompt → Bild übernehmen</button>
+    ${ck ? `<label class="chk"><input type="checkbox" id="pi-ck" checked> Modell „${esc(ck.split('/').pop().replace('.safetensors', ''))}“ aktivieren</label>` : ''}
+    ${(a.missing_loras || []).map(n => `<button class="btn small" data-find="${esc(n)}" title="Fehlende LoRA auf Civitai suchen">🔍 ${esc(n)} suchen</button>`).join('')}</div>`);
+  $$('[data-find]', b).forEach(x => x.onclick = () => { closeModal(); BR.findOnline(x.dataset.find); });
+  $('#pi-t2i', b).onclick = async () => {
+    if (ck && $('#pi-ck', b).checked) { await post('/api/checkpoints/select', { name: ck }); await MODELS.refresh(); MODELS.changed(); }
+    await applyParams('t2i', P); closeModal(); showTab('txt2img'); toast('Einstellungen übernommen', 'ok');
+  };
 }
 
 async function applyParams(id, p, { size = true, seed = true } = {}) {
@@ -547,6 +577,16 @@ async function applyParams(id, p, { size = true, seed = true } = {}) {
   if (p.hires && $('#' + id + '-hires')) {
     $('#' + id + '-hires').checked = true;
     setNum(id + '-hscale', p.hires.scale); setNum(id + '-hden', p.hires.denoise); setNum(id + '-hsteps', p.hires.steps);
+  } else if ('hires' in p && $('#' + id + '-hires')) $('#' + id + '-hires').checked = false;
+  if ($('#' + id + '-face')) {
+    const f = p.facefix || {};
+    $('#' + id + '-face').checked = !!f.on;
+    if (f.on) {
+      if (f.strength != null) setNum(id + '-fden', f.strength);
+      if (f.conf != null) setNum(id + '-fconf', f.conf);
+      if (f.padding != null) setNum(id + '-fpad', f.padding);
+      $('#' + id + '-fprompt').value = f.prompt || '';
+    }
   }
   updateSums(id);
 }
@@ -847,8 +887,12 @@ const I2I = {
           <button class="btn primary" id="pi-t2i">In Prompt → Bild übernehmen</button>`);
         $('#pi-t2i', b).onclick = () => { applyParams('t2i', r.params); closeModal(); showTab('txt2img'); };
         toast('Parameter übernommen', 'ok');
+      } else if (r.a1111) {
+        await applyParams('i2i', r.a1111.params, { size: false });
+        importA1111(r.a1111, r.parameters);
+        toast('Parameter übernommen', 'ok');
       } else if (r.parameters) {
-        modal(`<h3>Bild-Infos (A1111/Forge)</h3><div class="params">${esc(r.parameters)}</div>`);
+        modal(`<h3>Bild-Infos</h3><div class="params">${esc(r.parameters)}</div>`);
         const [pos, rest] = r.parameters.split('\nNegative prompt:');
         PromptUI.setText('i2i', pos.trim()); $('#i2i-quality').checked = false;
         if (rest) $('#i2i-negative').value = rest.split('\n')[0].trim();
@@ -960,6 +1004,22 @@ const BR = {
       $$('#br-source button').forEach(x => x.classList.toggle('active', x.dataset.src === 'online'));
     }
     if (name) { $('#br-query').value = ''; $('#br-sort').value = 'Newest'; }
+    showTab('browser');
+    this.search(true);
+  },
+  /* Fehlende LoRA (z. B. aus fremden Bild-Infos) online suchen: Dateiname → Suchbegriff. */
+  findOnline(file) {
+    let words = file.replace(/\.safetensors$/i, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([a-zA-Z])(\d)/g, '$1 $2')
+      .replace(/(\d)([a-zA-Z])/g, '$1 $2').replace(/[_\-.()\[\]]+/g, ' ')
+      .replace(/\b(illustrious|ilxl|il|xl|sdxl|pony|noob(ai)?|lora|v?\d+)\b/gi, ' ').split(/\s+/).filter(Boolean);
+    const plain = words.filter(w => !/^[A-Z0-9]{3,}$/.test(w));
+    if (plain.length >= 2) words = plain;
+    this.creator = '';
+    if (this.src !== 'online') {
+      this.src = 'online';
+      $$('#br-source button').forEach(x => x.classList.toggle('active', x.dataset.src === 'online'));
+    }
+    $('#br-query').value = words.join(' ') || file;
     showTab('browser');
     this.search(true);
   },
@@ -1486,7 +1546,7 @@ const GAL = {
         ${it.cols.length ? `<div class="hint">In Sammlung: ${it.cols.map(esc).join(', ')}</div>` : ''}
         <div class="params">${esc(info.parameters || 'Keine Metadaten')}</div><br>
         <div class="row wrap">
-          ${p ? '<button class="btn small primary" data-a="apply">Einstellungen übernehmen</button>' : ''}
+          ${p || info.a1111 ? '<button class="btn small primary" data-a="apply">Einstellungen übernehmen</button>' : ''}
           <button class="btn small" data-a="img2img">→ Variation</button>
           <button class="btn small" data-a="inpaint">→ Inpainting</button>
           <button class="btn small" data-a="upscale">→ Hochskalieren</button>
@@ -1504,7 +1564,7 @@ const GAL = {
       if (a === 'fav') { await this.favorite([it.path], !it.fav); b.classList.toggle('on', it.fav); return; }
       if (a === 'ref') return RefCrop.open(it.url, 'cm');
       closeModal();
-      if (a === 'apply') { await applyParams('t2i', p); showTab('txt2img'); }
+      if (a === 'apply') { if (p) { await applyParams('t2i', p); showTab('txt2img'); } else importA1111(info.a1111, info.parameters); }
       else if (a === 'comic') Comic.receiveImage(it.url, p?.seed);
       else if (a === 'col') {
         const name = await this.pickCollection('Zu Sammlung hinzufügen');

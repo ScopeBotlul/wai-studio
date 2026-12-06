@@ -1,9 +1,10 @@
 {
-  "version": "1.0.7",
+  "version": "1.0.8",
   "name": "WAI Studio",
   "changes": [
-    "VAE-Auswahl in den Einstellungen: SDXL fp16-fix, „im Modell enthalten“ oder eigene Dateien aus models/vae (auch ComfyUI/models/vae)",
-    "VAE-Wechsel ohne Neuladen des Modells; eigene VAEs dekodieren in voller Genauigkeit (keine schwarzen Bilder)",
-    "Verwendeter VAE steht in den Bild-Infos"
+    "Neu: Gesichts-Fix (wie ADetailer) – findet Gesichter, malt sie in hoher Auflösung neu und setzt sie nahtlos ein; mit Bereichen bekommt jedes Gesicht Prompt und LoRAs seines Bereichs",
+    "Bilder aus A1111/Forge nachstellen: Sampler (inkl. Karras), Schritte, CFG, Seed, Größe, LoRAs aus <lora:…>, Hires-Fix und ADetailer werden per Klick übernommen – auch in der Galerie",
+    "Fehlende LoRAs aus fremden Bildern direkt auf Civitai suchen; passendes Modell kann gleich aktiviert werden",
+    "Hires-Fix- und Gesichts-Fix-Einstellungen stehen jetzt auch in den A1111-Bild-Infos"
   ]
 }

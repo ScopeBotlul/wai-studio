@@ -16,3 +16,4 @@ onnxruntime-gpu
 pywebview
 sentencepiece
 sacremoses
+ultralytics

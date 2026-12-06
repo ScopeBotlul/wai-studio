@@ -116,6 +116,12 @@ def read_png_info(img_bytes: bytes) -> dict:
             out["params"] = json.loads(info["wai_params"])
         except Exception:
             pass
+    if out["parameters"] and not out["params"]:
+        try:
+            from .a1111 import to_params
+            out["a1111"] = to_params(out["parameters"], SAMPLERS)
+        except Exception as e:
+            print("A1111-Parameter nicht lesbar:", e)
     return out
 
 
@@ -159,9 +165,15 @@ class RegionCtl:
         self._cache: dict = {}
         self.cur = -1          # welcher Bereich gerade durch die Cross-Attention läuft (-1 = Hauptprompt)
         self._lcache: dict = {}
+        # Gesichts-Fix: Ausschnitt gehört ganz zu einem Bereich (Index) bzw. zu keinem (-1);
+        # Bereichs-Mischung ist dann aus, nur die LoRAs dieses Bereichs wirken
+        self.face: int | None = None
 
     def lora_mask(self, i: int, h: int, w: int, device, dtype):
         """Maske eines Bereichs in Auflösung h×w – dort wirkt eine Bereichs-LoRA."""
+        if self.face is not None:
+            import torch
+            return torch.full((h, w), 1.0 if i == self.face else 0.0, device=device, dtype=dtype)
         key = (i, h, w, str(device), dtype)
         if key not in self._lcache:
             import torch.nn.functional as F
@@ -207,7 +219,7 @@ def _regional_processor(inner, ctl: RegionCtl):
         def __call__(self, attn, hidden_states, encoder_hidden_states=None, attention_mask=None, temb=None, **kw):
             out = self.inner(attn, hidden_states, encoder_hidden_states, attention_mask, temb, **kw)
             c = self.ctl
-            if not c.contexts or encoder_hidden_states is None or hidden_states.ndim != 3:
+            if c.face is not None or not c.contexts or encoder_hidden_states is None or hidden_states.ndim != 3:
                 return out
             B, L, _ = hidden_states.shape
             n = B // 2 if c.cfg and B % 2 == 0 else B
@@ -257,6 +269,8 @@ def _regional_lora_hooks(unet, ctl: RegionCtl, pairs: list[tuple[str, int]]) -> 
 
     def text_kv(ridx):
         def hook(_mod, _inp, out):
+            if ctl.face is not None:
+                return out if ctl.face == ridx else out * 0
             return out if ctl.cur == ridx else out * 0
         return hook
 
@@ -754,7 +768,9 @@ class Engine:
         if hires and float(hires.get("scale", 1)) <= 1.0:
             hires = None
         hires_steps = int(hires.get("steps", 15)) if hires else 0
-        per_image = effective_steps + hires_steps
+        ff = p.get("facefix") or {}
+        face_steps = max(1, int(steps * float(ff.get("strength", 0.4)))) if ff.get("on") and mode != "outpaint" else 0
+        per_image = effective_steps + hires_steps + face_steps
         job["total"] = per_image * batch
 
         large = width * height > 1.6e6 or bool(hires)
@@ -891,6 +907,12 @@ class Engine:
                 if job["cancel"]:
                     break
 
+            if per_image > effective_steps + hires_steps:  # Gesichts-Fix aktiv
+                img = self._face_fix(job, img, p, used_prompt, neg_t, seed, steps, cfg_scale, regions, ctl,
+                                     ip_images, offset + effective_steps + hires_steps, per_image - effective_steps - hires_steps)
+                if job["cancel"]:
+                    break
+
             if p.get("lora_preview"):
                 job["images"].append({"url": self._save_lora_preview(img, p["lora_preview"]), "seed": seed,
                                       "width": img.width, "height": img.height})
@@ -908,6 +930,135 @@ class Engine:
             job["images"].append({"url": "/outputs/" + path.relative_to(OUTPUT_DIR).as_posix(),
                                   "seed": seed, "width": img.width, "height": img.height})
             job["step"] = offset + per_image
+
+    # ---------------------------------------------------- Gesichts-Fix (wie ADetailer)
+    def _face_detector(self, job):
+        if getattr(self, "face_det", None) is None:
+            try:
+                from ultralytics import YOLO
+            except ImportError as e:
+                raise RuntimeError("Gesichts-Fix braucht das Paket 'ultralytics' – bitte install.bat erneut ausführen "
+                                   "oder 'pip install ultralytics' in der .venv.") from e
+            from .config import MODELS_DIR
+            path = MODELS_DIR / "adetailer" / "face_yolov8n.pt"
+            if not path.exists():
+                job["message"] = "Lade Gesichtserkennung (6 MB) …"
+                from huggingface_hub import hf_hub_download
+                path.parent.mkdir(parents=True, exist_ok=True)
+                hf_hub_download("Bingsu/adetailer", "face_yolov8n.pt", local_dir=str(path.parent))
+            self.face_det = YOLO(str(path))
+        return self.face_det
+
+    def detect_faces(self, img: Image.Image, conf: float = 0.3, job=None) -> list[tuple[float, float, float, float]]:
+        det = self._face_detector(job if job is not None else {})
+        res = det.predict(img.convert("RGB"), conf=conf, device="cpu", verbose=False)
+        boxes = [tuple(float(v) for v in b) for b in res[0].boxes.xyxy.cpu().numpy()] if res else []
+        return sorted(boxes, key=lambda b: (b[0], b[1]))
+
+    def _face_fix(self, job, img, p, prompt, neg, seed, steps, cfg_scale, regions, ctl, ip_images, step0, budget):
+        """Findet Gesichter, malt jedes in einem vergrößerten Ausschnitt mit wenig Denoise neu und setzt es
+        mit weicher Maske wieder ein. Bei Bereichen bekommt jedes Gesicht den Prompt und die LoRAs seines Bereichs."""
+        import torch
+        from diffusers import StableDiffusionXLInpaintPipeline
+        ff = p.get("facefix") or {}
+        den = max(0.05, min(1.0, float(ff.get("strength", 0.4))))
+        pad = int(ff.get("padding", 32))
+        blur = int(ff.get("blur", 4))
+        dil = int(ff.get("dilate", 4))
+        extra_prompt = str(ff.get("prompt") or "").strip()
+        job["message"] = "Gesichts-Fix: suche Gesichter …"
+        boxes = self.detect_faces(img, float(ff.get("conf", 0.3)), job)[:int(ff.get("max", 6))]
+        job["faces"] = len(boxes)
+        if not boxes:
+            job["step"] = min(job["total"], step0 + budget)
+            return img
+        W, H = img.size
+        run = self._prepare(self._derive(StableDiffusionXLInpaintPipeline))
+        run.scheduler = self._scheduler(p.get("sampler", "Euler a"))
+        f_extra = {"ip_adapter_image": [ip_images]} if ip_images else {}
+        if self.vpred:
+            f_extra["guidance_rescale"] = float(p.get("guidance_rescale", 0.7))
+        out = img.copy()
+        try:
+            for n, (x0, y0, x1, y1) in enumerate(boxes):
+                if job["cancel"]:
+                    break
+                job["message"] = f"Gesichts-Fix {n + 1}/{len(boxes)}"
+                # Bereich des Gesichts (Mittelpunkt; bei Überlappung der kleinste)
+                ridx = -1
+                if regions:
+                    cx, cy = (x0 + x1) / 2 / W, (y0 + y1) / 2 / H
+                    hits = [(float(r["w"]) * float(r["h"]), k) for k, r in enumerate(regions)
+                            if float(r["x"]) <= cx <= float(r["x"]) + float(r["w"])
+                            and float(r["y"]) <= cy <= float(r["y"]) + float(r["h"])]
+                    if hits:
+                        ridx = min(hits)[1]
+                fp = prompt
+                if ridx >= 0:
+                    rp = regions[ridx]["prompt"]
+                    if re.search(r"\{[^{}]*\|[^{}]*\}", rp):
+                        rp = resolve_wildcards(rp, random.Random(seed + ridx + 1))
+                    fp = f"{prompt}, {rp}"
+                if extra_prompt:
+                    fp = f"{fp}, {extra_prompt}"
+                embeds = self._embed(fp, neg)
+                if ctl is not None:
+                    ctl.face = ridx
+
+                # Maske: Gesichts-Rechteck, vergrößert (dilate) und weichgezeichnet
+                mx0, my0 = max(0, int(x0) - dil), max(0, int(y0) - dil)
+                mx1, my1 = min(W, int(math.ceil(x1)) + dil), min(H, int(math.ceil(y1)) + dil)
+                # Ausschnitt: Maske + Rand, auf das Seitenverhältnis des Bildes erweitert (wie A1111 „nur Maske“)
+                cx0, cy0, cx1, cy1 = mx0 - pad, my0 - pad, mx1 + pad, my1 + pad
+                cw, ch = cx1 - cx0, cy1 - cy0
+                if cw / ch < W / H:
+                    grow = ch * W / H - cw
+                    cx0, cx1 = cx0 - grow / 2, cx1 + grow / 2
+                else:
+                    grow = cw * H / W - ch
+                    cy0, cy1 = cy0 - grow / 2, cy1 + grow / 2
+                cw, ch = cx1 - cx0, cy1 - cy0
+                if cx0 < 0:
+                    cx0, cx1 = 0, min(W, cw)
+                if cx1 > W:
+                    cx0, cx1 = max(0, W - cw), W
+                if cy0 < 0:
+                    cy0, cy1 = 0, min(H, ch)
+                if cy1 > H:
+                    cy0, cy1 = max(0, H - ch), H
+                box = (int(cx0), int(cy0), int(math.ceil(cx1)), int(math.ceil(cy1)))
+                bw, bh = box[2] - box[0], box[3] - box[1]
+                # Zielauflösung ≈ 1 Megapixel (mind. Originalgröße), Vielfache von 8
+                k = max(1.0, math.sqrt(1024 * 1024 / (bw * bh)))
+                tw, th = snap(bw * k, 8), snap(bh * k, 8)
+
+                mask = Image.new("L", (W, H), 0)
+                mask.paste(255, (mx0, my0, mx1, my1))
+                if blur > 0:
+                    mask = mask.filter(ImageFilter.GaussianBlur(blur))
+                crop = out.crop(box).resize((tw, th), Image.LANCZOS)
+                mcrop = mask.crop(box)
+
+                base_step = step0 + budget * n / len(boxes)
+
+                def fcb(pipe_, step, timestep, kw, _b=base_step):
+                    job["step"] = min(job["total"], int(_b + (step + 1) * budget / len(boxes) / max(1, int(steps * den))))
+                    if job["cancel"]:
+                        pipe_._interrupt = True
+                    return kw
+
+                res = run(**embeds, **f_extra, image=crop, mask_image=mcrop.resize((tw, th), Image.LANCZOS),
+                          strength=den, width=tw, height=th, num_inference_steps=steps, guidance_scale=cfg_scale,
+                          generator=torch.Generator("cpu").manual_seed((seed + n) % (MAX_SEED + 1)),
+                          callback_on_step_end=fcb).images[0]
+                if job["cancel"]:
+                    break
+                out.paste(res.resize((bw, bh), Image.LANCZOS), box[:2], mcrop)
+        finally:
+            if ctl is not None:
+                ctl.face = None
+        job["step"] = min(job["total"], step0 + budget)
+        return out
 
     def _outpaint_canvas(self, img: Image.Image, pad: dict):
         l, r, t, b = (int(pad.get(k, 0)) for k in ("left", "right", "top", "bottom"))
@@ -931,6 +1082,16 @@ class Engine:
                  f"Seed: {seed}, Size: {img.width}x{img.height}, Model: {Path(meta.get('checkpoint') or '').stem}"
                  + (f", VAE: {getattr(self, 'vae_label', '')}" if getattr(self, 'vae_label', None) else "")
                  + (f", Lora: {loras}" if loras else "") + f", Mode: {meta.get('mode')}")
+        hr = meta.get("hires") or {}
+        if meta.get("mode") == "txt2img" and float(hr.get("scale", 1) or 1) > 1:
+            a1111 += (f", Denoising strength: {hr.get('denoise', 0.4)}, Hires upscale: {hr.get('scale')}, "
+                      f"Hires steps: {hr.get('steps', 15)}")
+        ff = meta.get("facefix") or {}
+        if ff.get("on"):
+            a1111 += (f", ADetailer model: face_yolov8n.pt, ADetailer confidence: {ff.get('conf', 0.3)}, "
+                      f"ADetailer dilate erode: {ff.get('dilate', 4)}, ADetailer mask blur: {ff.get('blur', 4)}, "
+                      f"ADetailer denoising strength: {ff.get('strength', 0.4)}, ADetailer inpaint only masked: True, "
+                      f"ADetailer inpaint padding: {ff.get('padding', 32)}")
         info = PngImagePlugin.PngInfo()
         info.add_text("parameters", a1111)
         info.add_text("wai_params", json.dumps(meta, ensure_ascii=False))
