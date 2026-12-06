@@ -1396,13 +1396,24 @@ const GAL = {
     });
     let t;
     $('#gal-q').oninput = () => { clearTimeout(t); t = setTimeout(() => this.load(true), 300); };
-    ['gal-lora', 'gal-col', 'gal-from', 'gal-to', 'gal-sort'].forEach(i => $('#' + i).onchange = () => this.load(true));
+    ['gal-lora', 'gal-col', 'gal-from', 'gal-to', 'gal-sort', 'gal-mode'].forEach(i => $('#' + i).onchange = () => this.load(true));
     $('#gal-filt').onclick = () => $('#gal-filters').classList.toggle('hidden');
-    const blur = on => { $('#gal-grid').classList.toggle('blurred', on); $('#gal-blur').classList.toggle('active', on); localStorage.setItem('wai-gal-blur', on ? '1' : '0'); };
-    blur(localStorage.getItem('wai-gal-blur') === '1');
-    $('#gal-blur').onclick = () => blur(!$('#gal-grid').classList.contains('blurred'));
+    // Unscharf: aus / nur 18+ / alle (alter Ein/Aus-Wert „1“ = alle)
+    const blur = v => {
+      $('#gal-grid').classList.toggle('blur-all', v === 'all'); $('#gal-grid').classList.toggle('blur-nsfw', v === 'nsfw');
+      $('#gal-blur').value = v; $('#gal-blur').classList.toggle('active', !!v); localStorage.setItem('wai-gal-blur', v);
+    };
+    const bv = localStorage.getItem('wai-gal-blur');
+    blur(bv === '1' ? 'all' : ['nsfw', 'all'].includes(bv) ? bv : '');
+    $('#gal-blur').onchange = e => { blur(e.target.value); this.checkNsfw(); };
+    const size = v => { $('#gal-grid').style.setProperty('--rowh', v + 'px'); localStorage.setItem('wai-gal-size', v); };
+    $('#gal-size').value = localStorage.getItem('wai-gal-size') || 220; size($('#gal-size').value);
+    $('#gal-size').oninput = e => size(e.target.value);
+    // Beim Scrollen automatisch nachladen
+    new IntersectionObserver(es => { if (es[0].isIntersecting && this.loaded && !this.busy && this.offset < this.total) this.load(false); },
+      { rootMargin: '600px' }).observe($('#gal-end'));
     $('#gal-reset').onclick = () => {
-      ['gal-q', 'gal-lora', 'gal-col', 'gal-from', 'gal-to'].forEach(i => $('#' + i).value = '');
+      ['gal-q', 'gal-lora', 'gal-col', 'gal-from', 'gal-to', 'gal-mode'].forEach(i => $('#' + i).value = '');
       $('#gal-sort').value = 'new'; this.load(true);
     };
     $('#gal-select').onclick = () => this.setSelecting(!this.selecting);
@@ -1427,35 +1438,85 @@ const GAL = {
     };
     $('#gal-sel-x').onclick = () => this.setSelecting(false);
     document.addEventListener('keydown', e => {
-      if (!$('#modal-body .gal-view') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+      const v = $('#modal-body .gal-view');
+      if (!v || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); this.step(e.key === 'ArrowRight' ? 1 : -1); }
+      else if (e.key.toLowerCase() === 'f') $('[data-a=fav]', v)?.click();
+      else if (e.key === 'Delete') $('[data-a=del]', v)?.click();
     });
   },
   colName() { const c = $('#gal-col').value; return c.startsWith('c:') ? c.slice(2) : ''; },
   query() {
     const c = $('#gal-col').value;
     return new URLSearchParams({ folder: this.folder, q: $('#gal-q').value.trim(), lora: $('#gal-lora').value, fav: c === '__fav',
-      collection: this.colName(), date_from: $('#gal-from').value, date_to: $('#gal-to').value, sort: $('#gal-sort').value });
+      collection: this.colName(), date_from: $('#gal-from').value, date_to: $('#gal-to').value, sort: $('#gal-sort').value,
+      mode: $('#gal-mode').value });
+  },
+  /* „18+ unscharf“: Der Bild-Tagger bewertet jedes Bild einmal (im Hintergrund); solange er arbeitet, nachfragen. */
+  async checkNsfw() {
+    clearTimeout(this._nt);
+    if ($('#gal-blur').value !== 'nsfw' || !$('#tab-gallery').classList.contains('active')) return;
+    let r;
+    try { r = await api('/api/gallery/nsfw?folder=' + encodeURIComponent(this.folder)); } catch { return; }
+    const set = new Set(r.nsfw);
+    this.items.forEach(i => { i.nsfw = set.has(i.path); i._el?.classList.toggle('nsfw', i.nsfw); });
+    $('#gal-nsfw-msg')?.remove();
+    if (r.error) toast(r.error, 'err');
+    else if (r.pending) {
+      $('#gal-count').insertAdjacentHTML('afterend', `<span class="hint" id="gal-nsfw-msg">· prüfe ${r.pending} Bilder auf 18+ …</span>`);
+      this._nt = setTimeout(() => this.checkNsfw(), 2500);
+    }
+  },
+  dayLabel(day) {
+    const d = new Date(day + 'T12:00'), now = new Date(), diff = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
+    if (diff === 0) return 'Heute';
+    if (diff === 1) return 'Gestern';
+    return d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  },
+  /* Bilder nach Tag gruppiert; innerhalb eines Tages Zeilen im echten Seitenverhältnis (nichts wird abgeschnitten). */
+  group(day) {
+    let g = this.days[day];
+    if (!g) {
+      const sec = document.createElement('section');
+      sec.className = 'gday';
+      sec.innerHTML = `<h4><span>${esc(this.dayLabel(day))}</span> <span class="hint gday-n"></span>
+        <button class="btn small ghost gday-sel" title="Alle Bilder dieses Tages auswählen">☑ Tag auswählen</button></h4><div class="grow"></div>`;
+      $('#gal-grid').appendChild(sec);
+      g = this.days[day] = { sec, row: $('.grow', sec), n: 0 };
+      $('.gday-sel', sec).onclick = () => {
+        if (!this.selecting) this.setSelecting(true);
+        this.items.filter(i => i.day === day).forEach(i => { this.sel.add(i.path); i._el?.classList.add('sel'); });
+        this.selbar();
+      };
+    }
+    return g;
   },
   async load(reset) {
-    if (reset) { this.offset = 0; this.items = []; $('#gal-grid').innerHTML = ''; }
-    this.loaded = true;
+    if (reset) { this.offset = 0; this.items = []; this.days = {}; $('#gal-grid').innerHTML = ''; }
+    this.loaded = true; this.busy = true;
+    const req = this.req = (this.req || 0) + 1;  // nur die zuletzt angeforderte Ansicht zählt
     const qs = this.query(); qs.set('offset', this.offset); qs.set('limit', 80);
     let r;
-    try { r = await api('/api/gallery?' + qs); } catch (e) { return toast(e.message, 'err'); }
+    try { r = await api('/api/gallery?' + qs); } catch (e) { this.busy = false; return toast(e.message, 'err'); }
+    if (req !== this.req) return;
+    this.busy = false;
     this.offset += r.items.length; this.total = r.total;
     this.items.push(...r.items);
     const filtered = [...this.query().entries()].some(([k, v]) => !['folder', 'sort', 'fav'].includes(k) && v) || $('#gal-col').value;
     $('#gal-count').textContent = `${r.total} Bilder${filtered ? ' gefunden' : ''}`;
     $('#gal-reset').classList.toggle('hidden', !filtered);
     // Zahl aktiver Zusatzfilter am „Filter“-Knopf, damit man sie auch zugeklappt sieht
-    const nf = [$('#gal-lora').value, $('#gal-from').value, $('#gal-to').value, $('#gal-sort').value !== 'new'].filter(Boolean).length;
+    const nf = [$('#gal-lora').value, $('#gal-mode').value, $('#gal-from').value, $('#gal-to').value, $('#gal-sort').value !== 'new'].filter(Boolean).length;
     $('#gal-fn').textContent = nf; $('#gal-fn').classList.toggle('hidden', !nf);
     this.facets(r);
-    r.items.forEach(it => $('#gal-grid').appendChild(this.tile(it)));
+    r.items.forEach(it => { const g = this.group(it.day || ''); g.row.appendChild(this.tile(it)); g.n++; $('.gday-n', g.sec).textContent = g.n; });
     if (!r.total) $('#gal-grid').innerHTML = `<span class="hint">${filtered ? 'Keine Bilder passend zum Filter.' : 'Noch keine Bilder.'}</span>`;
     $('#gal-more').classList.toggle('hidden', this.offset >= r.total);
     this.selbar();
+    if (reset) this.checkNsfw();
+    // Ende noch sichtbar (großer Bildschirm, kleine Vorschau)? Dann gleich weiterladen
+    if (this.offset < this.total && $('#gal-end').getBoundingClientRect().top < innerHeight + 600 && $('#tab-gallery').classList.contains('active'))
+      setTimeout(() => !this.busy && this.load(false), 50);
   },
   facets(r) {
     const ls = $('#gal-lora'), lv = ls.value;
@@ -1470,10 +1531,16 @@ const GAL = {
   },
   tile(it) {
     const d = document.createElement('div');
-    d.className = 'gitem' + (this.sel.has(it.path) ? ' sel' : '');
-    d.innerHTML = `<img src="${it.thumb}" loading="lazy" title="${esc(it.time)}${it.seed != null ? ' · Seed ' + it.seed : ''}">
+    d.className = 'gitem' + (this.sel.has(it.path) ? ' sel' : '') + (it.nsfw ? ' nsfw' : '');
+    const ar = it.w && it.h ? it.w / it.h : 1;  // Breite folgt dem Seitenverhältnis, Zeilen füllen sich bündig
+    d.style.setProperty('--ar', ar.toFixed(3));
+    const MODE = { img2img: 'Variation', inpaint: 'Inpaint', outpaint: 'Outpaint', upscale: 'Hochskaliert' };
+    d.innerHTML = `<img src="${it.thumb}" loading="lazy" alt="">
       <button class="gstar ${it.fav ? 'on' : ''}" title="Favorit">★</button><span class="gcheck" title="Auswählen">✓</span>
-      ${it.cols.length ? `<span class="gcol" title="In: ${esc(it.cols.join(', '))}">▣</span>` : ''}`;
+      ${it.cols.length ? `<span class="gcol" title="In: ${esc(it.cols.join(', '))}">▣</span>` : ''}
+      ${MODE[it.mode] ? `<span class="gmode">${MODE[it.mode]}</span>` : ''}
+      <div class="ginfo"><span>${esc(it.time.split(' ')[1] || it.time)}${it.w ? ` · ${it.w}×${it.h}` : ''}</span>
+        ${it.loras?.length ? `<span class="gl" title="${esc(it.loras.join(', '))}">${esc(it.loras[0])}${it.loras.length > 1 ? ` +${it.loras.length - 1}` : ''}</span>` : ''}</div>`;
     $('img', d).onclick = e => { if (this.selecting || e.shiftKey || e.ctrlKey) this.toggle(it, d); else this.view(it); };
     $('.gstar', d).onclick = e => { e.stopPropagation(); this.favorite([it.path], !it.fav); };
     $('.gcheck', d).onclick = e => { e.stopPropagation(); this.toggle(it, d); };
@@ -1553,31 +1620,66 @@ const GAL = {
   async view(it) {
     this.cur = this.items.indexOf(it);
     const info = await api('/api/gallery/info?path=' + encodeURIComponent(it.path)).catch(() => ({}));
-    const p = info.params;
+    const p = info.params, P = p || info.a1111?.params || null;
+    const name = s => String(s || '').split('/').pop().replace(/\.safetensors$/, '');
+    const MODE = { txt2img: 'Prompt → Bild', img2img: 'Variation', inpaint: 'Inpainting', outpaint: 'Outpainting', upscale: 'Hochskaliert' };
+    const chips = P ? [MODE[P.mode], P.width && `${P.width}×${P.height}`, P.seed != null && `Seed ${P.seed}`, P.sampler,
+      P.steps && `${P.steps} Schritte`, P.cfg && `CFG ${P.cfg}`, P.hires && `Hires ×${P.hires.scale}`, P.facefix?.on && 'Gesichts-Fix',
+      P.regions?.length && `${P.regions.length} Bereiche`].filter(Boolean) : [];
+    const model = name(P?.checkpoint);
     const body = modal(`<div class="gal-view"><div class="gv-img"><img src="${it.url}">
         ${this.cur > 0 ? '<button class="gv-nav l" data-a="prev" title="Vorheriges (←)">‹</button>' : ''}
         ${this.cur < this.total - 1 ? '<button class="gv-nav r" data-a="next" title="Nächstes (→)">›</button>' : ''}</div>
-      <div><h3>${esc(it.time)} <button class="gstar big ${it.fav ? 'on' : ''}" data-a="fav" title="Favorit">★</button></h3>
+      <div class="gv-side"><h3>${esc(it.time)} <button class="gstar big ${it.fav ? 'on' : ''}" data-a="fav" title="Favorit (F)">★</button>
+          <span class="hint gv-pos">${this.cur + 1} / ${this.total}</span></h3>
         ${it.cols.length ? `<div class="hint">In Sammlung: ${it.cols.map(esc).join(', ')}</div>` : ''}
-        <div class="params">${esc(info.parameters || 'Keine Metadaten')}</div><br>
-        <div class="row wrap">
-          ${p || info.a1111 ? '<button class="btn small primary" data-a="apply">Einstellungen übernehmen</button>' : ''}
-          <button class="btn small" data-a="img2img">→ Variation</button>
-          <button class="btn small" data-a="inpaint">→ Inpainting</button>
-          <button class="btn small" data-a="upscale">→ Hochskalieren</button>
-          <button class="btn small" data-a="comic">→ Comic-Panel</button>
-          <button class="btn small" data-a="ref" title="Ausschnitt als IP-Adapter-Referenz (gleichbleibende Figur)">👤 Als Referenz</button>
-        </div><div class="row wrap">
-          <button class="btn small" data-a="col">▣ Zur Sammlung</button>
-          <button class="btn small" data-a="cmp">⇆ Vergleichen mit …</button>
-          <a class="btn small" href="${it.url}" download>⬇ Speichern</a>
-          <button class="btn small danger" data-a="del">Löschen</button>
-        </div></div></div>`);
+        ${P ? `<div class="gv-chips">${chips.map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
+          ${model ? `<div class="hint">Modell: ${esc(model)}</div>` : ''}
+          ${P.loras?.length ? `<div class="gv-chips">${P.loras.map(l => `<span class="chip act" title="${esc(l.name)}">${esc(name(l.name))} · ${l.weight}</span>`).join('')}</div>` : ''}
+          <div class="gv-lab">Prompt <button class="btn small ghost" data-copy="prompt">⧉ Kopieren</button></div>
+          <div class="params gv-prompt">${esc(P.prompt || '')}</div>
+          ${P.regions?.length ? P.regions.map((r, k) => `<div class="gv-lab">Bereich ${k + 1}</div><div class="params">${esc(r.prompt || '')}</div>`).join('') : ''}
+          ${P.negative ? `<details><summary>Negativ-Prompt</summary><div class="params">${esc(P.negative)}</div></details>` : ''}
+          <details><summary>Alle Daten (A1111-Format)</summary><div class="params">${esc(info.parameters || '')}</div></details>`
+        : `<div class="params">${esc(info.parameters || 'Keine Generierungsdaten im Bild.')}</div>`}
+        <div class="gv-acts">
+          ${P ? '<button class="btn primary" data-a="apply">⤴ Einstellungen übernehmen</button>' : ''}
+          <div class="gv-group"><span class="hint">Weiter bearbeiten</span>
+            <button class="btn small" data-a="img2img">Variation</button>
+            <button class="btn small" data-a="inpaint">Inpainting</button>
+            <button class="btn small" data-a="upscale">Hochskalieren</button>
+            <button class="btn small" data-a="comic">Comic-Panel</button>
+            <button class="btn small" data-a="ref" title="Ausschnitt als IP-Adapter-Referenz (gleichbleibende Figur)">👤 Als Referenz</button></div>
+          <div class="gv-group"><span class="hint">Verwalten</span>
+            <button class="btn small" data-a="col">▣ Zur Sammlung</button>
+            <button class="btn small" data-a="cmp">⇆ Vergleichen …</button>
+            <a class="btn small" href="${it.url}" download>⬇ Speichern</a>
+            <button class="btn small" data-a="reveal" title="Datei im Explorer zeigen">📂 Im Ordner</button>
+            <button class="btn small danger" data-a="del" title="Löschen (Entf)">Löschen</button></div>
+        </div>
+        <div class="hint gv-keys">← → blättern · F Favorit · Entf löschen · Esc schließen</div></div></div>`);
+    const cp = $('[data-copy]', body);
+    if (cp) cp.onclick = async () => {
+      try { await navigator.clipboard.writeText(P.prompt || ''); toast('Prompt kopiert', 'ok'); }
+      catch { const t = document.createElement('textarea'); t.value = P.prompt || ''; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); toast('Prompt kopiert', 'ok'); }
+    };
     $$('[data-a]', body).forEach(b => b.onclick = async () => {
       const a = b.dataset.a;
       if (a === 'prev' || a === 'next') return this.step(a === 'next' ? 1 : -1);
       if (a === 'fav') { await this.favorite([it.path], !it.fav); b.classList.toggle('on', it.fav); return; }
       if (a === 'ref') return RefCrop.open(it.url, 'cm');
+      if (a === 'reveal') return post('/api/gallery/reveal', { path: it.path }).catch(e => toast(e.message, 'err'));
+      if (a === 'del') {  // löschen und gleich das nächste Bild zeigen
+        if (!confirm('Bild löschen?')) return;
+        await del('/api/gallery?path=' + encodeURIComponent(it.path));
+        const i = this.items.indexOf(it);
+        it._el?.remove(); this.items.splice(i, 1); this.total--;
+        $('#gal-count').textContent = `${this.total} Bilder`;
+        const g = this.days?.[it.day];
+        if (g) { g.n--; $('.gday-n', g.sec).textContent = g.n; if (!g.n) { g.sec.remove(); delete this.days[it.day]; } }
+        const next = this.items[i] || this.items[i - 1];
+        return next ? this.view(next) : closeModal();
+      }
       closeModal();
       if (a === 'apply') { if (p) { await applyParams('t2i', p); showTab('txt2img'); } else importA1111(info.a1111, info.parameters); }
       else if (a === 'comic') Comic.receiveImage(it.url, p?.seed);
@@ -1587,12 +1689,6 @@ const GAL = {
       } else if (a === 'cmp') {
         this.setSelecting(true); this.compareA = it; this.sel.add(it.path); it._el?.classList.add('sel'); this.selbar();
         toast('Jetzt das zweite Bild anklicken');
-      } else if (a === 'del') {
-        if (confirm('Bild löschen?')) {
-          await del('/api/gallery?path=' + encodeURIComponent(it.path));
-          it._el?.remove(); this.items.splice(this.items.indexOf(it), 1); this.total--;
-          $('#gal-count').textContent = `${this.total} Bilder`;
-        }
       } else await I2I.fromURL(it.url, a, p);
     });
   },

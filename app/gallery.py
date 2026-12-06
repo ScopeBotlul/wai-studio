@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -136,7 +137,7 @@ def edit_collection(name: str, add: list[str] = (), remove: list[str] = (), dele
 
 # ------------------------------------------------------------------ Abfrage
 def query(folder="", q="", fav=False, collection="", lora="", date_from="", date_to="", sort="new",
-          offset=0, limit=60) -> dict:
+          offset=0, limit=60, mode="") -> dict:
     items = refresh(folder)
     st = state()
     favs = set(st["favorites"])
@@ -153,6 +154,8 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
             continue
         if lora and lora not in e.get("loras", []):
             continue
+        if mode and e.get("mode", "") != mode:
+            continue
         if d0 and e["mtime"] < d0 or d1 and e["mtime"] >= d1:
             continue
         if terms:
@@ -165,7 +168,65 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
     return {"total": len(res), "loras": loras, "collections": {k: len(v) for k, v in st["collections"].items()},
             "favorites": len(favs),
             "items": [{"url": "/outputs/" + rel, "thumb": "/thumb/" + rel, "path": rel, "fav": rel in favs,
-                       "seed": e.get("seed"), "w": e.get("w"), "h": e.get("h"),
+                       "seed": e.get("seed"), "w": e.get("w"), "h": e.get("h"), "mode": e.get("mode", ""),
+                       "loras": [Path(l).stem for l in e.get("loras", []) if l], "nsfw": _nsfw_entry(e),
                        "cols": [k for k, v in st["collections"].items() if rel in v],
+                       "day": datetime.fromtimestamp(e["mtime"]).strftime("%Y-%m-%d"),
                        "time": datetime.fromtimestamp(e["mtime"]).strftime("%d.%m.%Y %H:%M")}
                       for p, e, rel in res[offset:offset + limit]]}
+
+
+# ------------------------------------------------------------------ 18+-Erkennung am Bild (WD14-Tagger)
+_rater: threading.Thread | None = None
+_rate_error: str | None = None
+
+
+def _nsfw_entry(e: dict) -> bool:
+    return e.get("rating") in ("questionable", "explicit") or is_nsfw(e.get("prompt", ""))
+
+
+def nsfw_status(folder: str = "") -> dict:
+    """Startet bei Bedarf die Prüfung noch nicht bewerteter Bilder und liefert den Stand."""
+    global _rater
+    items = refresh(folder)
+    pending = [(p, e) for p, e in items if "rating" not in e]
+    if pending and (_rater is None or not _rater.is_alive()) and not _rate_error:
+        _rater = threading.Thread(target=_rate, args=(pending,), daemon=True)
+        _rater.start()
+    return {"pending": len(pending), "error": _rate_error,
+            "nsfw": [_rel(p) for p, e in items if _nsfw_entry(e)]}
+
+
+def _rate(pending: list):
+    global _rate_error
+    from .tagger import tag_image
+    done = 0
+    for p, e in pending:
+        try:
+            with Image.open(p) as im:
+                im.thumbnail((640, 640))
+                r = tag_image(im)["rating"]
+        except ImportError as ex:
+            _rate_error = f"Bild-Tagger nicht verfügbar: {ex}"
+            break
+        except Exception as ex:
+            print("18+-Prüfung fehlgeschlagen:", p.name, ex)
+            r = None
+        with _lock:
+            e["rating"] = r
+            done += 1
+            if done % 20 == 0:
+                INDEX_FILE.write_text(json.dumps(_load_index(), ensure_ascii=False), encoding="utf-8")
+    with _lock:
+        INDEX_FILE.write_text(json.dumps(_load_index(), ensure_ascii=False), encoding="utf-8")
+
+
+def is_nsfw(prompt: str) -> bool:
+    """18+-Bild? Gleiche Begriffsliste wie der Tag-Filter (rating-Tags zählen mit)."""
+    from .tags import _NSFW
+    for t in prompt.lower().replace("\n", ",").split(","):
+        t = re.sub(r":\s*[\d.]+$", "", t.strip().strip("()[]")).strip().replace(" ", "_")
+        if t in ("rating:explicit", "rating_explicit", "explicit", "rating:questionable", "rating_questionable", "nsfw") \
+                or (t and _NSFW.search(t)):
+            return True
+    return False

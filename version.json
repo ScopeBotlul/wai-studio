@@ -1,9 +1,11 @@
 {
-  "version": "1.0.9",
+  "version": "1.1.0",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Schalter „Aussehen“ aufgeteilt: „Aussehen“ (Haare, Augen, Frisur …) und „Kleidung“ (Outfit, Accessoires) lassen sich getrennt ein- und ausschalten – Tooltip zeigt die jeweiligen Tags",
-    "Funktioniert auch mit Bereichen: Kleidung aus → die Figur behält im Bereich nur ihr Aussehen, eigene Kleidung kann man selbst schreiben",
-    "Bessere Erkennung von Kleidungs-Tags (miniskirt, brooch, headset, crop top, …) beim Einsortieren in die Prompt-Felder"
+    "Galerie überarbeitet: Bilder nach Tagen gruppiert (Heute, Gestern, …) und im echten Seitenverhältnis statt quadratisch beschnitten",
+    "Größenregler für die Vorschaubilder; beim Scrollen wird automatisch nachgeladen; schärfere Vorschaubilder",
+    "„Unscharf“ jetzt wählbar: alles zeigen, nur 18+ unscharf oder alle unscharf – 18+ wird am Prompt und per Bild-Tagger erkannt",
+    "Beim Überfahren: Uhrzeit, Größe und LoRA; Hinweis bei Variation/Inpainting/Hochskaliert; neuer Filter nach Art",
+    "Detailansicht: Einstellungen als Übersicht, Prompt kopieren, Bereiche, „Im Ordner zeigen“, nach dem Löschen gleich das nächste Bild; Tasten F (Favorit) und Entf"
   ]
 }

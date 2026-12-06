@@ -764,9 +764,10 @@ def pnginfo(body: dict):
 # ------------------------------------------------------------------ Galerie
 @app.get("/api/gallery")
 def gallery_list(offset: int = 0, limit: int = 60, folder: str = "", q: str = "", fav: bool = False,
-                 collection: str = "", lora: str = "", date_from: str = "", date_to: str = "", sort: str = "new"):
+                 collection: str = "", lora: str = "", date_from: str = "", date_to: str = "", sort: str = "new",
+                 mode: str = ""):
     try:
-        return gallery.query(folder, q, fav, collection, lora, date_from, date_to, sort, offset, limit)
+        return gallery.query(folder, q, fav, collection, lora, date_from, date_to, sort, offset, limit, mode)
     except ValueError as e:
         _err(e)
 
@@ -794,11 +795,13 @@ def thumb(path: str):
     src = _inside(OUTPUT_DIR, path)
     if not src.exists():
         raise HTTPException(404)
-    dst = OUTPUT_DIR / ".thumbs" / (path.replace("/", "_").rsplit(".", 1)[0] + ".jpg")
+    dst = OUTPUT_DIR / ".thumbs" / (path.replace("/", "_").rsplit(".", 1)[0] + "_s.jpg")
     if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
         dst.parent.mkdir(exist_ok=True)
+        old = dst.with_name(dst.name.replace("_s.jpg", ".jpg"))  # alte, kleinere Vorschau (bis 1.0.9)
+        old.unlink(missing_ok=True)
         im = Image.open(src).convert("RGB")
-        im.thumbnail((400, 400))
+        im.thumbnail((560, 560))
         im.save(dst, quality=85)
     return FileResponse(dst, headers={"Cache-Control": "max-age=86400"})
 
@@ -809,6 +812,29 @@ def gallery_info(path: str):
     if not p.exists():
         raise HTTPException(404)
     return read_png_info(p.read_bytes())
+
+
+@app.get("/api/gallery/nsfw")
+def gallery_nsfw(folder: str = ""):
+    """18+-Bilder (Prompt-Tags + Bewertung durch den Bild-Tagger); prüft neue Bilder im Hintergrund."""
+    return gallery.nsfw_status(folder)
+
+
+@app.post("/api/gallery/reveal")
+def gallery_reveal(body: dict):
+    """Bilddatei im Explorer (Windows) bzw. Dateimanager zeigen."""
+    import subprocess
+    import sys
+    p = _inside(OUTPUT_DIR, body.get("path", ""))
+    if not p.exists():
+        raise HTTPException(404, "Datei nicht gefunden")
+    if sys.platform == "win32":
+        subprocess.Popen(["explorer", "/select,", str(p)])
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(p)])
+    else:
+        subprocess.Popen(["xdg-open", str(p.parent)])
+    return {"ok": True}
 
 
 @app.delete("/api/gallery")

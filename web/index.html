@@ -168,11 +168,15 @@
       <button class="btn small" id="gal-filt" title="Nach LoRA, Datum und Reihenfolge filtern">⚲ Filter <b class="fcount hidden" id="gal-fn"></b></button>
       <button class="btn small hidden" id="gal-reset">Filter zurücksetzen</button>
       <button class="btn small" id="gal-select" title="Mehrere Bilder auswählen (auch Strg/Shift+Klick)">☑ Auswählen</button>
-      <button class="btn small" id="gal-blur" title="Vorschaubilder unscharf anzeigen – Maus darüber zeigt das Bild (z. B. wenn jemand mitschaut)">👁 Unscharf</button>
+      <select id="gal-blur" title="Vorschaubilder unscharf anzeigen – Maus darüber zeigt das Bild (z. B. wenn jemand mitschaut). „Nur 18+“ erkennt NSFW-Bilder an ihren Prompt-Tags.">
+        <option value="">👁 Alles zeigen</option><option value="nsfw">👁 18+ unscharf</option><option value="all">👁 Alle unscharf</option></select>
+      <label class="gal-size" title="Größe der Vorschaubilder">▫<input type="range" id="gal-size" min="120" max="380" step="10" value="220">▣</label>
       <button class="btn small" id="gal-refresh" title="Aktualisieren">⟳</button>
       <span class="hint" id="gal-count"></span>
     </div>
     <div class="browser-head gal-filters hidden" id="gal-filters">
+      <select id="gal-mode" title="Nur Bilder einer Art"><option value="">Alle Arten</option><option value="txt2img">Prompt → Bild</option>
+        <option value="img2img">Variation</option><option value="inpaint">Inpainting</option><option value="outpaint">Outpainting</option><option value="upscale">Hochskaliert</option></select>
       <select id="gal-lora" title="Nur Bilder mit dieser LoRA"><option value="">Alle LoRAs</option></select>
       <label class="date">von <input type="date" id="gal-from"></label>
       <label class="date">bis <input type="date" id="gal-to"></label>
@@ -189,7 +193,7 @@
       <button class="btn small" id="gal-sel-x" style="margin-left:auto">Fertig</button>
     </div>
     <div class="gallery-grid" id="gal-grid"></div>
-    <div class="center"><button class="btn hidden" id="gal-more">Mehr laden</button></div>
+    <div class="center" id="gal-end"><button class="btn hidden" id="gal-more">Mehr laden</button></div>
   </section>
 
   <!-- ============ LoRA trainieren ============ -->
