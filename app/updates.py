@@ -108,7 +108,8 @@ def pip_upgrade(pkg: str) -> bool:
     def run():
         try:
             proc = subprocess.Popen([sys.executable, "-m", "pip", "install", "-U", pkg],
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             for line in proc.stdout:
                 _pip_state["log"] += line
             proc.wait()

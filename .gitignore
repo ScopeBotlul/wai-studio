@@ -20,3 +20,6 @@ backup/
 *.part
 /WAI
 .claude/
+
+# Programm-Log (Start ohne Konsole)
+logs/

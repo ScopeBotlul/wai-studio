@@ -1,4 +1,16 @@
 """Startet WAI Studio. Optionen: --port 7860  --window (eigenes Fenster via pywebview)  --no-browser"""
+import sys
+from pathlib import Path
+
+LOG = Path(__file__).resolve().parent / "logs" / "wai.log"
+if sys.stdout is None or sys.stderr is None:
+    # Gestartet mit pythonw.exe (ohne Konsole): Ausgaben und Fehler in logs/wai.log statt ins Leere
+    # (Fortschrittsbalken einiger Pakete stürzen sonst ab, wenn sie auf eine fehlende Konsole schreiben)
+    LOG.parent.mkdir(exist_ok=True)
+    if LOG.exists() and LOG.stat().st_size > 5_000_000:
+        LOG.replace(LOG.with_suffix(".old.log"))
+    sys.stdout = sys.stderr = open(LOG, "a", encoding="utf-8", buffering=1)
+
 import argparse
 import threading
 import time
@@ -38,5 +50,20 @@ def main():
         server.run()
 
 
+def _fatal(e: BaseException):
+    """Ohne Konsole sähe man einen Startfehler nicht – dann als Windows-Meldung zeigen."""
+    import traceback
+    traceback.print_exc()
+    if sys.platform == "win32" and Path(sys.executable).name.lower() == "pythonw.exe":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, f"WAI Studio konnte nicht starten:\n\n{e}\n\nDetails: {LOG}\n"
+                                         "Zum Nachsehen: start_mit_konsole.bat", "WAI Studio", 0x10)
+
+
 if __name__ == "__main__":
-    main()
+    print(f"\n===== Start {time.strftime('%d.%m.%Y %H:%M:%S')} =====")
+    try:
+        main()
+    except Exception as e:  # noqa: BLE001
+        _fatal(e)
+        sys.exit(1)

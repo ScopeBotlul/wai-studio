@@ -5,7 +5,7 @@ Lokales Bildgenerierungs-Programm für **WAI-illustrious-SDXL** (aktuell v17.0) 
 ## Installation & Start
 
 1. `install.bat` doppelklicken (erstellt `.venv`, installiert PyTorch mit CUDA und alle Pakete).
-2. `start.bat` starten – öffnet WAI Studio in einem eigenen Fenster (oder `python run.py` für den Browser, Adresse `http://127.0.0.1:7860`).
+2. `start.bat` starten – öffnet WAI Studio in einem eigenen Fenster, ohne Konsolenfenster (oder `python run.py` für den Browser, Adresse `http://127.0.0.1:7860`). Meldungen und Fehler stehen in `logs/wai.log`; zur Fehlersuche gibt es `start_mit_konsole.bat`.
 3. Modell bereitstellen – eine der beiden Varianten:
    - **Vorhandenes Modell nutzen:** Einstellungen → „Vorhandene Modell-Ordner einbinden“ → „Laufwerke durchsuchen“ (findet ComfyUI/Forge/A1111) oder Pfad eingeben. Es werden nur WAI/SDXL-kompatible Checkpoints und LoRAs angezeigt.
    - **Herunterladen:** Update-Center → neueste WAI-Version (~6,6 GB). Abgebrochene Downloads werden automatisch fortgesetzt.

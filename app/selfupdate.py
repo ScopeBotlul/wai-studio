@@ -136,7 +136,8 @@ def _install(info: dict):
         if new_req.strip() != old_req.strip():
             _log("Python-Pakete haben sich geändert – installiere nach (kann ein paar Minuten dauern) …")
             p = subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")],
-                               capture_output=True, text=True, cwd=ROOT)
+                               capture_output=True, text=True, cwd=ROOT,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             _log("Pakete aktualisiert." if p.returncode == 0 else "Paket-Installation mit Fehlern:\n" + p.stdout[-1500:] + p.stderr[-1500:])
         _log(f"Fertig – Version {info['latest']} ist installiert. Bitte WAI Studio neu starten.")
         _state["restart"] = True
@@ -168,6 +169,8 @@ def restart():
                 "subprocess.Popen(sys.argv[1:], cwd=%r)" % str(ROOT))
     flags = 0
     if os.name == "nt":
-        flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+        # ohne Konsole gestartet (pythonw) → auch der Neustart ohne Konsolenfenster
+        hidden = Path(sys.executable).name.lower() == "pythonw.exe"
+        flags = getattr(subprocess, "CREATE_NO_WINDOW" if hidden else "CREATE_NEW_CONSOLE", 0)
     subprocess.Popen([sys.executable, "-c", launcher, *args], cwd=ROOT, creationflags=flags)
     threading.Timer(0.8, lambda: os._exit(0)).start()
