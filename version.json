@@ -1,8 +1,9 @@
 {
-  "version": "1.2.3",
+  "version": "1.2.4",
   "name": "WAI Studio",
   "changes": [
-    "Eigenes Programm-Icon: in der Windows-Taskleiste, oben links im Fenster und neben dem Schriftzug WAI Studio",
-    "Die Taskleiste zeigt WAI Studio als eigenes Programm statt als Python (nicht mehr mit anderen Python-Programmen gruppiert)"
+    "WAI Studio lässt sich nicht mehr doppelt starten: Läuft es schon, kommt eine Meldung und das vorhandene Fenster wird nach vorne geholt",
+    "Direkt nach dem Schließen neu gestartet: Der Start wartet kurz, bis das alte Programm beendet ist",
+    "Ist der Port noch belegt (Programm wird noch beendet oder ein anderes Programm nutzt ihn), kommt nach 10 Sekunden eine Meldung mit „Wiederholen“ statt eines stillen Abbruchs"
   ]
 }
