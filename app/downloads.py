@@ -163,21 +163,29 @@ def _stream(dl_id: str, url: str, headers: dict, part: Path, done: int, total: i
 def _still(url: str) -> str:
     """Civitai-Video-Vorschau → Standbild (das Bild-CDN liefert mit anim=false ein JPEG des ersten Bildes)."""
     if re.search(r"\.(mp4|webm|mov)(\?|$)", url, re.I):
-        url = re.sub(r"/(width=\d+)/", r"/anim=false,\1/", url) if "/width=" in url else url
+        # anim=false allein liefert weiter das Video – erst transcode=true macht daraus ein JPEG
+        url = re.sub(r"/(width=\d+)/", r"/anim=false,transcode=true,\1/", url) if "/width=" in url else url
         url = re.sub(r"\.(mp4|webm|mov)(\?|$)", r".jpeg\2", url, flags=re.I)
     return url
+
+
+def fetch_preview(url: str, target: Path) -> bool:
+    """Vorschau als Standbild speichern (Video-Vorschauen werden zum JPEG)."""
+    try:
+        r = requests.get(_still(url), timeout=30, headers={"User-Agent": "WAI-Studio/1.0"})
+        if r.ok and r.headers.get("content-type", "").startswith("image"):
+            target.write_bytes(r.content)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _write_lora_meta(dest: Path, meta: dict, analyze: bool = True):
     stem = dest.with_suffix("")
     preview = meta.get("preview")
     if preview:
-        try:
-            r = requests.get(_still(preview), timeout=30, headers={"User-Agent": "WAI-Studio/1.0"})
-            if r.ok and r.headers.get("content-type", "").startswith("image"):
-                Path(str(stem) + ".preview.jpg").write_bytes(r.content)
-        except Exception:
-            pass
+        fetch_preview(preview, Path(str(stem) + ".preview.jpg"))
     Path(str(stem) + ".civitai.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
     if not analyze:
         return

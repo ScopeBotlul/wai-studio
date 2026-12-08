@@ -1,9 +1,9 @@
 {
-  "version": "1.2.1",
+  "version": "1.2.2",
   "name": "WAI Studio",
   "changes": [
-    "Video-LoRAs: High- und Low-Datei erscheinen als ein Eintrag mit „High + Low“ – Auswählen lädt automatisch beide",
-    "Paare werden jetzt auch bei kurzen Namen wie „…-H-…“ / „…-L-…“ erkannt",
-    "Auswahl zeigt an, wenn bei einer LoRA noch die High- oder Low-Datei fehlt"
+    "Video-LoRAs mit mehreren Aktivierungswörtern (je Szene eins, z. B. DR34ML4Y): Wörter erscheinen als Chips unter der LoRA – anklicken fügt das Wort in den Prompt ein, nochmal klicken nimmt es heraus",
+    "Ein einzelnes Aktivierungswort kommt weiter automatisch in den Prompt",
+    "Vorschaubilder von Video-LoRAs werden jetzt richtig geladen (Civitai lieferte statt des Standbilds das ganze Video); fehlende Vorschauen werden nachgeladen"
   ]
 }

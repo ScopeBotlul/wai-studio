@@ -211,6 +211,14 @@ def delete(mid: str):
 
 
 # ---------------------------------------------------------------- Video-LoRAs
+_prev_tried: set = set()
+
+
+def _fetch_prev(url: str, target: Path):
+    from .downloads import fetch_preview
+    fetch_preview(url, target)
+
+
 def list_loras() -> list[dict]:
     """Video-LoRAs in models/video_loras. High/Low-Paare (Wan 2.2 14B) werden zu einem Eintrag zusammengefasst."""
     groups: dict[str, dict] = {}
@@ -224,6 +232,9 @@ def list_loras() -> list[dict]:
         prev = Path(str(p.with_suffix("")) + ".preview.jpg")
         if prev.exists() and not g["preview"]:
             g["preview"] = f"/video-lora-preview/{prev.name}"
+        elif not prev.exists() and meta.get("preview") and p.name not in _prev_tried:
+            _prev_tried.add(p.name)  # fehlende Vorschau einmal im Hintergrund nachladen (ältere Downloads)
+            threading.Thread(target=_fetch_prev, args=(meta["preview"], prev), daemon=True).start()
     out = []
     for g in groups.values():
         g["model"] = "wan22-5b" if "TI2V-5B" in g["base"] else "wan22-14b"

@@ -130,16 +130,24 @@ const VID = {
 
   renderLoras() {
     const el = $('#vid-loras'); if (!el) return;
-    el.innerHTML = this.loras.length ? this.loras.map((l, i) => `<div class="vid-lora" data-i="${i}">
+    el.innerHTML = this.loras.length ? this.loras.map((l, i) => `<div class="vid-lora-w"><div class="vid-lora" data-i="${i}">
         ${l.preview ? `<img src="${l.preview}">` : '<span class="noimg">🎬</span>'}
         <span class="nm" title="${esc(l.name)}">${esc(l.title || l.name)} ${l.pair ? '<span class="chip" title="High- und Low-Datei – beide werden zusammen geladen">High + Low</span>' : '<span class="chip" title="Nur eine Datei – wirkt in beiden Modell-Hälften">1 Datei</span>'}</span>
         <input type="number" min="-1" max="2" step="0.05" value="${l.weight}" title="Stärke">
-        <button title="Entfernen">✕</button></div>`).join('')
+        <button title="Entfernen">✕</button></div>${(l.words || []).length > 1 ? `<div class="vid-tw" data-i="${i}"><span class="hint">Szene wählen:</span>${l.words.map(w => `<button class="chip${$('#vid-prompt').value.includes(w) ? ' on' : ''}" data-w="${esc(w)}" title="In den Prompt einfügen / entfernen">${esc(w)}</button>`).join('')}</div>` : ''}</div>`).join('')
       : '<span class="hint">Keine – optional für bestimmte Bewegungen oder Inhalte (Video-LoRAs aus dem LoRA-Browser → „🎬 Video-LoRAs“).</span>';
     $$('.vid-lora', el).forEach(r => {
       const l = this.loras[+r.dataset.i];
       $('input', r).oninput = e => l.weight = +e.target.value;
       $('button', r).onclick = () => { this.loras.splice(+r.dataset.i, 1); this.renderLoras(); };
+    });
+    // Aktivierungswörter: Klick fügt das Wort in den Prompt ein bzw. nimmt es wieder heraus
+    $$('.vid-tw button', el).forEach(b => b.onclick = () => {
+      const w = b.dataset.w, pr = $('#vid-prompt');
+      pr.value = pr.value.includes(w)
+        ? pr.value.replace(w, '').replace(/^[\s,]+|[\s,]+$/g, '').replace(/,\s*,/g, ',')
+        : [w, pr.value.trim()].filter(Boolean).join(', ');
+      this.renderLoras();
     });
   },
   async pickLora() {
@@ -155,10 +163,12 @@ const VID = {
     $$('.vid-pick-i', body).forEach(b => b.onclick = () => {
       const l = all[+b.dataset.i];
       if (!this.loras.some(x => x.name === l.name)) {
-        this.loras.push({ name: l.name, title: l.title, preview: l.preview, weight: 1, pair: 'high' in l.files && 'low' in l.files });
-        // Trigger-Wörter der LoRA in den Prompt übernehmen
-        const tw = l.trainedWords.filter(w => w && !$('#vid-prompt').value.includes(w));
-        if (tw.length) $('#vid-prompt').value = [tw.join(', '), $('#vid-prompt').value].filter(Boolean).join(', ');
+        const words = [...new Set(l.trainedWords.filter(Boolean))];
+        this.loras.push({ name: l.name, title: l.title, preview: l.preview, weight: 1, words, pair: 'high' in l.files && 'low' in l.files });
+        // Ein einzelnes Aktivierungswort direkt in den Prompt; mehrere sind meist Alternativen (je Szene eins) → als Chips zur Auswahl
+        if (words.length === 1 && !$('#vid-prompt').value.includes(words[0]))
+          $('#vid-prompt').value = [words[0], $('#vid-prompt').value.trim()].filter(Boolean).join(', ');
+        if (words.length > 1) toast('Diese LoRA hat mehrere Aktivierungswörter (je Szene eins) – unter der LoRA eins anklicken.', 'ok');
       }
       closeModal(); this.renderLoras();
     });

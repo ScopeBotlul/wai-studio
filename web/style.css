@@ -572,3 +572,6 @@ details.older > summary { font-weight: 400; font-size: 12px; color: var(--accent
 .hint.err { color: var(--err); }
 .lcard .noimg.big { display: grid; place-items: center; height: 100%; font-size: 40px; background: var(--panel2); }
 #tab-browser.video-mode #br-kind button[data-kind=video] { background: var(--accent2); }
+.vid-tw { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px 2px 54px; }
+.vid-tw .chip { cursor: pointer; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 12px; padding: 2px 8px; }
+.vid-tw .chip.on { background: var(--accent, #8b5cf6); color: #fff; border-color: transparent; }
