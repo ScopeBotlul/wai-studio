@@ -1,11 +1,9 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "name": "WAI Studio",
   "changes": [
-    "Neu: Bild → Video mit Wan 2.2 – aus einem Bild wird ein kurzer animierter Clip (2–10 Sek.), auf Wunsch auch als GIF",
-    "Update-Center: Video-Modelle selbst wählen – Wan 2.2 14B (beste Qualität, ca. 33 GB) und/oder 5B (kleiner, schneller)",
-    "Schnellmodus mit Lightning-LoRA: 4 Schritte, ein 5-Sekunden-Clip dauert auf einer RTX 4080 rund 4–5 Minuten",
-    "LoRA-Browser: neuer Modus „🎬 Video-LoRAs“ – High/Low-Paare werden zusammen geladen und automatisch richtig zugeordnet",
-    "„🎬 Video“-Knopf bei Ergebnissen und in der Galerie schickt ein Bild direkt in den Video-Bereich"
+    "Video-LoRAs: High- und Low-Datei erscheinen als ein Eintrag mit „High + Low“ – Auswählen lädt automatisch beide",
+    "Paare werden jetzt auch bei kurzen Namen wie „…-H-…“ / „…-L-…“ erkannt",
+    "Auswahl zeigt an, wenn bei einer LoRA noch die High- oder Low-Datei fehlt"
   ]
 }

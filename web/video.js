@@ -132,7 +132,7 @@ const VID = {
     const el = $('#vid-loras'); if (!el) return;
     el.innerHTML = this.loras.length ? this.loras.map((l, i) => `<div class="vid-lora" data-i="${i}">
         ${l.preview ? `<img src="${l.preview}">` : '<span class="noimg">🎬</span>'}
-        <span class="nm" title="${esc(l.name)}">${esc(l.title || l.name)}${l.pair ? '' : ' <span class="chip" title="Nur eine Datei – wirkt in beiden Modell-Hälften">1 Datei</span>'}</span>
+        <span class="nm" title="${esc(l.name)}">${esc(l.title || l.name)} ${l.pair ? '<span class="chip" title="High- und Low-Datei – beide werden zusammen geladen">High + Low</span>' : '<span class="chip" title="Nur eine Datei – wirkt in beiden Modell-Hälften">1 Datei</span>'}</span>
         <input type="number" min="-1" max="2" step="0.05" value="${l.weight}" title="Stärke">
         <button title="Entfernen">✕</button></div>`).join('')
       : '<span class="hint">Keine – optional für bestimmte Bewegungen oder Inhalte (Video-LoRAs aus dem LoRA-Browser → „🎬 Video-LoRAs“).</span>';
@@ -145,10 +145,10 @@ const VID = {
   async pickLora() {
     const m = $('#vid-model').value;
     const all = (await api('/api/video/loras').catch(() => [])).filter(l => !m || l.model === m);
-    const body = modal(`<h3>Video-LoRA wählen</h3>
+    const body = modal(`<h3>Video-LoRA wählen</h3><div class="hint">High- und Low-Datei einer LoRA sind ein Eintrag – beim Auswählen werden automatisch beide geladen.</div>
       ${all.length ? `<div class="vid-pick">${all.map((l, i) => `<button class="vid-pick-i" data-i="${i}">
         ${l.preview ? `<img src="${l.preview}">` : '<span>🎬</span>'}<b>${esc(l.title)}</b>
-        <span class="hint">${Object.keys(l.files).includes('high') && Object.keys(l.files).includes('low') ? 'High + Low' : '1 Datei'}${l.trainedWords.length ? ' · ' + esc(l.trainedWords.slice(0, 3).join(', ')) : ''}</span></button>`).join('')}</div>`
+        <span class="hint">${'high' in l.files && 'low' in l.files ? '✓ High + Low' : 'high' in l.files ? '⚠ nur High (Low fehlt)' : 'low' in l.files ? '⚠ nur Low (High fehlt)' : '1 Datei'}${l.trainedWords.length ? ' · ' + esc(l.trainedWords.slice(0, 3).join(', ')) : ''}</span></button>`).join('')}</div>`
         : '<div class="hint">Noch keine Video-LoRAs für dieses Modell installiert.</div>'}
       <br><button class="btn" id="vp-find">🔍 Video-LoRAs auf Civitai suchen</button>`);
     $('#vp-find', body).onclick = () => { closeModal(); BR.videoMode(m || 'wan22-14b'); };

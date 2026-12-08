@@ -234,11 +234,18 @@ def list_loras() -> list[dict]:
 def _pair_part(stem: str) -> tuple[str, str]:
     import re
     s = stem
-    m = re.search(r"(?:^|[_\-. ])(high|low)(?:[_\-. ]?noise)?(?:[_\-. ]|$)|(?:^|[_\-. ])(hn|ln)(?:[_\-. ]|$)", s, re.I)
+    sep = r"[_\-. ]"
+    m = None
+    # erst eindeutige Namen (high/low, HN/LN), dann einzelne Buchstaben wie „NSFW-22-H-e8“
+    for pat in (rf"(?:^|{sep})(high|low)(?:{sep}?noise)?(?:{sep}|$)", rf"(?:^|{sep})(hn|ln)(?:{sep}|$)",
+                rf"(?:^|{sep})(h|l)(?:{sep}|$)"):
+        m = re.search(pat, s, re.I)
+        if m:
+            break
     if not m:
         return "both", s
-    tag = (m.group(1) or m.group(2)).lower()
-    part = "high" if tag in ("high", "hn") else "low"
+    tag = m.group(1).lower()
+    part = "high" if tag in ("high", "hn", "h") else "low"
     key = (s[:m.start()] + "_" + s[m.end():]).strip("_-. ") or s
     return part, re.sub(r"[_\-. ]{2,}", "_", key)
 
