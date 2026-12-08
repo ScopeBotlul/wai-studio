@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 from . import (characters, civitai, downloads, gallery, lora_info, lora_scan, models, selfupdate, tags, trainer,
                translate, updates)
+from . import video as video_mod
 from .config import (CHECKPOINT_DIR, COMIC_DIR, LORA_DIR, OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, WEB_DIR, app_version,
                      load_config, save_config)
 from .engine import CONTROLNETS, ENGINE, IP_ADAPTERS, SAMPLERS, decode_image, read_png_info, to_data_url
@@ -134,9 +135,9 @@ def civitai_logout():
 
 @app.get("/api/civitai/loras")
 def civitai_loras(query: str = "", sort: str = "Most Downloaded", period: str = "AllTime",
-                  cursor: str | None = None, tag: str = "", username: str = ""):
+                  cursor: str | None = None, tag: str = "", username: str = "", video: str = ""):
     try:
-        return civitai.search_loras(query, sort, period, cursor, tag=tag, username=username)
+        return civitai.search_loras(query, sort, period, cursor, tag=tag, username=username, video=video)
     except civitai.CivitaiError as e:
         _err(e, 502)
 
@@ -226,14 +227,18 @@ def creator_fav_set(body: dict):
 
 
 @app.get("/api/civitai/model/{model_id}")
-def civitai_model(model_id: int):
+def civitai_model(model_id: int, video: str = ""):
     cfg = load_config()
     try:
         m = civitai.get_model(model_id)
     except civitai.CivitaiError as e:
         _err(e, 502)
-    n = civitai.normalize_model(m, civitai.compatible_bases(cfg.get("include_noobai")),
-                                civitai.installed_version_ids(), bool(cfg.get("show_nsfw")))
+    if video:
+        n = civitai.normalize_model(m, civitai.video_bases("" if video == "all" else video),
+                                    video_mod.installed_version_ids(), bool(cfg.get("show_nsfw")))
+    else:
+        n = civitai.normalize_model(m, civitai.compatible_bases(cfg.get("include_noobai")),
+                                    civitai.installed_version_ids(), bool(cfg.get("show_nsfw")))
     if not n:
         raise HTTPException(404, "Keine WAI-kompatible Version vorhanden.")
     return n
@@ -242,8 +247,8 @@ def civitai_model(model_id: int):
 # ------------------------------------------------------------------ Downloads
 @app.post("/api/download")
 def download(body: dict):
-    if body.get("kind") not in ("lora", "checkpoint"):
-        raise HTTPException(400, "kind muss lora oder checkpoint sein")
+    if body.get("kind") not in ("lora", "checkpoint", "video_lora"):
+        raise HTTPException(400, "kind muss lora, checkpoint oder video_lora sein")
     if not body.get("url") or not body.get("filename"):
         raise HTTPException(400, "url und filename benötigt")
     return {"id": downloads.start(body["url"], body["filename"], body["kind"], body.get("meta"))}
@@ -970,6 +975,88 @@ def restart_app():
 
 
 # ------------------------------------------------------------------ Statische Dateien
+# ------------------------------------------------------------------ Bild → Video (Wan 2.2)
+@app.get("/api/video/models")
+def video_models():
+    return video_mod.status()
+
+
+@app.post("/api/video/models/{mid}/download")
+def video_model_download(mid: str):
+    try:
+        video_mod.download(mid)
+    except ValueError as e:
+        _err(e)
+    return {"ok": True}
+
+
+@app.post("/api/video/models/{mid}/cancel")
+def video_model_cancel(mid: str):
+    video_mod.cancel_download(mid)
+    return {"ok": True}
+
+
+@app.delete("/api/video/models/{mid}")
+def video_model_delete(mid: str):
+    if mid not in video_mod.MODELS:
+        raise HTTPException(404)
+    ENGINE.unload()
+    video_mod.delete(mid)
+    return {"ok": True}
+
+
+@app.get("/api/video/loras")
+def video_loras():
+    return video_mod.list_loras()
+
+
+@app.delete("/api/video/loras/{name:path}")
+def video_lora_delete(name: str):
+    video_mod.delete_lora(name)
+    return {"ok": True}
+
+
+@app.get("/video-lora-preview/{name}")
+def video_lora_preview(name: str):
+    p = _inside(video_mod.VIDEO_LORA_DIR, name)
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p)
+
+
+@app.post("/api/video/generate")
+def video_generate(body: dict):
+    if not body.get("image"):
+        raise HTTPException(400, "Kein Startbild")
+    params = {k: body.get(k) for k in ("image", "prompt", "negative", "model", "loras", "seconds", "steps", "cfg",
+                                       "fast", "seed", "gif", "quality")}
+    params.update(mode="video", batch=1)
+    return {"job_id": ENGINE.submit(params)}
+
+
+@app.get("/api/video/list")
+def video_list():
+    return video_mod.list_videos()
+
+
+@app.post("/api/video/gif")
+def video_gif(body: dict):
+    p = _inside(OUTPUT_DIR, body.get("path", ""))
+    if not p.exists() or p.suffix.lower() != ".mp4":
+        raise HTTPException(404)
+    return {"gif": video_mod._url(video_mod.make_gif(p, int(body.get("width", 400)), int(body.get("fps", 12))))}
+
+
+@app.delete("/api/video")
+def video_delete(path: str):
+    p = _inside(OUTPUT_DIR, path)
+    if p.suffix.lower() != ".mp4":
+        raise HTTPException(400)
+    for ext in (".mp4", ".jpg", ".json", ".gif"):
+        p.with_suffix(ext).unlink(missing_ok=True)
+    return {"ok": True}
+
+
 app.mount("/train-img", StaticFiles(directory=trainer.TRAIN_DIR), name="train-img")
 app.mount("/outputs", StaticFiles(directory=OUTPUT_DIR), name="outputs")
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

@@ -755,6 +755,7 @@ function showResult(id, r) {
     <button class="btn small" data-a="i2i">→ Variation</button>
     <button class="btn small" data-a="inpaint">→ Inpainting</button>
     <button class="btn small" data-a="upscale">→ Hochskalieren</button>
+    <button class="btn small" data-a="video" title="Aus diesem Bild ein Video machen (Bild → Video)">🎬 Video</button>
     ${(r.params?.mode || 'txt2img') === 'txt2img' ? '<button class="btn small" data-a="more" title="4 Varianten dieses Bildes: gleiche Komposition, leicht andere Details (Shift-Klick: stärker abweichend)">✨ Mehr davon</button>' : ''}
     <button class="btn small" data-a="seed">Seed übernehmen</button>
     <button class="btn small" data-a="comic">→ Comic-Panel</button>
@@ -774,6 +775,7 @@ async function resultAction(id, r, a) {
   if (a === 'seed') { if (GEN[id]) $('#' + id + '-seed').value = r.seed; return toast('Seed ' + r.seed + ' übernommen'); }
   if (a === 'comic') return Comic.receiveImage(r.url, r.seed);
   if (a === 'ref') return RefCrop.open(r.url, id === 'i2i' ? 'i2i' : 't2i');
+  if (a === 'video') return toVideo(r.url);
   await I2I.fromURL(r.url, { i2i: 'img2img', inpaint: 'inpaint', upscale: 'upscale' }[a], r.params);
 }
 
@@ -1107,6 +1109,49 @@ const BR = {
       $$('#br-source button').forEach(x => x.classList.toggle('active', x === b));
       this.search(true);
     });
+    $$('#br-kind button').forEach(b => b.onclick = () => this.setVideo(b.dataset.kind === 'video' ? 'all' : ''));
+  },
+  /* Bild-LoRAs (WAI/SDXL) oder Video-LoRAs (Wan 2.2, landen in models/video_loras). */
+  setVideo(v) {
+    this.video = v || '';
+    $$('#br-kind button').forEach(x => x.classList.toggle('active', (x.dataset.kind === 'video') === !!this.video));
+    $('#br-chars').closest('label').classList.toggle('hidden', !!this.video);
+    $('#tab-browser').classList.toggle('video-mode', !!this.video);
+    this.search(true);
+  },
+  videoMode(model) {
+    showTab('browser');
+    if (this.src !== 'online') { this.src = 'online'; $$('#br-source button').forEach(x => x.classList.toggle('active', x.dataset.src === 'online')); }
+    this.setVideo(model || 'all');
+  },
+  async localVideo() {
+    const list = await api('/api/video/loras').catch(() => []);
+    const f = $('#br-query').value.toLowerCase();
+    const items = list.filter(l => !f || (l.title + ' ' + l.name + ' ' + l.trainedWords.join(' ')).toLowerCase().includes(f));
+    $('#br-info').textContent = `${items.length} installierte Video-LoRAs (models/video_loras)`;
+    $('#br-grid').innerHTML = items.length ? '' : '<span class="hint">Noch keine Video-LoRAs – unter „Civitai durchsuchen“ welche herunterladen.</span>';
+    items.forEach(l => {
+      const el = document.createElement('div');
+      el.className = 'lcard';
+      const pair = 'high' in l.files && 'low' in l.files;
+      el.innerHTML = `<div class="thumb">${l.preview ? `<img src="${l.preview}" loading="lazy">` : '<div class="noimg big">🎬</div>'}
+          <span class="tagb">${esc(l.base || 'Wan 2.2')}</span><span class="tagb r">${pair ? 'High + Low' : '1 Datei'}</span></div>
+        <div class="meta"><div class="title" title="${esc(l.name)}">${esc(l.title)}</div>
+        <div class="sub"><button class="btn small primary" data-a="use">🎬 Im Video verwenden</button>
+          <button class="btn small danger" data-a="del">✕</button></div></div>`;
+      $('[data-a=use]', el).onclick = e => {
+        e.stopPropagation();
+        if (!VID.loras.some(x => x.name === l.name)) VID.loras.push({ name: l.name, title: l.title, preview: l.preview, weight: 1, pair });
+        VID.renderLoras(); showTab('video'); toast(`${l.title} → Bild → Video`, 'ok');
+      };
+      $('[data-a=del]', el).onclick = async e => {
+        e.stopPropagation();
+        if (!await ask(`Video-LoRA „${l.title}“ löschen?`, { ok: 'Löschen', danger: true })) return;
+        await del('/api/video/loras/' + encodeURIComponent(l.name)); this.localVideo();
+      };
+      $('#br-grid').appendChild(el);
+    });
+    $('#br-more').classList.add('hidden');
   },
   async search(reset) {
     if (this.busy && !reset) return;
@@ -1115,18 +1160,20 @@ const BR = {
     if (reset) { this.cursor = null; this.items = []; $('#br-grid').innerHTML = ''; }
     $('#br-info').textContent = 'Lade …';
     try {
-      if (this.src === 'local') return await this.local();
+      if (this.src === 'local') return await (this.video ? this.localVideo() : this.local());
       const qs = new URLSearchParams({ query: $('#br-query').value.trim(), sort: $('#br-sort').value, period: $('#br-period').value });
       if (this.cursor) qs.set('cursor', this.cursor);
       if (this.creator) qs.set('username', this.creator);
-      if ($('#br-chars').checked) qs.set('tag', 'character');
+      if ($('#br-chars').checked && !this.video) qs.set('tag', 'character');
+      if (this.video) qs.set('video', this.video);
       const r = await api('/api/civitai/loras?' + qs);
       if (req !== this.req || this.src !== 'online') return;
       this.cursor = r.nextCursor; this.blur = r.blur;
       this.items.push(...r.items);
       r.items.forEach(m => $('#br-grid').appendChild(this.card(m)));
       $('#br-info').innerHTML = (this.creator ? `<span class="creator-filter">${this.isFav(this.creator) ? '★' : '👤'} Nur von <b>${esc(this.creator)}</b> <button class="btn small" id="br-cr-x" title="Filter aufheben">✕</button></span> ` : '')
-        + `${this.items.length} ${$('#br-chars').checked ? 'Charakter-' : ''}LoRAs · nur kompatibel mit WAI (Basis: ${esc(r.bases.join(', '))})`;
+        + (this.video ? `${this.items.length} Video-LoRAs für Bild → Video (Basis: ${esc(r.bases.join(', '))}) – High/Low-Paare werden zusammen geladen`
+          : `${this.items.length} ${$('#br-chars').checked ? 'Charakter-' : ''}LoRAs · nur kompatibel mit WAI (Basis: ${esc(r.bases.join(', '))})`);
       if ($('#br-cr-x')) $('#br-cr-x').onclick = () => this.showCreator('');
       $('#br-more').classList.toggle('hidden', !this.cursor);
     } catch (e) { if (req === this.req) { $('#br-info').textContent = ''; toast(e.message, 'err'); } }
@@ -1199,6 +1246,25 @@ const BR = {
   renderActions(m, v) {
     const el = $('#ld-actions'); if (!el) return;
     const local = { name: v.file.name, title: m.name, trainedWords: v.trainedWords, preview: v.images[0]?.url };
+    if (this.video) {
+      const files = v.files || [v.file];
+      const mb = files.reduce((a, f) => a + f.sizeKB, 0) / 1024;
+      if (v.installed) {
+        el.innerHTML = `<span class="chip ok">✓ Installiert</span> <button class="btn small primary" id="ld-vuse">🎬 Im Video verwenden</button>`;
+        $('#ld-vuse').onclick = async () => {
+          const list = await api('/api/video/loras').catch(() => []);
+          const g = list.find(x => files.some(f => Object.values(x.files).includes(f.name)));
+          if (g && !VID.loras.some(x => x.name === g.name)) VID.loras.push({ name: g.name, title: g.title, preview: g.preview, weight: 1, pair: 'high' in g.files && 'low' in g.files });
+          VID.renderLoras(); closeModal(); showTab('video');
+        };
+      } else if (files.some(f => DL.active(f.name))) {
+        el.innerHTML = '<span class="chip">⬇ wird heruntergeladen …</span>';
+      } else {
+        el.innerHTML = `<button class="btn primary" id="ld-dl-btn">⬇ Herunterladen (${files.length > 1 ? files.length + ' Dateien, ' : ''}${mb.toFixed(0)} MB)</button>`;
+        $('#ld-dl-btn').onclick = () => this.download(m, v);
+      }
+      return;
+    }
     if (v.installed) {
       el.innerHTML = `<span class="chip ok">✓ Installiert</span>
         <button class="btn small primary" id="ld-use">In Prompt → Bild verwenden</button>
@@ -1214,6 +1280,26 @@ const BR = {
   },
   async download(m, v) {
     const sfw = v.images.find(i => i.nsfwLevel <= 1 && i.type !== 'video') || v.images.find(i => i.type !== 'video');
+    if (this.video) {  // Video-LoRA: alle Dateien der Version (High + Low Noise) nach models/video_loras
+      const files = v.files || [v.file];
+      try {
+        for (const f of files) {
+          const r = await post('/api/download', { url: f.downloadUrl, filename: f.name, kind: 'video_lora',
+            meta: { modelId: m.id, modelName: m.name, versionId: v.id, versionName: v.name, baseModel: v.baseModel,
+                    trainedWords: v.trainedWords, preview: (sfw || v.images[0])?.url, creator: m.creator } });
+          DL.list.push({ id: r.id, name: f.name, kind: 'video_lora', status: 'startet', done: 0, total: 0, speed: 0 });
+          DL.watch(r.id, d => {
+            if (d.status === 'fertig' && files.every(x => !DL.active(x.name) || x.name === f.name)) {
+              v.installed = true; this.renderActions(m, v); toast(`Video-LoRA installiert: ${m.name}`, 'ok');
+            }
+            if (d.status === 'fehler') { toast(d.error, 'err'); this.renderActions(m, v); }
+          });
+        }
+        toast(`Download gestartet: ${m.name}${files.length > 1 ? ` (${files.length} Dateien)` : ''}`);
+        this.renderActions(m, v); DL.paint(); DL.poll();
+      } catch (e) { toast(e.message, 'err'); }
+      return;
+    }
     try {
       const r = await post('/api/download', {
         url: v.file.downloadUrl, filename: v.file.name, kind: 'lora',
@@ -1781,6 +1867,7 @@ const GAL = {
             <button class="btn small" data-a="inpaint">Inpainting</button>
             <button class="btn small" data-a="upscale">Hochskalieren</button>
             <button class="btn small" data-a="comic">Comic-Panel</button>
+            <button class="btn small" data-a="video" title="Aus diesem Bild ein Video machen">🎬 Video</button>
             <button class="btn small" data-a="ref" title="Ausschnitt als IP-Adapter-Referenz (gleichbleibende Figur)">👤 Als Referenz</button></div>
           <div class="gv-group"><span class="hint">Verwalten</span>
             <button class="btn small" data-a="col">▣ Zum Album</button>${this.colName() ? `<button class="btn small" data-a="cover" title="Dieses Bild als Titelbild des Albums">🖼 Als Titelbild</button><button class="btn small" data-a="uncol">Aus Album entfernen</button>` : ''}
@@ -1820,6 +1907,7 @@ const GAL = {
       closeModal();
       if (a === 'apply') { if (p) { await applyParams('t2i', p); showTab('txt2img'); } else importA1111(info.a1111, info.parameters); }
       else if (a === 'comic') Comic.receiveImage(it.url, p?.seed);
+      else if (a === 'video') toVideo(it.url);
       else if (a === 'col') {
         const name = await this.pickCollection('Zum Album hinzufügen');
         if (name) {

@@ -360,6 +360,8 @@ class Engine:
             job_id = self.q.get()
             if job_id == "__unload__":
                 self._free()
+                from . import video
+                video.unload()
                 continue
             job = self.jobs.get(job_id)
             if not job or job["cancel"]:
@@ -685,6 +687,10 @@ class Engine:
                                StableDiffusionXLInpaintPipeline)
 
         p = job["params"]
+        from . import video
+        if p.get("mode") == "video":  # Bild → Video (Wan 2.2) – eigenes Modell, Bild-Modell wird dafür entladen
+            return video.run(self, job, p)
+        video.unload()  # Video-Modell (bis ~20 GB RAM) vor dem Bild-Modell freigeben
         self._ensure_model(job, p.get("checkpoint"))
         mode = p.get("mode", "txt2img")
         if mode == "train":

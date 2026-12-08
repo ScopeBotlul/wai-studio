@@ -24,6 +24,7 @@
 <nav class="sidebar" id="nav">
   <button data-tab="txt2img" class="active"><i>✎</i>Prompt → Bild</button>
   <button data-tab="img2img"><i>⇄</i>Bild → Bild</button>
+  <button data-tab="video"><i>🎬</i>Bild → Video</button>
   <button data-tab="comic"><i>▦</i>Comic Studio</button>
   <button data-tab="browser"><i>⌕</i>LoRA-Browser</button>
   <button data-tab="gallery"><i>▣</i>Galerie</button>
@@ -39,6 +40,14 @@
     <div class="split">
       <div class="controls" id="t2i-controls"></div>
       <div class="output" id="t2i-output"></div>
+    </div>
+  </section>
+
+  <!-- ============ Bild → Video (Wan 2.2) ============ -->
+  <section class="tab" id="tab-video">
+    <div class="split">
+      <div class="controls" id="vid-controls"></div>
+      <div class="output" id="vid-output"></div>
     </div>
   </section>
 
@@ -134,6 +143,10 @@
   <!-- ============ LoRA-Browser ============ -->
   <section class="tab" id="tab-browser">
     <div class="browser-head">
+      <div class="seg" id="br-kind" title="Bild-LoRAs (WAI) oder Video-LoRAs (Wan 2.2, für Bild → Video)">
+        <button data-kind="image" class="active">🖼 Bild-LoRAs</button>
+        <button data-kind="video">🎬 Video-LoRAs</button>
+      </div>
       <div class="seg" id="br-source">
         <button data-src="online" class="active">Civitai durchsuchen</button>
         <button data-src="local">Installiert</button>
@@ -210,6 +223,10 @@
       <div class="card">
         <h3>NoobAI-XL <span class="hint">Checkpoint · Epsilon &amp; V-Pred</span></h3>
         <div id="upd-noob">Lade …</div>
+      </div>
+      <div class="card" id="upd-video">
+        <h3>Video-Modelle <span class="hint">für Bild → Video (Wan 2.2)</span></h3>
+        <div id="upd-video-list">Lade …</div>
       </div>
       <div class="card">
         <h3>Downloads</h3>
@@ -309,5 +326,6 @@
 <script src="comic.js"></script>
 <script src="pose.js"></script>
 <script src="train.js"></script>
+<script src="video.js"></script>
 </body>
 </html>

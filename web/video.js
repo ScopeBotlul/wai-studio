@@ -1,0 +1,293 @@
+/* Bild → Video (Wan 2.2). Modelle kommen aus dem Update-Center, Video-LoRAs aus dem LoRA-Browser („🎬 Video-LoRAs“). */
+const VID = {
+  src: null, loras: [], status: null, job: null, timer: null, cur: null,
+
+  html() {
+    return `
+    <div class="card">
+      <h3 style="margin-top:0">Startbild</h3>
+      <div class="dropzone vid-drop" id="vid-drop">
+        <div class="drop-hint">Bild hierher ziehen, einfügen (Strg+V) oder <u>klicken</u><br>
+          <span class="hint">oder in der Galerie / bei einem Ergebnis „🎬 Video“ wählen</span></div>
+        <img id="vid-img" class="hidden" alt="">
+        <input type="file" id="vid-file" accept="image/*" hidden>
+      </div>
+    </div>
+    <div class="card" id="vid-nomodel"></div>
+    <div class="card" id="vid-form">
+      <label>Modell <select id="vid-model"></select></label>
+      <label>Was soll passieren? <span class="hint">(Bewegung beschreiben – Englisch oder Danbooru-Tags funktionieren am besten)</span>
+        <textarea id="vid-prompt" rows="3" placeholder="z. B. she smiles and waves at the viewer, hair blowing in the wind, slow camera push-in"></textarea></label>
+      <details><summary>Negativ-Prompt <span class="hint">(leer = bewährter Standard)</span></summary>
+        <textarea id="vid-neg" rows="2" placeholder="leer lassen für den Standard"></textarea></details>
+      <div class="vid-lora-head"><b>Video-LoRAs</b>
+        <button class="btn small" id="vid-lora-add">＋ Video-LoRA</button>
+        <button class="btn small ghost" id="vid-lora-find" title="Im LoRA-Browser nach Video-LoRAs für das gewählte Modell suchen">🔍 Auf Civitai suchen</button></div>
+      <div id="vid-loras" class="vid-loras"></div>
+      ${slider('vid-sec', 'Länge (Sek.)', 2, 10, 0.5, 5)}
+      <div class="row wrap">
+        <label>Qualität <select id="vid-quality"><option value="">Standard (480p, schneller)</option><option value="hoch">Hoch (720p, ca. 2,5× länger)</option></select></label>
+        <label>Seed <input type="number" id="vid-seed" value="-1" style="width:130px"></label>
+        <button class="btn small" id="vid-seed-r" title="Zufällig">🎲</button>
+      </div>
+      <label class="chk sw" title="4 statt 20 Schritte dank Beschleunigungs-LoRA (Lightning) – etwa 5× schneller, kaum schlechter"><input type="checkbox" id="vid-fast" checked> ⚡ Schnellmodus (4 Schritte)</label>
+      <div id="vid-slow" class="hidden">${slider('vid-steps', 'Schritte', 10, 40, 1, 20)}${slider('vid-cfg', 'CFG', 1, 8, 0.5, 3.5)}</div>
+      <label class="chk"><input type="checkbox" id="vid-gif"> Zusätzlich als GIF speichern</label>
+    </div>`;
+  },
+  outHTML() {
+    return `<div class="out-card">
+      <div class="go-row"><button class="btn primary big" id="vid-go">🎬 Video erzeugen</button>
+        <button class="btn big stop" id="vid-stop" disabled>■ Abbrechen</button></div>
+      <div class="row"><span class="hint" id="vid-msg"></span></div>
+      <div class="progress"><div id="vid-bar"></div></div>
+      <div class="vid-stage" id="vid-stage"><div class="hint">Hier erscheint dein Video.<br>Ein 5-Sekunden-Clip dauert mit dem 14B-Modell im Schnellmodus etwa 2–5 Minuten; das erste Mal länger (Modell laden).</div></div>
+      <div class="row wrap hidden" id="vid-acts">
+        <a class="btn small" id="vid-dl" download>⬇ MP4</a>
+        <button class="btn small" id="vid-togif">🎞 Als GIF</button>
+        <button class="btn small" id="vid-again" title="Gleiche Einstellungen, neuer Seed">↻ Nochmal</button>
+        <button class="btn small" id="vid-reveal">📂 Im Ordner</button>
+        <button class="btn small danger" id="vid-del">Löschen</button>
+      </div>
+      <h4 style="margin:16px 0 6px">Letzte Videos</h4>
+      <div class="vid-hist" id="vid-hist"></div>
+    </div>`;
+  },
+
+  async init() {
+    $('#vid-controls').innerHTML = this.html();
+    $('#vid-output').innerHTML = this.outHTML();
+    bindSliders($('#tab-video'));
+    const drop = $('#vid-drop'), file = $('#vid-file');
+    drop.onclick = () => file.click();
+    file.onchange = async e => { if (e.target.files[0]) this.setImage(await fileToDataURL(e.target.files[0])); e.target.value = ''; };
+    drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+    drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = async e => {
+      e.preventDefault(); drop.classList.remove('over');
+      const f = e.dataTransfer.files[0];
+      if (f) return this.setImage(await fileToDataURL(f));
+      const url = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain');
+      if (url) this.fromURL(url, false);
+    };
+    document.addEventListener('paste', async e => {
+      if (activeTab() !== 'video') return;
+      const it = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image'));
+      if (it) this.setImage(await fileToDataURL(it.getAsFile()));
+    });
+    $('#vid-fast').onchange = () => $('#vid-slow').classList.toggle('hidden', $('#vid-fast').checked);
+    $('#vid-seed-r').onclick = () => $('#vid-seed').value = -1;
+    $('#vid-model').onchange = () => { this.loras = []; this.renderLoras(); this.modelUI(); };
+    $('#vid-lora-add').onclick = () => this.pickLora();
+    $('#vid-lora-find').onclick = () => BR.videoMode($('#vid-model').value || 'wan22-14b');
+    $('#vid-go').onclick = () => this.go();
+    $('#vid-stop').onclick = () => this.job && post(`/api/jobs/${this.job}/cancel`, {});
+    $('#vid-again').onclick = () => { $('#vid-seed').value = -1; this.go(); };
+    $('#vid-togif').onclick = () => this.toGif();
+    $('#vid-reveal').onclick = () => this.cur && post('/api/gallery/reveal', { path: this.cur.path }).catch(e => toast(e.message, 'err'));
+    $('#vid-del').onclick = async () => {
+      if (!this.cur || !await ask('Video löschen?', { ok: 'Löschen', danger: true })) return;
+      await del('/api/video?path=' + encodeURIComponent(this.cur.path));
+      this.cur = null; $('#vid-stage').innerHTML = '<div class="hint">Gelöscht.</div>'; $('#vid-acts').classList.add('hidden'); this.history();
+    };
+    await this.refresh();
+    this.history();
+  },
+
+  async refresh() {
+    try { this.status = await api('/api/video/models'); } catch (e) { return; }
+    const inst = this.status.models.filter(m => m.installed);
+    const sel = $('#vid-model'), cur = sel.value;
+    sel.innerHTML = inst.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('');
+    if (inst.some(m => m.id === cur)) sel.value = cur;
+    $('#vid-nomodel').classList.toggle('hidden', inst.length > 0);
+    $('#vid-form').classList.toggle('dim', !inst.length);
+    $('#vid-nomodel').innerHTML = inst.length ? '' : `<b>Noch kein Video-Modell installiert.</b>
+      <div class="hint" style="margin:6px 0 10px">Im Update-Center unter „Video-Modelle“ auswählen und herunterladen (14B: beste Qualität, ca. 32 GB · 5B Turbo: schnell, ca. 20 GB).</div>
+      <button class="btn primary" id="vid-goupd">Zum Update-Center</button>`;
+    if ($('#vid-goupd')) $('#vid-goupd').onclick = () => { showTab('updates'); $('#upd-video')?.scrollIntoView({ behavior: 'smooth' }); };
+    this.modelUI();
+    this.renderLoras();
+  },
+  modelUI() {
+    const m = $('#vid-model').value;
+    const is5 = m === 'wan22-5b';
+    $('#vid-quality').disabled = is5;
+    $('#vid-fast').disabled = is5;  // Turbo ist immer schnell
+    if (is5) { $('#vid-fast').checked = true; $('#vid-slow').classList.add('hidden'); }
+  },
+
+  setImage(dataURL) {
+    this.src = dataURL;
+    const im = $('#vid-img'); im.src = dataURL; im.classList.remove('hidden');
+    $('#vid-drop .drop-hint').classList.add('hidden');
+  },
+  /* Von außen: Galerie, Ergebnisse („🎬 Video“). */
+  async fromURL(url, show = true) {
+    try { this.setImage(await urlToDataURL(url)); } catch (e) { return toast(e.message, 'err'); }
+    if (show) showTab('video');
+  },
+
+  renderLoras() {
+    const el = $('#vid-loras'); if (!el) return;
+    el.innerHTML = this.loras.length ? this.loras.map((l, i) => `<div class="vid-lora" data-i="${i}">
+        ${l.preview ? `<img src="${l.preview}">` : '<span class="noimg">🎬</span>'}
+        <span class="nm" title="${esc(l.name)}">${esc(l.title || l.name)}${l.pair ? '' : ' <span class="chip" title="Nur eine Datei – wirkt in beiden Modell-Hälften">1 Datei</span>'}</span>
+        <input type="number" min="-1" max="2" step="0.05" value="${l.weight}" title="Stärke">
+        <button title="Entfernen">✕</button></div>`).join('')
+      : '<span class="hint">Keine – optional für bestimmte Bewegungen oder Inhalte (Video-LoRAs aus dem LoRA-Browser → „🎬 Video-LoRAs“).</span>';
+    $$('.vid-lora', el).forEach(r => {
+      const l = this.loras[+r.dataset.i];
+      $('input', r).oninput = e => l.weight = +e.target.value;
+      $('button', r).onclick = () => { this.loras.splice(+r.dataset.i, 1); this.renderLoras(); };
+    });
+  },
+  async pickLora() {
+    const m = $('#vid-model').value;
+    const all = (await api('/api/video/loras').catch(() => [])).filter(l => !m || l.model === m);
+    const body = modal(`<h3>Video-LoRA wählen</h3>
+      ${all.length ? `<div class="vid-pick">${all.map((l, i) => `<button class="vid-pick-i" data-i="${i}">
+        ${l.preview ? `<img src="${l.preview}">` : '<span>🎬</span>'}<b>${esc(l.title)}</b>
+        <span class="hint">${Object.keys(l.files).includes('high') && Object.keys(l.files).includes('low') ? 'High + Low' : '1 Datei'}${l.trainedWords.length ? ' · ' + esc(l.trainedWords.slice(0, 3).join(', ')) : ''}</span></button>`).join('')}</div>`
+        : '<div class="hint">Noch keine Video-LoRAs für dieses Modell installiert.</div>'}
+      <br><button class="btn" id="vp-find">🔍 Video-LoRAs auf Civitai suchen</button>`);
+    $('#vp-find', body).onclick = () => { closeModal(); BR.videoMode(m || 'wan22-14b'); };
+    $$('.vid-pick-i', body).forEach(b => b.onclick = () => {
+      const l = all[+b.dataset.i];
+      if (!this.loras.some(x => x.name === l.name)) {
+        this.loras.push({ name: l.name, title: l.title, preview: l.preview, weight: 1, pair: 'high' in l.files && 'low' in l.files });
+        // Trigger-Wörter der LoRA in den Prompt übernehmen
+        const tw = l.trainedWords.filter(w => w && !$('#vid-prompt').value.includes(w));
+        if (tw.length) $('#vid-prompt').value = [tw.join(', '), $('#vid-prompt').value].filter(Boolean).join(', ');
+      }
+      closeModal(); this.renderLoras();
+    });
+  },
+
+  collect() {
+    return { image: this.src, prompt: $('#vid-prompt').value.trim(), negative: $('#vid-neg').value.trim(),
+      model: $('#vid-model').value, loras: this.loras.map(l => ({ name: l.name, weight: l.weight })),
+      seconds: num('vid-sec'), quality: $('#vid-quality').value, fast: $('#vid-fast').checked,
+      steps: $('#vid-fast').checked ? null : num('vid-steps'), cfg: $('#vid-fast').checked ? null : num('vid-cfg'),
+      seed: parseInt($('#vid-seed').value || '-1'), gif: $('#vid-gif').checked };
+  },
+  async go() {
+    if (!this.src) return toast('Erst ein Startbild wählen.', 'err');
+    if (!$('#vid-model').value) return toast('Erst im Update-Center ein Video-Modell herunterladen.', 'err');
+    const p = this.collect();
+    if (!p.prompt) p.prompt = 'the character moves naturally, subtle motion, anime';
+    try { this.job = (await post('/api/video/generate', p)).job_id; } catch (e) { return toast(e.message, 'err'); }
+    $('#vid-go').disabled = true; $('#vid-stop').disabled = false;
+    $('#vid-msg').textContent = 'In Warteschlange …'; $('#vid-bar').style.width = '0';
+    this.poll();
+  },
+  async poll() {
+    clearTimeout(this.timer);
+    let j;
+    try { j = await api('/api/jobs/' + this.job); } catch { this.timer = setTimeout(() => this.poll(), 2000); return; }
+    $('#vid-msg').textContent = j.message || '';
+    $('#vid-bar').style.width = (j.total ? 100 * j.step / j.total : 0) + '%';
+    if (['fertig', 'fehler', 'abgebrochen'].includes(j.status)) {
+      $('#vid-go').disabled = false; $('#vid-stop').disabled = true;
+      if (j.status === 'fehler') toast(j.error, 'err');
+      if (j.videos?.length) {
+        this.show(j.videos[0]);
+        toast(`Video fertig (${j.videos[0].seconds} s)`, 'ok');
+        if (j.videos[0].gif) toast('GIF gespeichert', 'ok');
+      }
+      this.history();
+      return;
+    }
+    this.timer = setTimeout(() => this.poll(), 1500);
+  },
+  show(v) {
+    this.cur = v;
+    $('#vid-stage').innerHTML = `<video src="${v.url}" controls autoplay loop muted playsinline></video>
+      ${v.gif ? `<div class="hint">GIF: <a href="${v.gif}" download>herunterladen</a></div>` : ''}`;
+    $('#vid-dl').href = v.url;
+    $('#vid-acts').classList.remove('hidden');
+  },
+  async toGif() {
+    if (!this.cur) return;
+    $('#vid-togif').disabled = true; $('#vid-togif').textContent = '🎞 erstelle GIF …';
+    try {
+      const r = await post('/api/video/gif', { path: this.cur.path });
+      this.cur.gif = r.gif; this.show(this.cur);
+      const a = document.createElement('a'); a.href = r.gif; a.download = ''; document.body.appendChild(a); a.click(); a.remove();
+      toast('GIF erstellt', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+    $('#vid-togif').disabled = false; $('#vid-togif').textContent = '🎞 Als GIF';
+  },
+  async history() {
+    const list = await api('/api/video/list').catch(() => []);
+    const el = $('#vid-hist'); if (!el) return;
+    el.innerHTML = list.length ? list.map((v, i) => `<div class="vid-h" data-i="${i}" title="${esc(v.time)}${v.prompt ? ' · ' + esc(v.prompt.slice(0, 80)) : ''}">
+        ${v.thumb ? `<img src="${v.thumb}" loading="lazy">` : ''}<video src="${v.url}" muted loop preload="none"></video><span>▶</span></div>`).join('')
+      : '<span class="hint">Noch keine Videos.</span>';
+    $$('.vid-h', el).forEach(d => {
+      const v = list[+d.dataset.i], vid = $('video', d);
+      d.onmouseenter = () => { vid.play().catch(() => {}); d.classList.add('play'); };
+      d.onmouseleave = () => { vid.pause(); d.classList.remove('play'); };
+      d.onclick = () => this.show(v);
+    });
+  },
+};
+
+/* Update-Center: Video-Modelle einzeln herunterladen / löschen. */
+const VIDUPD = {
+  timer: null,
+  async render() {
+    const el = $('#upd-video-list'); if (!el) return;
+    let s; try { s = await api('/api/video/models'); } catch (e) { el.innerHTML = `<span class="hint">${esc(e.message)}</span>`; return; }
+    const running = s.models.some(m => ['lädt', 'startet'].includes(m.download?.status));
+    el.innerHTML = s.models.map(m => {
+      const d = m.download || {};
+      const busy = ['lädt', 'startet'].includes(d.status);
+      const pct = d.total ? Math.min(100, 100 * d.done / d.total) : 0;
+      let act;
+      if (m.installed) act = `<span class="chip ok">✓ Installiert · ${m.size_gb} GB</span>
+        <button class="btn small" data-use="${m.id}">🎬 Verwenden</button>
+        <button class="btn small danger" data-del="${m.id}">Löschen</button>`;
+      else if (busy) act = `<div class="vm-prog"><div class="progress"><div style="width:${pct}%"></div></div>
+        <span class="hint">${d.status === 'startet' ? 'startet …' : `${(d.done / 1e9).toFixed(1)} / ${(d.total / 1e9).toFixed(1)} GB · ${(d.speed / 1e6).toFixed(0)} MB/s · ${esc(d.file || '')}`}</span>
+        <button class="btn small" data-cancel="${m.id}">Abbrechen</button></div>`;
+      else act = `<button class="btn primary small" data-dl="${m.id}">⬇ Herunterladen (ca. ${m.need_gb} GB)</button>
+        ${d.status === 'fehler' ? `<div class="hint err">Fehler: ${esc(d.error || '')} – erneut starten setzt fort.</div>` : ''}
+        ${d.status === 'abgebrochen' ? '<span class="hint">abgebrochen – erneut starten setzt fort</span>' : ''}`;
+      return `<div class="vm"><div><b>${esc(m.name)}</b><div class="hint">${esc(m.desc)}</div></div><div class="vm-act">${act}</div></div>`;
+    }).join('') + `<div class="hint" style="margin-top:6px">Gespeichert in <code>models/video</code>. Der Text-Encoder (11 GB) wird von beiden Modellen geteilt und nur einmal geladen. Video-LoRAs: LoRA-Browser → „🎬 Video-LoRAs“.</div>`;
+    $$('[data-dl]', el).forEach(b => b.onclick = async () => {
+      const m = s.models.find(x => x.id === b.dataset.dl);
+      if (!await ask(`${m.name} herunterladen? Das sind ca. ${m.need_gb} GB.`, { ok: 'Herunterladen' })) return;
+      await post(`/api/video/models/${m.id}/download`, {}); this.render();
+    });
+    $$('[data-cancel]', el).forEach(b => b.onclick = async () => { await post(`/api/video/models/${b.dataset.cancel}/cancel`, {}); this.render(); });
+    $$('[data-del]', el).forEach(b => b.onclick = async () => {
+      const m = s.models.find(x => x.id === b.dataset.del);
+      if (!await ask(`${m.name} löschen? (${m.size_gb} GB werden frei)`, { ok: 'Löschen', danger: true })) return;
+      await del('/api/video/models/' + m.id); this.render(); VID.refresh();
+    });
+    $$('[data-use]', el).forEach(b => b.onclick = () => { showTab('video'); $('#vid-model').value = b.dataset.use; VID.modelUI(); });
+    clearTimeout(this.timer);
+    if (running) this.timer = setTimeout(() => { this.render(); }, 2000);
+    else if (this._wasRunning) VID.refresh();
+    this._wasRunning = running;
+  },
+};
+
+/* „🎬 Video“ an Ergebnissen und in der Galerie: Bild als Startbild übernehmen. */
+function toVideo(url) { VID.fromURL(url); }
+
+function vidBoot() {
+  if (!$('#tab-video') || VID._booted) return;
+  VID._booted = true;
+  VID.init();
+  // Update-Center: Video-Modelle aktualisieren, sobald der Bereich geöffnet wird
+  $$('#nav button').forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.tab === 'updates') VIDUPD.render();
+    if (b.dataset.tab === 'video') { VID.refresh(); VID.history(); }
+  }));
+  if (location.hash === '#updates') VIDUPD.render();
+}
+document.addEventListener('DOMContentLoaded', vidBoot);
+if (document.readyState !== 'loading') vidBoot();

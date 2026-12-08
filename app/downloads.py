@@ -39,7 +39,11 @@ def clear_finished():
 
 
 def start(url: str, filename: str, kind: str, meta: dict | None = None) -> str:
-    dest_dir = LORA_DIR if kind == "lora" else CHECKPOINT_DIR
+    if kind == "video_lora":
+        from .video import VIDEO_LORA_DIR
+        dest_dir = VIDEO_LORA_DIR
+    else:
+        dest_dir = LORA_DIR if kind == "lora" else CHECKPOINT_DIR
     filename = _safe_name(filename)
     dl_id = uuid.uuid4().hex[:10]
     with _lock:
@@ -84,6 +88,8 @@ def _run(dl_id: str, url: str, dest: Path, kind: str, meta: dict):
         if kind == "lora":
             _update(dl_id, status="analysiere", done=done, total=max(total, done), speed=0)
             _write_lora_meta(dest, meta)
+        elif kind == "video_lora":
+            _write_lora_meta(dest, meta, analyze=False)
         _update(dl_id, status="fertig", done=done, total=max(total, done), speed=0)
     except InterruptedError:
         part.unlink(missing_ok=True)
@@ -154,17 +160,27 @@ def _stream(dl_id: str, url: str, headers: dict, part: Path, done: int, total: i
         return done, total
 
 
-def _write_lora_meta(dest: Path, meta: dict):
+def _still(url: str) -> str:
+    """Civitai-Video-Vorschau → Standbild (das Bild-CDN liefert mit anim=false ein JPEG des ersten Bildes)."""
+    if re.search(r"\.(mp4|webm|mov)(\?|$)", url, re.I):
+        url = re.sub(r"/(width=\d+)/", r"/anim=false,\1/", url) if "/width=" in url else url
+        url = re.sub(r"\.(mp4|webm|mov)(\?|$)", r".jpeg\2", url, flags=re.I)
+    return url
+
+
+def _write_lora_meta(dest: Path, meta: dict, analyze: bool = True):
     stem = dest.with_suffix("")
     preview = meta.get("preview")
     if preview:
         try:
-            r = requests.get(preview, timeout=30, headers={"User-Agent": "WAI-Studio/1.0"})
+            r = requests.get(_still(preview), timeout=30, headers={"User-Agent": "WAI-Studio/1.0"})
             if r.ok and r.headers.get("content-type", "").startswith("image"):
                 Path(str(stem) + ".preview.jpg").write_bytes(r.content)
         except Exception:
             pass
     Path(str(stem) + ".civitai.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    if not analyze:
+        return
     try:  # Aktivierungs-Prompt gleich mit ermitteln
         from . import lora_info
         lora_info.analyze(dest, refresh=True)

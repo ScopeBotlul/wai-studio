@@ -17,3 +17,7 @@ pywebview
 sentencepiece
 sacremoses
 ultralytics
+gguf
+ftfy
+imageio
+imageio-ffmpeg

@@ -1,9 +1,11 @@
 {
-  "version": "1.1.6",
+  "version": "1.2.0",
   "name": "WAI Studio",
   "changes": [
-    "Einstellungen → Fehlersuche: „Konsole anzeigen“ blendet ein Konsolenfenster mit allen Meldungen ein und aus – sofort, ohne Neustart, und bleibt für den nächsten Start gespeichert",
-    "Die Konsole zeigt beim Öffnen auch die letzten Meldungen davor; ihr Schließen-Kreuz ist entfernt (es würde das Programm beenden)",
-    "„📄 Log-Datei öffnen“ in den Einstellungen; alle Meldungen landen immer auch in logs/wai.log"
+    "Neu: Bild → Video mit Wan 2.2 – aus einem Bild wird ein kurzer animierter Clip (2–10 Sek.), auf Wunsch auch als GIF",
+    "Update-Center: Video-Modelle selbst wählen – Wan 2.2 14B (beste Qualität, ca. 33 GB) und/oder 5B (kleiner, schneller)",
+    "Schnellmodus mit Lightning-LoRA: 4 Schritte, ein 5-Sekunden-Clip dauert auf einer RTX 4080 rund 4–5 Minuten",
+    "LoRA-Browser: neuer Modus „🎬 Video-LoRAs“ – High/Low-Paare werden zusammen geladen und automatisch richtig zugeordnet",
+    "„🎬 Video“-Knopf bei Ergebnissen und in der Galerie schickt ein Bild direkt in den Video-Bereich"
   ]
 }

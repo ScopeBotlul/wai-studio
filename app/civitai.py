@@ -94,6 +94,9 @@ def normalize_model(m: dict, bases: list[str], installed: set[int], show_nsfw: b
         if not files:
             continue
         f = next((f for f in files if f.get("primary")), files[0])
+        # Video-LoRAs (Wan 2.2 14B) bestehen oft aus zwei Dateien (High/Low Noise) in einer Version
+        all_files = [{"name": x["name"], "sizeKB": x.get("sizeKB", 0), "downloadUrl": x.get("downloadUrl")}
+                     for x in files if x.get("type", "Model") == "Model"]
         imgs = [_norm_image(i) for i in v.get("images", [])]
         if not show_nsfw:
             imgs = [i for i in imgs if (i["nsfwLevel"] or 1) <= 1]
@@ -104,6 +107,8 @@ def normalize_model(m: dict, bases: list[str], installed: set[int], show_nsfw: b
             "trainedWords": v.get("trainedWords") or [],
             "file": {"name": f["name"], "sizeKB": f.get("sizeKB", 0),
                      "downloadUrl": f.get("downloadUrl") or v.get("downloadUrl")},
+            "files": all_files or [{"name": f["name"], "sizeKB": f.get("sizeKB", 0),
+                                    "downloadUrl": f.get("downloadUrl") or v.get("downloadUrl")}],
             "images": imgs,
             "installed": v["id"] in installed,
             "description": v.get("description") or "",
@@ -123,10 +128,19 @@ def normalize_model(m: dict, bases: list[str], installed: set[int], show_nsfw: b
     }
 
 
+def video_bases(model: str = "") -> list[str]:
+    from .video import MODELS
+    if model in MODELS:
+        return MODELS[model]["civitai_bases"]
+    return [b for m in MODELS.values() for b in m["civitai_bases"]]
+
+
 def search_loras(query: str = "", sort: str = "Most Downloaded", period: str = "AllTime",
-                 cursor: str | None = None, limit: int = 24, tag: str = "", username: str = "") -> dict:
+                 cursor: str | None = None, limit: int = 24, tag: str = "", username: str = "",
+                 video: str = "") -> dict:
     cfg = load_config()
-    bases = compatible_bases(cfg.get("include_noobai", False))
+    # video: "" = Bild-LoRAs (WAI/SDXL); "all"/Modell-ID = Video-LoRAs (Wan 2.2)
+    bases = video_bases("" if video == "all" else video) if video else compatible_bases(cfg.get("include_noobai", False))
     show_nsfw = bool(cfg.get("show_nsfw"))
     params: list[tuple[str, str]] = [("limit", str(limit)), ("sort", sort), ("period", period),
                                      ("nsfw", "true" if show_nsfw else "false")]
@@ -141,7 +155,11 @@ def search_loras(query: str = "", sort: str = "Most Downloaded", period: str = "
     if cursor:
         params.append(("cursor", cursor))
     data = _get("models", params=params, cfg=cfg)
-    installed = installed_version_ids()
+    if video:
+        from .video import installed_version_ids as video_installed
+        installed = video_installed()
+    else:
+        installed = installed_version_ids()
     items = [n for n in (normalize_model(m, bases, installed, show_nsfw) for m in data.get("items", [])) if n]
     return {"items": items, "nextCursor": (data.get("metadata") or {}).get("nextCursor"),
             "bases": bases, "blur": bool(cfg.get("blur_nsfw", True))}
