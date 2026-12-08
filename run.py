@@ -19,7 +19,22 @@ import webbrowser
 import uvicorn
 
 
+ICON = Path(__file__).resolve().parent / "web" / "icon.ico"
+
+
+def _app_id():
+    """Eigene App-Kennung für Windows: Die Taskleiste zeigt dann das WAI-Icon statt des Python-Icons
+    und gruppiert das Fenster nicht mit anderen Python-Programmen."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("WAIStudio.App")
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def main():
+    _app_id()
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=7860)
     ap.add_argument("--host", default="127.0.0.1")
@@ -50,7 +65,7 @@ def main():
         threading.Thread(target=server.run, daemon=True).start()
         time.sleep(2)
         webview.create_window("WAI Studio", url, width=1500, height=950)
-        webview.start()
+        webview.start(icon=str(ICON))
         # Fenster zu → Programm sofort ganz beenden (Webserver, Generierung, Grafikspeicher). Ein normales
         # Python-Ende kann an GPU-Bibliotheken hängen bleiben – ohne Konsole liefe dann unsichtbar ein Prozess weiter.
         print(f"Fenster geschlossen – beende WAI Studio ({time.strftime('%H:%M:%S')})")

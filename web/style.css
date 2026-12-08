@@ -14,7 +14,8 @@ code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; }
 /* Layout */
 .topbar { position: fixed; top: 0; left: 0; right: 0; height: 48px; display: flex; align-items: center; gap: 20px;
   padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); z-index: 10; }
-.brand { font-weight: 800; font-size: 18px; letter-spacing: .5px; width: 190px; }
+.brand { font-weight: 800; font-size: 18px; letter-spacing: .5px; width: 190px; display: flex; align-items: center; gap: 4px; }
+.brand img { width: 26px; height: 26px; margin-right: 6px; }
 .brand span { background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; color: transparent; }
 .status { display: flex; gap: 8px; flex-wrap: wrap; }
 .pill { background: var(--panel2); border: 1px solid var(--line); border-radius: 20px; padding: 3px 10px; font-size: 12px; color: var(--muted); }

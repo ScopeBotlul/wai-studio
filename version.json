@@ -1,9 +1,8 @@
 {
-  "version": "1.2.2",
+  "version": "1.2.3",
   "name": "WAI Studio",
   "changes": [
-    "Video-LoRAs mit mehreren Aktivierungswörtern (je Szene eins, z. B. DR34ML4Y): Wörter erscheinen als Chips unter der LoRA – anklicken fügt das Wort in den Prompt ein, nochmal klicken nimmt es heraus",
-    "Ein einzelnes Aktivierungswort kommt weiter automatisch in den Prompt",
-    "Vorschaubilder von Video-LoRAs werden jetzt richtig geladen (Civitai lieferte statt des Standbilds das ganze Video); fehlende Vorschauen werden nachgeladen"
+    "Eigenes Programm-Icon: in der Windows-Taskleiste, oben links im Fenster und neben dem Schriftzug WAI Studio",
+    "Die Taskleiste zeigt WAI Studio als eigenes Programm statt als Python (nicht mehr mit anderen Python-Programmen gruppiert)"
   ]
 }
