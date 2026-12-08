@@ -43,6 +43,7 @@ const VID = {
       <div class="progress"><div id="vid-bar"></div></div>
       <div class="vid-stage" id="vid-stage"><div class="hint">Hier erscheint dein Video.<br>Ein 5-Sekunden-Clip dauert mit dem 14B-Modell im Schnellmodus etwa 2–5 Minuten; das erste Mal länger (Modell laden).</div></div>
       <div class="row wrap hidden" id="vid-acts">
+        <button class="btn small" id="vid-full" title="Vollbild">⛶ Vollbild</button>
         <a class="btn small" id="vid-dl" download>⬇ MP4</a>
         <button class="btn small" id="vid-togif">🎞 Als GIF</button>
         <button class="btn small" id="vid-again" title="Gleiche Einstellungen, neuer Seed">↻ Nochmal</button>
@@ -215,6 +216,12 @@ const VID = {
     $('#vid-stage').innerHTML = `<video src="${v.url}" controls autoplay loop muted playsinline></video>
       ${v.gif ? `<div class="hint">GIF: <a href="${v.gif}" download>herunterladen</a></div>` : ''}`;
     $('#vid-dl').href = v.url;
+    $('#vid-full').onclick = () => {  // Vollbild; ← → blättert durch die letzten Videos
+      let list = this.list || [], i = list.findIndex(x => x.url === v.url);
+      if (i < 0) { list = [v]; i = 0; }
+      $('#vid-stage video')?.pause();
+      FS.open(list.map(x => ({ url: x.url, video: true })), i);
+    };
     $('#vid-acts').classList.remove('hidden');
   },
   async toGif() {
@@ -234,6 +241,7 @@ const VID = {
     el.innerHTML = list.length ? list.map((v, i) => `<div class="vid-h" data-i="${i}" title="${esc(v.time)}${v.prompt ? ' · ' + esc(v.prompt.slice(0, 80)) : ''}">
         ${v.thumb ? `<img src="${v.thumb}" loading="lazy">` : ''}<video src="${v.url}" muted loop preload="none"></video><span>▶</span></div>`).join('')
       : '<span class="hint">Noch keine Videos.</span>';
+    this.list = list;
     $$('.vid-h', el).forEach(d => {
       const v = list[+d.dataset.i], vid = $('video', d);
       d.onmouseenter = () => { vid.play().catch(() => {}); d.classList.add('play'); };

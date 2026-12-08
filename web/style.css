@@ -576,3 +576,27 @@ details.older > summary { font-weight: 400; font-size: 12px; color: var(--accent
 .vid-tw { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px 2px 54px; }
 .vid-tw .chip { cursor: pointer; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 12px; padding: 2px 8px; }
 .vid-tw .chip.on { background: var(--accent, #8b5cf6); color: #fff; border-color: transparent; }
+
+/* Vollbild-Ansicht (1.2.5) */
+.fs { position: fixed; inset: 0; z-index: 9000; background: #000; user-select: none; }
+.fs.hidden { display: none; }
+.fs-stage { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; }
+.fs-stage img, .fs-stage video { max-width: 100vw; max-height: 100vh; object-fit: contain; transform-origin: center; }
+.fs-stage img { transition: transform .06s linear; }
+.fs-btn { all: unset; cursor: pointer; position: absolute; display: grid; place-items: center; color: #fff;
+  background: rgba(20, 22, 30, .55); border-radius: 10px; transition: opacity .25s, background .15s; }
+.fs-btn:hover { background: var(--accent); }
+.fs-x { top: 16px; right: 16px; width: 42px; height: 42px; font-size: 20px; }
+.fs-nav { top: 50%; transform: translateY(-50%); width: 52px; height: 88px; font-size: 40px; }
+.fs-nav.l { left: 16px; } .fs-nav.r { right: 16px; }
+.fs-nav.hidden { display: none; }
+.fs-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 16px; align-items: center;
+  padding: 6px 14px; border-radius: 10px; background: rgba(20, 22, 30, .55); color: #ddd; font-size: 12px; white-space: nowrap; transition: opacity .25s; }
+.fs-bar span:empty { display: none; }
+.fs-keys { color: #999; }
+.fs.calm .fs-btn, .fs.calm .fs-bar { opacity: 0; }
+.fs.calm { cursor: none; }
+.gv-img img { cursor: zoom-in; }
+.gv-full { all: unset; cursor: pointer; position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; display: grid; place-items: center;
+  border-radius: 8px; background: rgba(15, 17, 23, .7); color: #fff; font-size: 17px; opacity: .75; }
+.gv-full:hover { opacity: 1; background: var(--accent); }

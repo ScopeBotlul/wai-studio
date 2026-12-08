@@ -1034,6 +1034,26 @@ def video_generate(body: dict):
     return {"job_id": ENGINE.submit(params)}
 
 
+_fullscreen = {"on": False}
+
+
+@app.post("/api/window/fullscreen")
+def window_fullscreen(body: dict):
+    """Vollbild-Ansicht: App-Fenster randlos über den ganzen Bildschirm (nur im eigenen Fenster, nicht im Browser)."""
+    try:
+        import webview
+        win = webview.windows[0] if webview.windows else None
+    except Exception:  # noqa: BLE001
+        win = None
+    if win is None:
+        return {"native": False}
+    on = bool(body.get("on"))
+    if on != _fullscreen["on"]:
+        win.toggle_fullscreen()
+        _fullscreen["on"] = on
+    return {"native": True}
+
+
 @app.get("/api/video/list")
 def video_list():
     return video_mod.list_videos()

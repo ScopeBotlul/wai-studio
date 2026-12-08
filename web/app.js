@@ -748,7 +748,10 @@ function showResult(id, r) {
   if (!r) return;
   OUT[id].sel = r;
   $('#' + id + '-main').innerHTML = `<img src="${r.url}" title="Klicken für Vollbild">`;
-  $('#' + id + '-main img').onclick = () => window.open(r.url, '_blank');
+  $('#' + id + '-main img').onclick = () => {  // Vollbild über alle Ergebnisse dieser Sitzung
+    const h = OUT[id].history, i = Math.max(0, h.indexOf(r));
+    FS.open(h.map(x => ({ url: x.url })), i, { onClose: j => { if (j !== i && h[j]) showResult(id, h[j]); } });
+  };
   $$('#' + id + '-thumbs img').forEach(t => t.classList.toggle('sel', OUT[id].history[+t.dataset.i] === r));
   $('#' + id + '-msg').textContent = `Seed ${r.seed} · ${r.width}×${r.height}`;
   $('#' + id + '-actions').innerHTML = `
@@ -1845,7 +1848,8 @@ const GAL = {
       P.steps && `${P.steps} Schritte`, P.cfg && `CFG ${P.cfg}`, P.hires && `Hires ×${P.hires.scale}`, P.facefix?.on && 'Gesichts-Fix',
       P.regions?.length && `${P.regions.length} Bereiche`].filter(Boolean) : [];
     const model = name(P?.checkpoint);
-    const body = modal(`<div class="gal-view"><div class="gv-img"><img src="${it.url}">
+    const body = modal(`<div class="gal-view"><div class="gv-img"><img src="${it.url}" title="Klicken für Vollbild">
+        <button class="gv-full" data-a="full" title="Vollbild (Klick aufs Bild)">⛶</button>
         ${this.cur > 0 ? '<button class="gv-nav l" data-a="prev" title="Vorheriges (←)">‹</button>' : ''}
         ${this.cur < this.total - 1 ? '<button class="gv-nav r" data-a="next" title="Nächstes (→)">›</button>' : ''}</div>
       <div class="gv-side"><h3>${esc(it.time)} <button class="gstar big ${it.fav ? 'on' : ''}" data-a="fav" title="Favorit (F)">★</button>
@@ -1876,7 +1880,8 @@ const GAL = {
             <button class="btn small" data-a="reveal" title="Datei im Explorer zeigen">📂 Im Ordner</button>
             <button class="btn small danger" data-a="del" title="Löschen (Entf)">Löschen</button></div>
         </div>
-        <div class="hint gv-keys">← → blättern · F Favorit · Entf löschen · Esc schließen</div></div></div>`);
+        <div class="hint gv-keys">← → blättern · Klick aufs Bild Vollbild · F Favorit · Entf löschen · Esc schließen</div></div></div>`);
+    $('.gv-img img', body).onclick = () => this.full();
     const cp = $('[data-copy]', body);
     if (cp) cp.onclick = async () => {
       try { await navigator.clipboard.writeText(P.prompt || ''); toast('Prompt kopiert', 'ok'); }
@@ -1885,6 +1890,7 @@ const GAL = {
     $$('[data-a]', body).forEach(b => b.onclick = async () => {
       const a = b.dataset.a;
       if (a === 'prev' || a === 'next') return this.step(a === 'next' ? 1 : -1);
+      if (a === 'full') return this.full();
       if (a === 'fav') { await this.favorite([it.path], !it.fav); b.classList.toggle('on', it.fav); return; }
       if (a === 'ref') return RefCrop.open(it.url, 'cm');
       if (a === 'reveal') return post('/api/gallery/reveal', { path: it.path }).catch(e => toast(e.message, 'err'));
@@ -1920,6 +1926,11 @@ const GAL = {
         toast('Jetzt das zweite Bild anklicken');
       } else await I2I.fromURL(it.url, a, p);
     });
+  },
+  /* Vollbild über alle geladenen Bilder; beim Schließen zeigt die Detailansicht das zuletzt gesehene */
+  full() {
+    const start = this.cur;
+    FS.open(this.items.map(x => ({ url: x.url })), start, { onClose: i => { if (i !== start && this.items[i]) this.view(this.items[i]); } });
   },
   async compare(a, b) {
     if (!a || !b) return;

@@ -1,9 +1,10 @@
 {
-  "version": "1.2.4",
+  "version": "1.2.5",
   "name": "WAI Studio",
   "changes": [
-    "WAI Studio lässt sich nicht mehr doppelt starten: Läuft es schon, kommt eine Meldung und das vorhandene Fenster wird nach vorne geholt",
-    "Direkt nach dem Schließen neu gestartet: Der Start wartet kurz, bis das alte Programm beendet ist",
-    "Ist der Port noch belegt (Programm wird noch beendet oder ein anderes Programm nutzt ihn), kommt nach 10 Sekunden eine Meldung mit „Wiederholen“ statt eines stillen Abbruchs"
+    "Neue Vollbild-Ansicht: Klick aufs Bild in der Galerie-Detailansicht oder auf ein Ergebnis, „⛶ Vollbild“ bei Videos",
+    "Füllt den ganzen Bildschirm (das Fenster wird randlos), Bedienelemente blenden sich nach kurzer Zeit aus",
+    "← → blättern, Mausrad bzw. + − zoomen (zum Mauszeiger hin), Doppelklick 1:1, Ziehen verschiebt, Esc schließt",
+    "Nach dem Schließen zeigt die Galerie bzw. das Ergebnis das zuletzt angesehene Bild"
   ]
 }
