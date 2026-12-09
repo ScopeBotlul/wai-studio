@@ -16,6 +16,10 @@ import threading
 import time
 import webbrowser
 
+# transformers druckt bei jedem LoRA-Laden riesige "LOAD REPORT"-Tabellen und Ladebalken – nur Fehler ins Protokoll
+os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
+os.environ.setdefault("DIFFUSERS_VERBOSITY", "error")
+
 import uvicorn
 
 

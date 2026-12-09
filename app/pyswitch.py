@@ -76,16 +76,54 @@ def find_python() -> tuple[str, tuple] | None:
     return None
 
 
+_proc: subprocess.Popen | None = None
+
+
 def _run(cmd: list[str], **kw) -> int:
     """Befehl ausführen und Ausgabe ins Protokoll streamen."""
+    global _proc
     _log("> " + " ".join(cmd))
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                             cwd=ROOT, creationflags=NOWIN, env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}, **kw)
-    for line in proc.stdout:
-        line = line.rstrip()
-        if line and not line.startswith(("   ━", "     ━")):  # Fortschrittsbalken von pip weglassen
-            _log(line)
-    return proc.wait()
+    _proc = proc
+    try:
+        for line in proc.stdout:
+            line = line.rstrip()
+            if line and not line.startswith(("   ━", "     ━")):  # Fortschrittsbalken von pip weglassen
+                _log(line)
+        return proc.wait()
+    finally:
+        _proc = None
+
+
+def _kill_leftovers():
+    """Prozesse beenden, die noch aus .venv-new laufen – z. B. ein pip aus einem früheren Lauf, der beim Neustart
+    von WAI Studio verwaist weiterlief und jetzt Dateien sperrt (WinError 32)."""
+    if os.name != "nt" or not NEW.exists():
+        return
+    pat = str(NEW).replace("'", "''") + "\\*"
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              f"Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -like '{pat}' }} "
+                              "| ForEach-Object { $_.ProcessId }"],
+                             capture_output=True, text=True, timeout=60, creationflags=NOWIN)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    pids = [p.strip() for p in out.stdout.split() if p.strip().isdigit() and int(p) != os.getpid()]
+    if not pids:
+        return
+    _log(f"Beende {len(pids)} hängengebliebene(n) Installationsprozess(e) aus einem früheren Lauf …")
+    for pid in pids:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", pid], capture_output=True, creationflags=NOWIN)
+    import time
+    time.sleep(2)  # Windows gibt die Dateisperren erst kurz danach frei
+
+
+def stop():
+    """Laufende Installation abbrechen (vor einem Neustart von WAI Studio)."""
+    p = _proc
+    if p and p.poll() is None:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, creationflags=NOWIN)
 
 
 def _install_python() -> tuple[str, tuple]:
@@ -131,6 +169,7 @@ def _work():
             _log(f"Installiert: Python {'.'.join(map(str, found[1]))} ({found[0]})")
         base = found[0]
         _state["step"] = "venv"
+        _kill_leftovers()
         py = NEW / "Scripts" / "python.exe"
         if py.exists() and _run([str(py), "-c", "import sys"]) != 0:  # abgebrochener Rest → neu anlegen
             shutil.rmtree(NEW, ignore_errors=True)

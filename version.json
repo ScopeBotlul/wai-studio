@@ -1,8 +1,11 @@
 {
-  "version": "1.3.2",
+  "version": "1.3.3",
   "name": "WAI Studio",
   "changes": [
-    "Python-Wechsel: Protokoll bleibt in seinem Kasten (scrollbar) statt über die Seite zu laufen",
-    "Python-Wechsel: Umlaute im Protokoll richtig, keine Fortschrittsbalken-Zeilen mehr"
+    "Python-Wechsel: Ein Update oder Neustart während der Installation hinterlässt keinen hängenden pip mehr (der sperrte Dateien, WinError 32)",
+    "Python-Wechsel: Hängengebliebene Installationsprozesse aus einem früheren Lauf werden vor dem Weitermachen beendet",
+    "Update ist gesperrt, solange der Python-Wechsel läuft",
+    "LoRA-Info: Absturz bei LoRAs mit leeren Trainings-Tags behoben",
+    "Protokoll: Keine riesigen transformers-Ladeberichte mehr bei jedem LoRA"
   ]
 }

@@ -216,6 +216,8 @@ def kohya_analysis(p: Path) -> dict | None:
         if not tags:
             continue
         tags = {norm(t): c for t, c in tags.items() if norm(t)}
+        if not tags:  # nur leere/ungültige Tags in diesem Ordner
+            continue
         n = max(tags.values())
         dirs.append((re.sub(r"^\d+_", "", d).replace("_", " ").strip() or d, n, tags))
     if not dirs:

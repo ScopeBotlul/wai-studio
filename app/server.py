@@ -994,6 +994,9 @@ def upd_app():
 
 @app.post("/api/updates/app/install")
 def upd_app_install():
+    if pyswitch.state()["running"]:
+        raise HTTPException(400, "Der Python-Wechsel läuft gerade – bitte erst danach updaten "
+                                 "(ein Neustart würde die Installation abbrechen).")
     try:
         return selfupdate.install()
     except RuntimeError as e:
@@ -1007,6 +1010,7 @@ def upd_app_state():
 
 @app.post("/api/restart")
 def restart_app():
+    pyswitch.stop()  # sonst läuft pip verwaist weiter und sperrt Dateien in .venv-new
     selfupdate.restart()
     return {"ok": True}
 
