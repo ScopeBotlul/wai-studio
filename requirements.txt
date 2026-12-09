@@ -1,5 +1,5 @@
 # torch wird von install.bat passend zur CUDA-Version installiert
-diffusers>=0.32
+diffusers>=0.43
 transformers>=4.44
 accelerate>=0.33
 peft>=0.12
@@ -17,7 +17,7 @@ pywebview
 sentencepiece
 sacremoses
 ultralytics
-gguf
+gguf>=0.10
 ftfy
 imageio
 imageio-ffmpeg

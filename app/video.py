@@ -127,6 +127,59 @@ def disk_size(mid: str) -> int:
     return sum(p.stat().st_size for p in d.rglob("*") if p.is_file()) if d.exists() else 0
 
 
+# ---------------------------------------------------------------- Python-Pakete
+# Mindestversionen, mit denen Wan 2.2 getestet ist. Ältere Installationen haben z. B. diffusers 0.32 – das kennt
+# Wan 2.2 (zwei Modellhälften, GGUF) noch nicht. Das Selbst-Update installiert nur Fehlendes, deshalb hier prüfen.
+DEPS = [("diffusers", "0.43"), ("gguf", "0.10"), ("ftfy", None), ("imageio", None), ("imageio-ffmpeg", None)]
+_fix = {"running": False, "done": False, "ok": None, "log": ""}
+
+
+def _ver(s: str) -> tuple:
+    import re
+    return tuple(int(x) for x in re.findall(r"\d+", s.split("+")[0])[:3])
+
+
+def deps() -> list[str]:
+    """Probleme mit den für Videos nötigen Paketen (leer = alles in Ordnung)."""
+    from importlib import metadata
+    out = []
+    for name, need in DEPS:
+        try:
+            have = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            out.append(f"{name} fehlt")
+            continue
+        if need and _ver(have) < _ver(need):
+            out.append(f"{name} {have} ist zu alt (nötig: {need} oder neuer)")
+    return out
+
+
+def fix_deps() -> dict:
+    """Fehlende/alte Pakete im Hintergrund per pip installieren. Danach ist ein Neustart nötig."""
+    if _fix["running"]:
+        return dict(_fix)
+    import subprocess
+    import sys
+
+    def work():
+        args = [f"{n}>={v}" if v else n for n, v in DEPS]
+        _fix.update(running=True, done=False, ok=None, log="Installiere " + ", ".join(args) + " …")
+        print("[Video] pip install -U", *args)
+        try:
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "-U", *args], capture_output=True, text=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            ok = r.returncode == 0
+            _fix.update(ok=ok, log=("Fertig – bitte WAI Studio neu starten." if ok else
+                                    "Installation fehlgeschlagen:\n" + (r.stdout[-1200:] + r.stderr[-1500:]).strip()))
+            print("[Video] pip:", "ok" if ok else r.stderr[-2000:])
+        except Exception as e:  # noqa: BLE001
+            _fix.update(ok=False, log=f"Installation fehlgeschlagen: {e}")
+        finally:
+            _fix.update(running=False, done=True)
+    threading.Thread(target=work, daemon=True).start()
+    return {**_fix, "running": True}
+
+
 def status() -> dict:
     out = []
     for mid, spec in MODELS.items():
@@ -136,7 +189,7 @@ def status() -> dict:
                     "need_gb": round(spec["size_gb"] + (0 if common_ok else COMMON_GB), 1),
                     "size_gb": round(disk_size(mid) / 1e9, 1), "download": {k: v for k, v in d.items() if k != "cancel"}})
     common = VIDEO_DIR / COMMON["dir"]
-    return {"models": out, "common_gb": round(sum(p.stat().st_size for p in common.rglob("*") if p.is_file()) / 1e9, 1)
+    return {"deps": deps(), "fix": dict(_fix), "models": out, "common_gb": round(sum(p.stat().st_size for p in common.rglob("*") if p.is_file()) / 1e9, 1)
             if common.exists() else 0, "loras": list_loras()}
 
 
@@ -462,6 +515,12 @@ def _size_for(img: Image.Image, spec: dict) -> tuple[int, int]:
 
 def run(engine, job: dict, p: dict):
     """Video-Job (aus dem Engine-Worker): Bild-Modell entladen, Video erzeugen, als MP4 (+ optional GIF) speichern."""
+    bad = deps()
+    if _fix["done"] and _fix["ok"]:
+        raise RuntimeError("Die Video-Pakete wurden gerade aktualisiert – bitte WAI Studio einmal neu starten.")
+    if bad:
+        raise RuntimeError("Für Videos fehlen Python-Pakete oder sind zu alt: " + "; ".join(bad)
+                           + ". Im Bereich „Bild → Video“ auf „Pakete installieren“ klicken und danach neu starten.")
     import torch
     from .engine import MAX_SEED, decode_image
     mid = p.get("model") or "wan22-14b"

@@ -1034,6 +1034,11 @@ def video_generate(body: dict):
     return {"job_id": ENGINE.submit(params)}
 
 
+@app.post("/api/video/deps/fix")
+def video_deps_fix():
+    return video_mod.fix_deps()
+
+
 _fullscreen = {"on": False}
 
 

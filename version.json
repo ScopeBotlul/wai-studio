@@ -1,10 +1,9 @@
 {
-  "version": "1.2.5",
+  "version": "1.2.6",
   "name": "WAI Studio",
   "changes": [
-    "Neue Vollbild-Ansicht: Klick aufs Bild in der Galerie-Detailansicht oder auf ein Ergebnis, „⛶ Vollbild“ bei Videos",
-    "Füllt den ganzen Bildschirm (das Fenster wird randlos), Bedienelemente blenden sich nach kurzer Zeit aus",
-    "← → blättern, Mausrad bzw. + − zoomen (zum Mauszeiger hin), Doppelklick 1:1, Ziehen verschiebt, Esc schließt",
-    "Nach dem Schließen zeigt die Galerie bzw. das Ergebnis das zuletzt angesehene Bild"
+    "Bild → Video bei älteren Installationen repariert: Das Update bringt jetzt diffusers 0.43 oder neuer mit (vorher reichte 0.32, das Wan 2.2 noch nicht kennt)",
+    "Fehlen Pakete für Videos oder sind sie zu alt, zeigt der Video-Bereich und das Update-Center einen Hinweis mit Knopf „Pakete installieren“",
+    "Video-Aufträge brechen in diesem Fall mit einer verständlichen Meldung ab statt mit einem technischen Fehler"
   ]
 }

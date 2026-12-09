@@ -13,6 +13,7 @@ const VID = {
         <input type="file" id="vid-file" accept="image/*" hidden>
       </div>
     </div>
+    <div class="card hidden" id="vid-deps"></div>
     <div class="card" id="vid-nomodel"></div>
     <div class="card" id="vid-form">
       <label>Modell <select id="vid-model"></select></label>
@@ -107,6 +108,8 @@ const VID = {
       <div class="hint" style="margin:6px 0 10px">Im Update-Center unter „Video-Modelle“ auswählen und herunterladen (14B: beste Qualität, ca. 32 GB · 5B Turbo: schnell, ca. 20 GB).</div>
       <button class="btn primary" id="vid-goupd">Zum Update-Center</button>`;
     if ($('#vid-goupd')) $('#vid-goupd').onclick = () => { showTab('updates'); $('#upd-video')?.scrollIntoView({ behavior: 'smooth' }); };
+    const dp = $('#vid-deps');
+    if (dp) { dp.innerHTML = VIDDEPS.html(this.status); dp.classList.toggle('hidden', !dp.innerHTML); VIDDEPS.bind(dp, this.status); }
     this.modelUI();
     this.renderLoras();
   },
@@ -252,13 +255,36 @@ const VID = {
 };
 
 /* Update-Center: Video-Modelle einzeln herunterladen / löschen. */
+/* Hinweis, wenn Python-Pakete für Videos fehlen oder zu alt sind – mit Knopf zum Nachinstallieren. */
+const VIDDEPS = {
+  html(s) {
+    const f = s.fix || {};
+    if (f.done && f.ok) return `<div class="vid-deps ok"><b>✓ Video-Pakete installiert.</b> Bitte WAI Studio einmal schließen und neu starten.</div>`;
+    if (!s.deps?.length && !f.running) return '';
+    return `<div class="vid-deps"><b>⚠ Für Videos fehlen Python-Pakete oder sind zu alt:</b>
+      <ul>${(s.deps || []).map(d => `<li>${esc(d)}</li>`).join('')}</ul>
+      ${f.running ? `<div class="hint">⏳ ${esc(f.log || 'Installiere …')} (dauert ein paar Minuten)</div>`
+        : `<button class="btn primary" data-depsfix>Pakete installieren</button>
+           ${f.done && !f.ok ? `<pre class="params">${esc(f.log)}</pre>` : ''}`}</div>`;
+  },
+  bind(root, s) {
+    const b = $('[data-depsfix]', root);
+    if (b) b.onclick = async () => { b.disabled = true; try { await post('/api/video/deps/fix', {}); } catch (e) { toast(e.message, 'err'); } this.poll(); };
+    if (s.fix?.running) this.poll();
+  },
+  poll() {
+    clearTimeout(this.t);
+    this.t = setTimeout(() => { VID.refresh(); if ($('#upd-video-list')?.offsetParent) VIDUPD.render(); }, 2500);
+  },
+};
+
 const VIDUPD = {
   timer: null,
   async render() {
     const el = $('#upd-video-list'); if (!el) return;
     let s; try { s = await api('/api/video/models'); } catch (e) { el.innerHTML = `<span class="hint">${esc(e.message)}</span>`; return; }
     const running = s.models.some(m => ['lädt', 'startet'].includes(m.download?.status));
-    el.innerHTML = s.models.map(m => {
+    el.innerHTML = VIDDEPS.html(s) + s.models.map(m => {
       const d = m.download || {};
       const busy = ['lädt', 'startet'].includes(d.status);
       const pct = d.total ? Math.min(100, 100 * d.done / d.total) : 0;
@@ -285,6 +311,7 @@ const VIDUPD = {
       if (!await ask(`${m.name} löschen? (${m.size_gb} GB werden frei)`, { ok: 'Löschen', danger: true })) return;
       await del('/api/video/models/' + m.id); this.render(); VID.refresh();
     });
+    VIDDEPS.bind(el, s);
     $$('[data-use]', el).forEach(b => b.onclick = () => { showTab('video'); $('#vid-model').value = b.dataset.use; VID.modelUI(); });
     clearTimeout(this.timer);
     if (running) this.timer = setTimeout(() => { this.render(); }, 2000);
