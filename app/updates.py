@@ -129,10 +129,24 @@ def _requirements() -> list[tuple[str, str | None]]:
     out = []
     for line in req.read_text(encoding="utf-8").splitlines():
         line = line.split("#")[0].strip()
-        m = re.match(r"^([A-Za-z0-9_.\-]+)\s*(?:>=\s*([\d.]+))?", line)
+        line, _, marker = line.partition(";")
+        if marker.strip() and not _marker_ok(marker.strip()):
+            continue  # Zeile gilt nicht für diese Python-Version (z. B. diffusers 0.43+ erst ab 3.11)
+        m = re.match(r"^([A-Za-z0-9_.\-]+)\s*(?:>=\s*([\d.]+))?", line.strip())
         if m:
             out.append((m.group(1), m.group(2)))
     return out
+
+
+def _marker_ok(marker: str) -> bool:
+    try:
+        try:
+            from packaging.markers import Marker
+        except ImportError:
+            from pip._vendor.packaging.markers import Marker
+        return Marker(marker).evaluate()
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def python_info() -> dict:
@@ -155,6 +169,7 @@ def python_info() -> dict:
     except Exception:  # noqa: BLE001
         pass
     return {"python": f"{v.major}.{v.minor}.{v.micro}", "python_ok": PY_OK[0] <= (v.major, v.minor) <= PY_OK[1],
+            "python_video_ok": (v.major, v.minor) >= (3, 11),
             "python_range": "3.10 – 3.12", "problems": problems, "torch": torch_v, "cuda": cuda}
 
 

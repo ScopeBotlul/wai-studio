@@ -263,13 +263,18 @@ const VIDDEPS = {
     if (!s.deps?.length && !f.running) return '';
     return `<div class="vid-deps"><b>⚠ Für Videos fehlen Python-Pakete oder sind zu alt:</b>
       <ul>${(s.deps || []).map(d => `<li>${esc(d)}</li>`).join('')}</ul>
-      ${f.running ? `<div class="hint">⏳ ${esc(f.log || 'Installiere …')} (dauert ein paar Minuten)</div>`
+      ${s.python_old ? `<div class="hint">Mit Python 3.10 gibt es die nötige diffusers-Version nicht – Bilder funktionieren weiter, nur Videos nicht.
+          Anleitung zum Wechsel auf Python 3.11: Update-Center → „Python &amp; Pakete“.</div>
+          <button class="btn" data-goupd>Zum Update-Center</button>`
+      : f.running ? `<div class="hint">⏳ ${esc(f.log || 'Installiere …')} (dauert ein paar Minuten)</div>`
         : `<button class="btn primary" data-depsfix>Pakete installieren</button>
            ${f.done && !f.ok ? `<pre class="params">${esc(f.log)}</pre>` : ''}`}</div>`;
   },
   bind(root, s) {
     const b = $('[data-depsfix]', root);
     if (b) b.onclick = async () => { b.disabled = true; try { await post('/api/video/deps/fix', {}); } catch (e) { toast(e.message, 'err'); } this.poll(); };
+    const g = $('[data-goupd]', root);
+    if (g) g.onclick = () => { showTab('updates'); setTimeout(() => $('#upd-python')?.scrollIntoView({ behavior: 'smooth' }), 300); };
     if (s.fix?.running) this.poll();
   },
   poll() {

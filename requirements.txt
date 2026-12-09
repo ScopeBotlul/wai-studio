@@ -1,5 +1,7 @@
 # torch wird von install.bat passend zur CUDA-Version installiert
-diffusers>=0.43
+# Videos (Wan 2.2) brauchen diffusers 0.43+, das gibt es erst ab Python 3.11. Mit 3.10 laufen alle Bild-Funktionen weiter.
+diffusers>=0.43; python_version >= "3.11"
+diffusers>=0.32; python_version < "3.11"
 transformers>=4.44
 accelerate>=0.33
 peft>=0.12

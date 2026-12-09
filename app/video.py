@@ -141,7 +141,10 @@ def _ver(s: str) -> tuple:
 
 def deps() -> list[str]:
     """Probleme mit den für Videos nötigen Paketen (leer = alles in Ordnung)."""
+    import sys
     from importlib import metadata
+    if sys.version_info < (3, 11):  # diffusers 0.43+ gibt es erst ab Python 3.11 – Paket-Knopf hilft hier nicht
+        return [f"Python {sys.version_info.major}.{sys.version_info.minor} ist zu alt – Videos brauchen Python 3.11 oder 3.12"]
     out = []
     for name, need in DEPS:
         try:
@@ -189,7 +192,8 @@ def status() -> dict:
                     "need_gb": round(spec["size_gb"] + (0 if common_ok else COMMON_GB), 1),
                     "size_gb": round(disk_size(mid) / 1e9, 1), "download": {k: v for k, v in d.items() if k != "cancel"}})
     common = VIDEO_DIR / COMMON["dir"]
-    return {"deps": deps(), "fix": dict(_fix), "models": out, "common_gb": round(sum(p.stat().st_size for p in common.rglob("*") if p.is_file()) / 1e9, 1)
+    import sys
+    return {"deps": deps(), "python_old": sys.version_info < (3, 11), "fix": dict(_fix), "models": out, "common_gb": round(sum(p.stat().st_size for p in common.rglob("*") if p.is_file()) / 1e9, 1)
             if common.exists() else 0, "loras": list_loras()}
 
 
@@ -515,12 +519,14 @@ def _size_for(img: Image.Image, spec: dict) -> tuple[int, int]:
 
 def run(engine, job: dict, p: dict):
     """Video-Job (aus dem Engine-Worker): Bild-Modell entladen, Video erzeugen, als MP4 (+ optional GIF) speichern."""
+    import sys
     bad = deps()
     if _fix["done"] and _fix["ok"]:
         raise RuntimeError("Die Video-Pakete wurden gerade aktualisiert – bitte WAI Studio einmal neu starten.")
     if bad:
         raise RuntimeError("Für Videos fehlen Python-Pakete oder sind zu alt: " + "; ".join(bad)
-                           + ". Im Bereich „Bild → Video“ auf „Pakete installieren“ klicken und danach neu starten.")
+                           + (". Anleitung: Update-Center → „Python & Pakete“." if sys.version_info < (3, 11) else
+                              ". Im Bereich „Bild → Video“ auf „Pakete installieren“ klicken und danach neu starten."))
     import torch
     from .engine import MAX_SEED, decode_image
     mid = p.get("model") or "wan22-14b"

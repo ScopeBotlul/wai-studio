@@ -26,9 +26,8 @@ const FS = {
 
   /* Echter Vollbildmodus: im App-Fenster über den Server (Fenster randlos), sonst Browser-API. */
   async screen(on) {
-    let native = false;
-    try { native = (await post('/api/window/fullscreen', { on })).native; } catch {}
-    if (native) return;
+    const api = window.pywebview?.api;
+    if (api?.fullscreen) { try { await api.fullscreen(on); return; } catch {} }  // App-Fenster: ganzer Bildschirm
     try {
       if (on && !document.fullscreenElement) await document.documentElement.requestFullscreen();
       else if (!on && document.fullscreenElement) await document.exitFullscreen();
@@ -139,4 +138,4 @@ const FS = {
 };
 
 // Lädt die Seite neu, während das Fenster im Vollbild war (z. B. F5): wieder normal
-post('/api/window/fullscreen', { on: false }).catch(() => {});
+window.addEventListener('pywebviewready', () => window.pywebview?.api?.fullscreen?.(false));

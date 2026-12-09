@@ -1,11 +1,11 @@
 {
-  "version": "1.2.9",
+  "version": "1.3.0",
   "name": "WAI Studio",
   "changes": [
-    "Einstellungen → Farbschema: 7 Vorlagen (Violett, Ozean, Smaragd, Sonnenuntergang, Rosé, Feuer, Graphit)",
-    "Grundton wählbar: Dunkel, Schwarz (OLED) oder Hell",
-    "Eigene Haupt- und Zweitfarbe per Farbwähler, mit Live-Vorschau",
-    "Schrift auf farbigen Knöpfen passt sich automatisch an (dunkel auf hellen Farben wie Gelb)",
-    "Das Schema wird gespeichert und gilt sofort beim nächsten Start"
+    "„Jetzt neu starten“ lädt nur noch die Seite neu: Das Fenster bleibt offen, nur der Server im Hintergrund startet neu (vorher beendete sich das Programm teils ganz)",
+    "Python 3.10: Paket-Reparatur und Updates funktionieren wieder (diffusers 0.43 wird nur noch ab Python 3.11 verlangt)",
+    "Mit Python 3.10 zeigen Bild → Video und das Update-Center eine Anleitung zum Wechsel auf Python 3.11 statt eines Fehlers",
+    "install.bat wählt automatisch Python 3.12 oder 3.11, wenn mehrere Versionen installiert sind",
+    "Fenster-Vollbild läuft direkt über das App-Fenster"
   ]
 }

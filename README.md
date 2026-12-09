@@ -11,7 +11,7 @@ Lokales Bildgenerierungs-Programm für **WAI-illustrious-SDXL** (aktuell v17.0) 
    - **Herunterladen:** Update-Center → neueste WAI-Version (~6,6 GB). Abgebrochene Downloads werden automatisch fortgesetzt.
 4. Oben links in der Leiste das aktive Modell wählen.
 
-Voraussetzung: NVIDIA-GPU mit ≥ 8 GB VRAM (mit Einstellung „Wenig VRAM“ ab ~6 GB), Python 3.10–3.12.
+Voraussetzung: NVIDIA-GPU mit ≥ 8 GB VRAM (mit Einstellung „Wenig VRAM“ ab ~6 GB), Python 3.11 oder 3.12 (3.10 geht für Bilder, Bild → Video braucht 3.11+). `install.bat` wählt automatisch 3.12/3.11, wenn installiert.
 
 ## Funktionen
 

@@ -1981,6 +1981,10 @@ const UPD = {
       ${r.python_ok ? '' : `<div class="py-warn">⚠ WAI Studio braucht Python ${esc(r.python_range)}. Python selbst lässt sich nicht aus dem Programm heraus tauschen:
         Python 3.11 von python.org installieren, im WAI-Ordner den Ordner <code>.venv</code> löschen und <code>install.bat</code> ausführen
         (Modelle, Bilder und Einstellungen bleiben erhalten).</div>`}
+      ${r.python_ok && !r.python_video_ok ? `<div class="py-warn">ℹ Mit Python ${esc(r.python)} funktionieren alle Bild-Funktionen, aber <b>Bild → Video</b> braucht Python 3.11 oder 3.12
+        (die nötige diffusers-Version gibt es für 3.10 nicht). Wechsel: WAI Studio schließen, Python 3.11 von python.org installieren
+        („Add python.exe to PATH“ anhaken), im WAI-Ordner den Ordner <code>.venv</code> löschen und <code>install.bat</code> ausführen.
+        Modelle, Bilder und Einstellungen bleiben erhalten.</div>` : ''}
       ${bad ? `<ul class="py-bad">${r.problems.map(p => `<li><b>${esc(p.name)}</b> ${p.have ? `${esc(p.have)} → nötig ${esc(p.need)}+` : 'fehlt'}</li>`).join('')}</ul>` : ''}
       <div class="row" style="gap:8px;align-items:center;margin:8px 0">
         <button class="btn ${bad ? 'primary' : ''}" id="upd-py-fix">🔧 Pakete reparieren / aktualisieren</button>

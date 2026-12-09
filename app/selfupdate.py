@@ -169,7 +169,11 @@ def install() -> dict:
 
 
 def restart():
-    """Startet das Programm mit denselben Argumenten neu (nach kurzer Pause, damit der Port frei wird)."""
+    """Startet das Programm neu. Unter dem App-Fenster: nur den Server beenden (Code 3) – das Fenster startet ihn
+    neu und lädt die Seite. Im Browser-Modus: Prozess mit denselben Argumenten neu starten."""
+    if os.environ.get("WAI_HOST") == "1":
+        threading.Timer(0.8, lambda: os._exit(3)).start()
+        return
     args = [sys.executable, *sys.argv]
     launcher = ("import subprocess, sys, time; time.sleep(2.5); "
                 "subprocess.Popen(sys.argv[1:], cwd=%r)" % str(ROOT))
