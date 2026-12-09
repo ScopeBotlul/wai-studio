@@ -1,9 +1,7 @@
 {
-  "version": "1.2.7",
+  "version": "1.2.8",
   "name": "WAI Studio",
   "changes": [
-    "Update-Center → „Python & Pakete“: zeigt Python-, PyTorch- und CUDA-Version und welche Pakete fehlen oder zu alt sind",
-    "Neuer Knopf „🔧 Pakete reparieren / aktualisieren“ bringt alle Pakete auf den nötigen Stand, danach „Jetzt neu starten“",
-    "Passt die Python-Version nicht (nötig 3.10 – 3.12), steht dort eine Anleitung zum Wechseln"
+    "Update-Suche findet neue Versionen sofort (vorher bis zu 5 Minuten Verzögerung durch den GitHub-Zwischenspeicher)"
   ]
 }

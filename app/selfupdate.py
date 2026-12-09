@@ -65,11 +65,17 @@ def check() -> dict:
                        zip=j.get("zipball_url"), published=(j.get("published_at") or "")[:10])
         else:
             br = _branch(r)
-            v = requests.get(f"https://raw.githubusercontent.com/{r}/{br}/version.json", headers=HEAD, timeout=10)
+            # Über die GitHub-API lesen: raw.githubusercontent.com hält Dateien bis zu 5 Min. im Zwischenspeicher –
+            # ein frisch veröffentlichtes Update wäre sonst erst nach einer Weile sichtbar.
+            v = requests.get(API.format(repo=r) + f"/contents/version.json?ref={br}",
+                             headers={**HEAD, "Accept": "application/vnd.github.raw+json"}, timeout=10)
+            if v.status_code != 200:  # z. B. API-Limit erreicht → Rohdatei, mit Zeitstempel gegen den Zwischenspeicher
+                v = requests.get(f"https://raw.githubusercontent.com/{r}/{br}/version.json?t={int(time.time())}",
+                                 headers=HEAD, timeout=10)
             if v.status_code == 404:
                 raise RuntimeError(f"Repository „{r}“ nicht gefunden oder privat (Updates brauchen ein öffentliches Repository).")
             v.raise_for_status()
-            j = v.json()
+            j = json.loads(v.content.decode("utf-8-sig"))
             ch = j.get("changes") or []
             res.update(latest=j.get("version"), notes="\n".join(f"- {c}" for c in ch) if isinstance(ch, list) else str(ch),
                        source="branch", zip=f"https://github.com/{r}/archive/refs/heads/{br}.zip")
