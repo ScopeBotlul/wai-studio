@@ -1,11 +1,10 @@
 {
-  "version": "1.3.3",
+  "version": "1.3.4",
   "name": "WAI Studio",
   "changes": [
-    "Python-Wechsel: Ein Update oder Neustart während der Installation hinterlässt keinen hängenden pip mehr (der sperrte Dateien, WinError 32)",
-    "Python-Wechsel: Hängengebliebene Installationsprozesse aus einem früheren Lauf werden vor dem Weitermachen beendet",
-    "Update ist gesperrt, solange der Python-Wechsel läuft",
-    "LoRA-Info: Absturz bei LoRAs mit leeren Trainings-Tags behoben",
-    "Protokoll: Keine riesigen transformers-Ladeberichte mehr bei jedem LoRA"
+    "Video: Sparsamer Modus – das Modell kommt blockweise auf die Grafikkarte. Kein extremes Ausbremsen mehr, wenn Discord & Co. Grafikspeicher belegen, und im Schnellmodus sogar etwas schneller",
+    "Video: Warnung mit den Programmen, die Grafikspeicher belegen, wenn selbst das nicht reicht",
+    "Video: Abbrechen wirkt sofort statt erst am Ende eines Rechenschritts",
+    "LoRA-Browser: Suche findet wieder passende LoRAs (Civitai ignorierte den Suchbegriff zusammen mit einer Sortierung) – bei einer Suche wird nach Relevanz sortiert"
   ]
 }

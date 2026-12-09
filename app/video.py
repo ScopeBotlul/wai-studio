@@ -352,11 +352,19 @@ _loras_loaded: dict[str, str] = {}   # Adapter-Name -> Datei
 _emb_cache: dict = {}
 
 
+_lowmem = {"on": False}  # sparsamer Modus (blockweise Auslagerung) für das geladene Modell aktiv?
+
+
+class _Cancelled(Exception):
+    pass
+
+
 def unload():
     global _pipe, _pipe_id
     if _pipe is None:
         return
     _pipe = _pipe_id = None
+    _lowmem["on"] = False
     _loras_loaded.clear()
     _emb_cache.clear()
     gc.collect()
@@ -508,6 +516,93 @@ def _apply_loras(mid: str, fast: bool, loras: list[dict], job: dict):
     setad(getattr(pipe, "transformer_2", None), want_lo)
 
 
+def _gpu_others() -> list[tuple[str, float]]:
+    """Andere Programme, die Grafikspeicher belegen (Windows-Leistungsindikatoren), größte zuerst."""
+    import os
+    import subprocess
+    if os.name != "nt":
+        return []
+    ps = (r"(Get-Counter '\GPU Process Memory(*)\Dedicated Usage' -ErrorAction SilentlyContinue).CounterSamples | "
+          r"ForEach-Object { if ($_.InstanceName -match 'pid_(\d+)_') { $p = Get-Process -Id $matches[1] -ErrorAction SilentlyContinue; "
+          r"if ($p) { '{0}|{1}|{2}' -f $p.Id, $p.ProcessName, [int64]$_.CookedValue } } }")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                             timeout=30, creationflags=0x08000000).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    try:
+        import torch
+        total = torch.cuda.mem_get_info()[1]
+    except Exception:  # noqa: BLE001
+        total = 64e9
+    usage: dict[str, float] = {}
+    for line in out.splitlines():
+        try:
+            pid, name, b = line.strip().split("|")
+            b = float(b)
+        except ValueError:
+            continue
+        if int(pid) == os.getpid() or b > total:  # eigener Prozess; unsinnige Werte (kommen bei manchen Programmen vor)
+            continue
+        name = {"dwm": "Windows-Desktop"}.get(name, name)
+        usage[name] = usage.get(name, 0) + b / 1e9
+    return sorted(((n, g) for n, g in usage.items() if g >= 0.3), key=lambda x: -x[1])
+
+
+def _fit_memory(pipe, spec: dict, w: int, h: int, frames: int, forwards: int, job: dict):
+    """Passt ein Experte samt Zwischenergebnissen nicht in den freien Grafikspeicher, lagert Windows den Rest in den
+    Arbeitsspeicher aus – die Grafikkarte wartet dann fast nur noch (10× langsamer und mehr). Dann (und im Schnellmodus
+    immer) auf blockweise Auslagerung umschalten: Es liegt immer nur ein Block auf der Grafikkarte."""
+    import torch
+    models = [m for m in (pipe.transformer, getattr(pipe, "transformer_2", None)) if m is not None]
+    c = pipe.transformer.config
+    tokens = ((frames - 1) // 4 + 1) * (h // spec["mod"]) * (w // spec["mod"])
+    # gemessen (RTX 4080, 14B): 2 s / 480p → ~3,9 GB, 5 s → ~9 GB Zwischenspeicher inkl. Verschnitt
+    act = tokens * c.num_attention_heads * c.attention_head_dim * 2 * 28 / 1e9
+    free_torch, total = torch.cuda.mem_get_info()
+    others = _gpu_others()
+    # Unter Windows zählt mem_get_info den Speicher anderer Programme (Discord, Desktop, Browser …) nur teilweise mit
+    free = min(free_torch, total - sum(g for _, g in others) * 1e9 - 0.3e9)
+    free = (free + torch.cuda.memory_reserved() - torch.cuda.memory_allocated()) / 1e9
+    hogs = ", ".join(f"{n} {g:.1f} GB" for n, g in others[:4])
+    if act + 1.5 > free:  # reicht selbst im sparsamen Modus nicht → Windows lagert aus, es wird sehr langsam
+        msg = (f"Sehr wenig Grafikspeicher frei ({free:.1f} GB, gebraucht ca. {act + 1.5:.1f} GB) – das Video wird sehr langsam."
+               + (f" Belegt von: {hogs}." if hogs else "") + " Andere Programme schließen oder ein kürzeres Video wählen.")
+        print("[Video]", msg)
+        job["warning"] = msg
+    if _lowmem["on"]:
+        return
+    weights = max(sum(t.numel() * t.element_size() for t in list(m.parameters()) + list(m.buffers())) for m in models) / 1e9
+    need = weights + act + 0.5
+    print(f"[Video] Grafikspeicher: frei {free:.1f} GB, gebraucht ca. {need:.1f} GB (Modell {weights:.1f} + Rechnen {act:.1f})"
+          + (f"; andere Programme: {hogs}" if hogs else ""))
+    # Im Schnellmodus (wenige Durchläufe) ist der sparsame Modus sogar schneller, weil das Umladen der ganzen
+    # Experten (je ~10 GB) bei jedem Wechsel wegfällt (gemessen: 1 s-Clip 24 s statt 42 s). Normal lohnt nur bei vielen Schritten.
+    if free >= need and forwards > 8:
+        return
+    print("[Video] → sparsamer Modus (Modell blockweise auf die Grafikkarte)")
+    job["message"] = "Sparsamer Modus (Modell blockweise auf die Grafikkarte) …"
+    pipe.remove_all_hooks()
+    for m in models:
+        m.to("cpu")
+        m.enable_group_offload(onload_device=torch.device("cuda"), offload_device=torch.device("cpu"),
+                               offload_type="block_level", num_blocks_per_group=1)
+    pipe.vae.to("cuda")
+    torch.cuda.empty_cache()
+    _lowmem["on"] = True
+
+
+def _cancel_hooks(pipe, job: dict) -> list:
+    """Abbrechen sofort statt erst am Ende eines Schritts (der bei knappem Speicher Minuten dauern kann):
+    vor jedem Transformer-Block und jedem VAE-Dekodierschritt nachsehen, ob abgebrochen wurde."""
+    def check(*_):
+        if job["cancel"]:
+            raise _Cancelled()
+    mods = [b for m in (pipe.transformer, getattr(pipe, "transformer_2", None)) if m is not None for b in m.blocks]
+    mods.append(pipe.vae.decoder)
+    return [m.register_forward_pre_hook(check) for m in mods]
+
+
 def _size_for(img: Image.Image, spec: dict) -> tuple[int, int]:
     """Zielgröße mit dem Seitenverhältnis des Bildes, Fläche wie das Modell (480p bzw. 720p)."""
     ar = img.height / img.width
@@ -565,12 +660,13 @@ def run(engine, job: dict, p: dict):
     pipe.scheduler = pipe.scheduler.__class__.from_config(pipe.scheduler.config, flow_shift=float(spec["shift"]))
     pipe.vae.enable_tiling() if hasattr(pipe.vae, "enable_tiling") else None
 
+    _fit_memory(pipe, spec, w, h, frames, steps * (2 if cfg_scale > 1 else 1), job)
     t0 = time.time()
 
     def cb(pipe_, i, t, kw):
         job["step"] = i + 1
         el = time.time() - t0
-        job["message"] = f"Video: Schritt {i + 1}/{steps} · {el:.0f} s"
+        job["message"] = f"Video: Schritt {i + 1}/{steps} · {el:.0f} s" + (" · sparsamer Modus" if _lowmem["on"] else "")
         if job["cancel"]:
             pipe_._interrupt = True
         return kw
@@ -583,8 +679,19 @@ def run(engine, job: dict, p: dict):
               callback_on_step_end=cb, output_type="pil")
     if spec["two_experts"]:
         kw["guidance_scale_2"] = cfg_scale
-    out = pipe(**kw)
-    if job["cancel"]:
+    hooks = _cancel_hooks(pipe, job)
+    try:
+        out = pipe(**kw)
+    except _Cancelled:
+        out = None
+    finally:
+        for hk in hooks:
+            hk.remove()
+    if out is None or job["cancel"]:
+        if not _lowmem["on"]:
+            pipe.maybe_free_model_hooks()  # Experten nach dem Abbruch von der Grafikkarte nehmen
+        gc.collect()
+        torch.cuda.empty_cache()
         return
     frames_out = out.frames[0]
     job["message"] = "Speichere Video …"

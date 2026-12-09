@@ -200,6 +200,7 @@ const VID = {
     let j;
     try { j = await api('/api/jobs/' + this.job); } catch { this.timer = setTimeout(() => this.poll(), 2000); return; }
     $('#vid-msg').textContent = j.message || '';
+    if (j.warning && this.warned !== this.job) { this.warned = this.job; toast(j.warning, 'err'); }
     $('#vid-bar').style.width = (j.total ? 100 * j.step / j.total : 0) + '%';
     if (['fertig', 'fehler', 'abgebrochen'].includes(j.status)) {
       $('#vid-go').disabled = false; $('#vid-stop').disabled = true;
