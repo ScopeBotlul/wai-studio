@@ -66,6 +66,14 @@ def status():
                         "base_url": cfg.get("civitai_base_url")}}
 
 
+@app.get("/api/system/memory")
+def system_memory():
+    """Für den Klick auf die RAM-Anzeige: Speicher, größte Verbraucher und Programme auf der Grafikkarte."""
+    from . import sysinfo
+    return {"ram": sysinfo.memory(), "processes": sysinfo.top_processes(),
+            "gpu": [{"name": n, "gb": round(g, 1)} for n, g in video_mod._gpu_others()]}
+
+
 @app.get("/api/options")
 def options():
     cfg = load_config()
@@ -228,6 +236,12 @@ def creator_fav_set(body: dict):
     favs.sort(key=lambda f: f["name"].lower())
     save_config({"fav_creators": favs})
     return favs
+
+
+@app.get("/api/civitai/installed_ids")
+def civitai_installed_ids():
+    """Installierte Civitai-Versionen (für die Merkliste im LoRA-Browser)."""
+    return {"image": sorted(civitai.installed_version_ids()), "video": sorted(video_mod.installed_version_ids())}
 
 
 @app.get("/api/civitai/model/{model_id}")
@@ -1173,6 +1187,15 @@ def video_gif(body: dict):
     if not p.exists() or p.suffix.lower() != ".mp4":
         raise HTTPException(404)
     return {"gif": video_mod._url(video_mod.make_gif(p, int(body.get("width", 400)), int(body.get("fps", 12))))}
+
+
+@app.post("/api/video/lastframe")
+def video_lastframe(body: dict):
+    """Letztes Bild eines Videos als neues Startbild."""
+    try:
+        return {"image": video_mod.last_frame(body.get("path", ""))}
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
 
 
 @app.post("/api/video/keep")

@@ -703,7 +703,13 @@ def run(engine, job: dict, p: dict):
     def cb(pipe_, i, t, kw):
         job["step"] = i + 1
         el = time.time() - t0
-        job["message"] = f"Video: Schritt {i + 1}/{steps} · {el:.0f} s" + (" · sparsamer Modus" if _lowmem["on"] else "")
+        left = steps - (i + 1)
+        if left:  # Restzeit aus dem Schnitt der bisherigen Schritte (+ Zusammensetzen am Ende, ca. 1 Schritt)
+            rest = el / (i + 1) * (left + 1)
+            eta = f" · noch ca. {rest / 60:.0f} Min." if rest >= 90 else f" · noch ca. {max(5, round(rest / 5) * 5):.0f} s"
+        else:
+            eta = " · setze Video zusammen …"
+        job["message"] = f"Video: Schritt {i + 1}/{steps} · {el:.0f} s{eta}" + (" · sparsamer Modus" if _lowmem["on"] else "")
         if job["cancel"]:
             pipe_._interrupt = True
         return kw
@@ -775,6 +781,29 @@ def _entry(v: Path, meta: dict | None = None) -> dict:
             "path": v.relative_to(OUTPUT_DIR).as_posix(), "seed": meta.get("seed"), "prompt": meta.get("prompt", ""),
             "model": meta.get("model"), "saved": VIDEO_UNSAVED not in v.parents,
             "time": datetime.fromtimestamp(v.stat().st_mtime).strftime("%d.%m.%Y %H:%M")}
+
+
+def last_frame(path: str) -> str:
+    """Letztes Bild eines Videos als PNG-Data-URL – als Startbild für den nächsten Clip (Videos aneinanderhängen)."""
+    import base64
+    import io
+
+    import imageio.v2 as imageio
+    src = (OUTPUT_DIR / path).resolve()
+    if OUTPUT_DIR.resolve() not in src.parents or src.suffix.lower() != ".mp4" or not src.is_file():
+        raise FileNotFoundError("Video nicht (mehr) vorhanden")
+    rd = imageio.get_reader(str(src))
+    try:
+        frame = None
+        for frame in rd:  # bis zum Ende lesen (count_frames ist bei manchen Dateien ungenau)
+            pass
+    finally:
+        rd.close()
+    if frame is None:
+        raise FileNotFoundError("Video enthält keine Bilder")
+    buf = io.BytesIO()
+    Image.fromarray(frame).convert("RGB").save(buf, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
 def keep(path: str) -> dict:

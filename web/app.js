@@ -1040,6 +1040,40 @@ const SCAN = {
 const BR = {
   src: 'online', cursor: null, loaded: false, busy: false, items: [],
   creator: '', favs: [],
+  // ---------- Merkliste (gemerkte LoRAs, noch nicht unbedingt installiert) und Suchverlauf – im Browser gespeichert
+  marksAll() { try { return JSON.parse(localStorage.getItem('wai-br-marks') || '[]'); } catch { return []; } },
+  isMarked(id) { return this.marksAll().some(x => x.id === id); },
+  toggleMark(m) {
+    let list = this.marksAll();
+    const on = !list.some(x => x.id === m.id);
+    list = on ? [{ ...m, _video: !!this.video, _added: Date.now() }, ...list].slice(0, 150) : list.filter(x => x.id !== m.id);
+    try { localStorage.setItem('wai-br-marks', JSON.stringify(list)); } catch { return toast('Merkliste ist voll – bitte ein paar Einträge entfernen.', 'err'); }
+    $$(`[data-mark="${m.id}"]`).forEach(b => { b.classList.toggle('on', on); b.textContent = b.dataset.long ? (on ? '🔖 Gemerkt' : '🔖 Merken') : '🔖'; });
+    toast(on ? `🔖 ${m.name} gemerkt – unter „🔖 Gemerkt“` : `${m.name} aus der Merkliste entfernt`, 'ok');
+    if (!on && this.src === 'marks') this.search(true);
+  },
+  async marks() {
+    const list = this.marksAll().filter(x => !!x._video === !!this.video);
+    let ids = null;
+    try { ids = await api('/api/civitai/installed_ids'); } catch { /* Stand von damals anzeigen */ }
+    if (ids) {
+      const inst = new Set(this.video ? ids.video : ids.image);
+      list.forEach(m => m.versions.forEach(v => v.installed = inst.has(v.id)));
+    }
+    $('#br-info').textContent = list.length ? `${list.length} gemerkte ${this.video ? 'Video-' : ''}LoRAs` : '';
+    $('#br-grid').innerHTML = list.length ? '' : '<span class="hint">Noch nichts gemerkt – auf einer Karte oder in der Detailansicht auf 🔖 klicken.</span>';
+    this.items = list;
+    list.forEach(m => $('#br-grid').appendChild(this.card(m)));
+    $('#br-more').classList.add('hidden');
+  },
+  addHistory(q) {
+    q = q.trim(); if (!q) return;
+    const h = [q, ...this.history().filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 15);
+    localStorage.setItem('wai-br-hist', JSON.stringify(h));
+    this.drawHistory();
+  },
+  history() { try { return JSON.parse(localStorage.getItem('wai-br-hist') || '[]'); } catch { return []; } },
+  drawHistory() { $('#br-hist').innerHTML = this.history().map(q => `<option value="${esc(q)}"></option>`).join(''); },
   isFav(name) { return !!name && this.favs.some(f => f.name.toLowerCase() === name.toLowerCase()); },
   async loadFavs() { try { this.favs = await api('/api/creators/favs'); } catch { this.favs = []; } },
   async toggleFav(name, on = !this.isFav(name)) {
@@ -1098,6 +1132,7 @@ const BR = {
   },
   init() {
     this.loadFavs();
+    this.drawHistory();
     $('#br-favs').onclick = () => this.favsDialog();
     $('#br-search').onclick = () => this.search(true);
     $('#br-query').onkeydown = e => { if (e.key === 'Enter') this.search(true); };
@@ -1164,7 +1199,9 @@ const BR = {
     $('#br-info').textContent = 'Lade …';
     try {
       if (this.src === 'local') return await (this.video ? this.localVideo() : this.local());
+      if (this.src === 'marks') return await this.marks();
       const query = $('#br-query').value.trim();
+      if (reset && query) this.addHistory(query);
       // Relevanz mit Suchbegriff: ohne Zeitraum (Civitai sortiert dann selbst nach Treffergüte)
       const rel = query && $('#br-sort').value === 'Relevance';
       $('#br-period').disabled = rel; $('#br-period').title = rel ? 'Bei „Relevanz“ wird der ganze Zeitraum durchsucht' : '';
@@ -1200,11 +1237,13 @@ const BR = {
     const el = document.createElement('div');
     el.className = 'lcard';
     el.innerHTML = `<div class="thumb ring-host" data-files="${esc(JSON.stringify(m.versions.map(x => x.file.name)))}">${img ? this.media(img) : ''}
-        <span class="tagb">${esc(v.baseModel)}</span>${m.versions.some(x => x.installed) ? '<span class="tagb r">✓ installiert</span>' : ''}</div>
+        <span class="tagb">${esc(v.baseModel)}</span>${m.versions.some(x => x.installed) ? '<span class="tagb r">✓ installiert</span>' : ''}
+        <button class="mark-b ${this.isMarked(m.id) ? 'on' : ''}" data-mark="${m.id}" title="Merken (unter „🔖 Gemerkt“)">🔖</button></div>
       <div class="meta"><div class="title" title="${esc(m.name)}">${esc(m.name)}</div>
       <div class="sub"><span>⬇ ${fmtNum(m.stats.downloadCount)}</span><span>👍 ${fmtNum(m.stats.thumbsUpCount)}</span>${m.creator ? `<span class="cr-link" data-cr="${esc(m.creator)}" title="Nur LoRAs von ${esc(m.creator)} zeigen">${esc(m.creator)}</span><button class="fav-c ${this.isFav(m.creator) ? 'on' : ''}" data-fav-c="${esc(m.creator)}" title="Ersteller merken">${this.isFav(m.creator) ? '★' : '☆'}</button>` : ''}</div></div>`;
     const crl = $('.cr-link', el); if (crl) crl.onclick = e => { e.stopPropagation(); this.showCreator(m.creator); };
     const fvb = $('.fav-c', el); if (fvb) fvb.onclick = e => { e.stopPropagation(); this.toggleFav(m.creator); };
+    $('.mark-b', el).onclick = e => { e.stopPropagation(); this.toggleMark(m); };
     const second = imgs[1];
     if (second && second.type !== 'video') {
       const t = $('.thumb img', el);
@@ -1233,7 +1272,8 @@ const BR = {
           ${v.trainedWords.length ? `<h4>Trigger-Wörter <span class="hint">(klicken = kopieren)</span></h4><div class="words">${v.trainedWords.map(w => `<span class="word">${esc(w)}</span>`).join('')}</div><br>` : '<div class="hint">Keine Trigger-Wörter nötig.</div><br>'}
           <div class="row wrap" id="ld-actions"></div>
           <div class="hint" id="ld-dl"></div>
-          <div class="row"><a href="${base}/models/${m.id}?modelVersionId=${v.id}" target="_blank">Auf Civitai öffnen ↗</a></div>
+          <div class="row"><button class="btn small mark-l ${this.isMarked(m.id) ? 'on' : ''}" data-mark="${m.id}" data-long="1">${this.isMarked(m.id) ? '🔖 Gemerkt' : '🔖 Merken'}</button>
+            <a href="${base}/models/${m.id}?modelVersionId=${v.id}" target="_blank">Auf Civitai öffnen ↗</a></div>
           <h4>Beschreibung</h4><div class="desc">${sanitizeHTML(v.description || m.description) || '<span class="hint">–</span>'}</div>
           <div class="words" style="margin-top:8px">${m.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>
         </div>
@@ -1241,6 +1281,7 @@ const BR = {
     $$('[data-fav-c]', body).forEach(b => b.onclick = e => { e.stopPropagation(); this.toggleFav(b.dataset.favC); });
     $$('.cr-link', body).forEach(c => c.onclick = () => { closeModal(); this.showCreator(c.dataset.cr); });
     $('#ld-ver', body).onchange = e => this.detail(m, +e.target.value);
+    $('.mark-l', body).onclick = () => this.toggleMark(m);
     $$('.word', body).forEach(w => w.onclick = () => { navigator.clipboard.writeText(w.textContent); toast('Kopiert: ' + w.textContent); });
     $$('.detail-imgs > div', body).forEach(d => d.onclick = () => {
       const im = v.images[+d.dataset.i]; const b = $('#ld-big', body);
@@ -2370,6 +2411,16 @@ const STATUS = {
       m.title = e.loaded ? `Im Grafikspeicher: ${loadedName}` : 'Wird beim ersten Generieren geladen (~30–60 s)';
       box.className = 'model-box ' + st;
       $('#st-gpu').textContent = e.gpu ? `${e.gpu.name.replace('NVIDIA GeForce ', '')} · ${e.gpu.vram_used_gb}/${e.gpu.vram_total_gb} GB` : 'GPU: ' + (e.device || '–');
+      const r = e.ram, rp = $('#st-ram');
+      if (r) {
+        rp.classList.remove('hidden');
+        rp.textContent = `RAM ${r.used}/${r.total} GB${r.warn ? ' ⚠' : ''}`;
+        rp.classList.toggle('warn', !!r.warn);
+        rp.title = `Arbeitsspeicher: ${r.free} GB frei · mit Auslagerungsdatei noch ${r.commit_free} von ${r.commit_total} GB`
+          + (r.warn ? '\n⚠ Knapp – große Modelle (vor allem Video) können scheitern oder alles wird langsam.' : '') + '\nKlicken: Wer belegt wie viel?';
+        if (r.warn && !this.ramWarned) { this.ramWarned = true; toast('Arbeitsspeicher wird knapp – oben auf „RAM ⚠“ klicken zeigt, wer ihn belegt.', 'err'); }
+        if (!r.warn) this.ramWarned = false;
+      }
       $('#st-queue').textContent = 'Warteschlange: ' + e.queue;
       $('#st-queue').classList.toggle('hidden', !e.queue);
       const c = $('#st-civitai');
@@ -2377,6 +2428,21 @@ const STATUS = {
       c.className = 'pill ' + (s.civitai.logged_in ? 'ok' : '');
       $('#version').textContent = 'WAI Studio v' + s.version;
     } catch { $('#st-model').textContent = 'Server nicht erreichbar'; }
+  },
+  async memDialog() {
+    const body = modal('<h3 style="margin-top:0">Arbeitsspeicher</h3><div class="hint">Ermittle Programme …</div>');
+    let d;
+    try { d = await api('/api/system/memory'); } catch (e) { body.innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
+    const r = d.ram || {}, max = Math.max(1, ...d.processes.map(p => p.gb));
+    const bar = (name, gb, extra = '') => `<div class="mem-row"><span>${esc(name)}${extra}</span>
+      <div class="mem-bar"><i style="width:${Math.max(2, 100 * gb / max)}%"></i></div><b>${gb.toFixed(1)} GB</b></div>`;
+    body.innerHTML = `<h3 style="margin-top:0">Arbeitsspeicher</h3>
+      <p>Belegt <b>${r.used} von ${r.total} GB</b> (${r.free} GB frei). Mit Auslagerungsdatei noch <b>${r.commit_free} von ${r.commit_total} GB</b> verfügbar.
+      ${r.warn ? '<br><b style="color:var(--warn)">⚠ Knapp:</b> Große Modelle (vor allem Video: ~21 GB + 11 GB Text-Encoder) können scheitern („Auslagerungsdatei zu klein“) oder alles wird sehr langsam.' : ''}</p>
+      <h4>Größte Verbraucher</h4>${d.processes.map(p => bar(p.name, p.gb, p.count > 1 ? ` <span class="hint">(${p.count}×)</span>` : '')).join('') || '<div class="hint">–</div>'}
+      ${d.gpu.length ? `<h4>Auf der Grafikkarte (außer WAI)</h4>${d.gpu.map(g => bar(g.name, g.gb)).join('')}` : ''}
+      <p class="hint">Platz schaffen: nicht benötigte Programme schließen (z. B. ComfyUI, Spiele, viele Browser-Tabs). Dauerhaft hilft eine größere
+      Auslagerungsdatei: Windows-Suche „Erweiterte Systemeinstellungen“ → Leistung → Einstellungen → Erweitert → Virtueller Arbeitsspeicher.</p>`;
   },
 };
 
@@ -2390,6 +2456,7 @@ const STATUS = {
   window.TRAIN && TRAIN.init();
   window.Comic && Comic.init();
   STATUS.poll(); setInterval(() => STATUS.poll(), 3000);
+  $('#st-ram').onclick = () => STATUS.memDialog();
   DL.poll();
   UPD.checkLoras(false);
   const local = await MODELS.refresh();

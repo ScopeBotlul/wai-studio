@@ -49,6 +49,7 @@ const VID = {
         <a class="btn small" id="vid-dl" download>⬇ MP4</a>
         <button class="btn small" id="vid-togif">🎞 Als GIF</button>
         <button class="btn small" id="vid-again" title="Gleiche Einstellungen, neuer Seed">↻ Nochmal</button>
+        <button class="btn small" id="vid-next" title="Letztes Bild dieses Videos als neues Startbild – so lassen sich Clips zu einem längeren Video aneinanderhängen">⏭ Weiter ab letztem Bild</button>
         <button class="btn small" id="vid-reveal">📂 Im Ordner</button>
         <button class="btn small danger" id="vid-del">Löschen</button>
       </div>
@@ -87,6 +88,14 @@ const VID = {
     $('#vid-stop').onclick = () => this.job && post(`/api/jobs/${this.job}/cancel`, {});
     $('#vid-again').onclick = () => { $('#vid-seed').value = -1; this.go(); };
     $('#vid-togif').onclick = () => this.toGif();
+    $('#vid-next').onclick = async () => {
+      if (!this.cur) return;
+      try {
+        this.setImage((await post('/api/video/lastframe', { path: this.cur.path })).image);
+        toast('Letztes Bild ist das neue Startbild – Bewegung beschreiben und „Video erzeugen“', 'ok');
+        $('#vid-drop')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch (e) { toast(e.message, 'err'); }
+    };
     $('#vid-keep').onclick = async () => {
       if (!this.cur || this.cur.saved !== false) return;
       try {

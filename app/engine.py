@@ -320,6 +320,8 @@ class Engine:
                 free, total = torch.cuda.mem_get_info()
                 d["gpu"] = {"name": torch.cuda.get_device_name(0),
                             "vram_used_gb": round((total - free) / 1e9, 1), "vram_total_gb": round(total / 1e9, 1)}
+        from .sysinfo import memory
+        d["ram"] = memory()
         return d
 
     # ---------------------------------------------------- Jobs

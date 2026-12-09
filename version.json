@@ -1,9 +1,10 @@
 {
-  "version": "1.3.8",
+  "version": "1.3.9",
   "name": "WAI Studio",
   "changes": [
-    "Prompt-Felder: Text wird nicht mehr abgeschnitten (Höhe stimmt jetzt auch nach dem Start und beim Bereichswechsel)",
-    "Prompt-Felder: alle zehn Felder immer sichtbar, kein „+ 5 weitere Felder“ mehr",
-    "Video: Videos werden wie Bilder erst mit „💾 Speichern“ behalten; nicht gespeicherte sind markiert und werden nach 3 Tagen gelöscht"
+    "Speicher-Anzeige oben: belegter Arbeitsspeicher mit Warnung, wenn er knapp wird; Klick zeigt, welche Programme wie viel belegen",
+    "Video: Restzeit während der Erzeugung",
+    "Video: „⏭ Weiter ab letztem Bild“ – letztes Bild als neues Startbild, um Clips aneinanderzuhängen",
+    "LoRA-Browser: Suchverlauf (Vorschläge im Suchfeld) und 🔖 Merkliste für LoRAs"
   ]
 }
