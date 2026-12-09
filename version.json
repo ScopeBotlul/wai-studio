@@ -1,7 +1,7 @@
 {
-  "version": "1.4.3",
+  "version": "1.4.4",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser: Wird ein Download fertig, während schon eine andere LoRA offen ist, bleibt deren Fenster unverändert (vorher erschienen dort die Knöpfe der heruntergeladenen LoRA)"
+    "Speicher: Erledigte Aufträge behalten ihre Eingabebilder (Bild → Bild, Referenz, Pose, Video-Startbild) und die Zwischenvorschau nicht mehr im Arbeitsspeicher"
   ]
 }

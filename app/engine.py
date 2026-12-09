@@ -382,6 +382,15 @@ class Engine:
                 job["status"], job["error"], job["message"] = "fehler", str(e), f"Fehler: {e}"
             finally:
                 self.state = "bereit"
+                # Die letzten 200 Aufträge bleiben für die Statusabfrage im Speicher – ohne ihre großen Teile:
+                # Eingabebilder (Bild → Bild, Maske, Referenz, Pose, Video-Startbild) und die Zwischenvorschau
+                job["preview"] = None
+                pp = job.get("params") or {}
+                for k in ("image", "init_image", "mask", "pose_image"):
+                    pp.pop(k, None)
+                for k in ("ip", "controlnet"):
+                    if isinstance(pp.get(k), dict):
+                        pp[k] = {kk: vv for kk, vv in pp[k].items() if kk not in ("images", "image")}
                 try:
                     import torch
                     if torch.cuda.is_available():
