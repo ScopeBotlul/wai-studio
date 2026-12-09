@@ -52,6 +52,13 @@ def setup(log: Path):
     f = open(log, "a", encoding="utf-8", buffering=1)
     _tee = Tee(f, sys.__stdout__ if sys.__stdout__ is not None else None)
     sys.stdout = sys.stderr = _tee
+    # Bei einem harten Absturz (Zugriffsverletzung in torch o. Ä.) die Python-Aufrufe aller Threads ins Protokoll,
+    # sonst sieht man nur „Server beendet (Code 3221225477)“ ohne Hinweis, wobei es passiert ist.
+    try:
+        import faulthandler
+        faulthandler.enable(file=f, all_threads=True)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _k32():

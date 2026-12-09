@@ -1,7 +1,8 @@
 {
-  "version": "1.3.5",
+  "version": "1.3.6",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser: Sortierung „Relevanz“ (Standard) – beste Treffer zum Suchbegriff. „Most Downloaded“ usw. bei einer Suche wieder wählbar (Civitai findet dann manche Begriffe nicht, z. B. „blue archive“)"
+    "Absturz: kein Windows-Fehlerfenster mehr – WAI meldet den Absturz selbst und bietet den Neustart an",
+    "Absturz: Das Protokoll (logs/wai.log) hält fest, wobei es passiert ist (für die Fehlersuche)"
   ]
 }

@@ -300,6 +300,11 @@ def main():
     args = ap.parse_args()
     url = f"http://{args.host}:{args.port}"
     if args.child:
+        if sys.platform == "win32":
+            # Kein Windows-Fehlerfenster bei einem Absturz: der Server endet sofort, das WAI-Fenster meldet es
+            # und bietet den Neustart an (sonst hängt alles, bis man das Fehlerfenster wegklickt)
+            import ctypes
+            ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002)  # SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX
         _watch_parent()
         return _serve(args, url)
     if not _single_instance(args.port, url, args.window, not args.no_browser):
