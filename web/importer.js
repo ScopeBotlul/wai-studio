@@ -109,8 +109,7 @@ const Importer = {
         const m = l.local, have = GEN[id].loras.find(x => x.name === m.name);
         const region = sel.has('regions') ? l.region ?? null : null;
         if (have) { have.weight = l.weight; have.region = region; return; }
-        GEN[id].loras.push({ name: m.name, title: m.title, preview: m.preview, weight: l.weight, act: m.activation, variant: -1,
-          inserted: [], trigger: (m.activation?.trigger || []).map(escapeTagParens), region });
+        GEN[id].loras.push(restoredLora(id, m, l, region));  // merkt sich die LoRA-Tags im Prompt (zum späteren Entfernen)
       });
       renderLoraChips(id);
     }

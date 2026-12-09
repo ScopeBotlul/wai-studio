@@ -384,6 +384,18 @@ function activationTags(l) {
   const outfit = look.filter(t => PromptUI.classify(t, trigger) === 'kleidung');
   return { trigger, look, outfit, body: look.filter(t => !outfit.includes(t)) };
 }
+/* LoRA-Eintrag aus gespeicherten Bild-Einstellungen („Einstellungen übernehmen“). inserted = die Tags, die beim
+   Entfernen der LoRA wieder aus dem Prompt sollen: neuere Bilder speichern sie; bei älteren die Trigger-/Aussehen-Tags
+   der LoRA, die im übernommenen Prompt stehen. */
+function restoredLora(id, m, l, region = null) {
+  const a = m.activation || { trigger: [], core: [], variants: [] };
+  const inPrompt = new Set(PromptUI.split(PromptUI.get(id)).map(PromptUI.norm));
+  const known = [...(a.trigger || []), ...(a.core || []), ...(a.variants || []).flatMap(v => [...v.trigger, ...v.tags])].map(escapeTagParens);
+  const inserted = (l.inserted?.length ? l.inserted : known).filter(t => inPrompt.has(PromptUI.norm(t)));
+  return { name: m.name, title: m.title, preview: m.preview, weight: l.weight, act: m.activation,
+    variant: l.variant ?? -1, withBody: !!l.withBody, withOutfit: !!l.withOutfit, withLook: !!(l.withBody || l.withOutfit),
+    inserted: [...new Set(inserted)], trigger: (a.trigger || []).map(escapeTagParens), region };
+}
 /* Ältere Einträge (ein gemeinsamer „Aussehen“-Schalter) auf die zwei Schalter umstellen. */
 function lookFlags(l) {
   if (l.withBody === undefined) l.withBody = !!l.withLook;
@@ -553,7 +565,9 @@ function collectParams(id) {
     sampler: $('#' + id + '-sampler').value, steps: num(id + '-steps'), cfg: num(id + '-cfg'),
     width: +$('#' + id + '-width').value, height: +$('#' + id + '-height').value,
     seed: parseInt($('#' + id + '-seed').value || '-1'), batch: +$('#' + id + '-batch').value || 1,
-    loras: GEN[id].loras.map(l => ({ name: l.name, weight: l.weight })),  // Bereich (Regional LoRA) ergänzt Regions.collect
+    // inserted/variant/Aussehen-Schalter: damit „Einstellungen übernehmen“ später weiß, welche Tags die LoRA eingefügt hat
+    loras: GEN[id].loras.map(l => ({ name: l.name, weight: l.weight, inserted: l.inserted?.length ? l.inserted : undefined,
+      variant: l.variant >= 0 ? l.variant : undefined, withBody: l.withBody || undefined, withOutfit: l.withOutfit || undefined })),  // Bereich (Regional LoRA) ergänzt Regions.collect
     ui: { prompt: user, pstate: PromptUI.state(id), negative: $('#' + id + '-negative').value, quality: $('#' + id + '-quality').checked, style: $('#' + id + '-style').value },
   };
   if (GEN[id].ip.length) p.ip = { images: GEN[id].ip, variant: $('#' + id + '-ip-variant').value, scale: num(id + '-ip-scale') };
@@ -613,8 +627,7 @@ async function applyParams(id, p, { size = true, seed = true } = {}) {
     const missing = [];
     p.loras.forEach(l => {
       const m = local.find(x => x.name === l.name);
-      if (m) GEN[id].loras.push({ name: m.name, title: m.title, preview: m.preview, weight: l.weight, act: m.activation, variant: -1,
-        inserted: [], trigger: (m.activation?.trigger || []).map(escapeTagParens), region: l.region ?? null });
+      if (m) GEN[id].loras.push(restoredLora(id, m, l, l.region ?? null));
       else missing.push(l.name);
     });
     renderLoraChips(id);
