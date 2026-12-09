@@ -15,7 +15,8 @@ from .config import app_version, load_config
 from .models import autov1, list_checkpoints, remember_family, sha256_cached
 
 PACKAGES = ["diffusers", "transformers", "accelerate", "peft", "compel", "safetensors",
-            "huggingface_hub", "onnxruntime-gpu", "fastapi", "uvicorn", "torch"]
+            "huggingface_hub", "onnxruntime-gpu", "fastapi", "uvicorn", "gguf", "ultralytics", "pywebview", "torch"]
+PY_OK = ((3, 10), (3, 12))  # unterstützte Python-Versionen (torch/CUDA-Pakete gibt es nicht für jede)
 NO_AUTO_UPGRADE = {"torch"}  # torch hängt an der CUDA-Version – nur manuell aktualisieren
 
 _pip_state = {"running": False, "log": "", "package": None}
@@ -115,6 +116,68 @@ def pip_upgrade(pkg: str) -> bool:
             proc.wait()
             _pip_state["log"] += ("\n✔ Fertig – bitte Programm neu starten." if proc.returncode == 0
                                   else f"\n✘ pip beendet mit Code {proc.returncode}")
+        finally:
+            _pip_state["running"] = False
+
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+
+def _requirements() -> list[tuple[str, str | None]]:
+    import re
+    req = Path(__file__).resolve().parent.parent / "requirements.txt"
+    out = []
+    for line in req.read_text(encoding="utf-8").splitlines():
+        line = line.split("#")[0].strip()
+        m = re.match(r"^([A-Za-z0-9_.\-]+)\s*(?:>=\s*([\d.]+))?", line)
+        if m:
+            out.append((m.group(1), m.group(2)))
+    return out
+
+
+def python_info() -> dict:
+    """Python-Version und welche Pakete aus requirements.txt fehlen oder zu alt sind (ohne Internet)."""
+    v = sys.version_info
+    problems = []
+    for name, need in _requirements():
+        try:
+            have = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            problems.append({"name": name, "need": need, "have": None})
+            continue
+        if need and _parse(have) < _parse(need):
+            problems.append({"name": name, "need": need, "have": have})
+    torch_v = cuda = None
+    try:
+        torch_v = metadata.version("torch")
+        import torch
+        cuda = torch.version.cuda if torch.cuda.is_available() else None
+    except Exception:  # noqa: BLE001
+        pass
+    return {"python": f"{v.major}.{v.minor}.{v.micro}", "python_ok": PY_OK[0] <= (v.major, v.minor) <= PY_OK[1],
+            "python_range": "3.10 – 3.12", "problems": problems, "torch": torch_v, "cuda": cuda}
+
+
+def pip_requirements() -> bool:
+    """Alle Pakete aus requirements.txt installieren bzw. auf die Mindestversion bringen.
+    Bewusst ohne -U für alles: nur Fehlendes/zu Altes – so bleibt eine funktionierende Installation stabil."""
+    if _pip_state["running"]:
+        return False
+    req = Path(__file__).resolve().parent.parent / "requirements.txt"
+    _pip_state.update(running=True, log="", package="requirements")
+
+    def run():
+        try:
+            proc = subprocess.Popen([sys.executable, "-m", "pip", "install", "-r", str(req)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            for line in proc.stdout:
+                _pip_state["log"] += line
+            proc.wait()
+            _pip_state["log"] += ("\n✔ Fertig – bitte Programm neu starten." if proc.returncode == 0
+                                  else f"\n✘ pip beendet mit Code {proc.returncode}")
+        except Exception as e:  # noqa: BLE001
+            _pip_state["log"] += f"\n✘ {e}"
         finally:
             _pip_state["running"] = False
 

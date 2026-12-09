@@ -1,9 +1,9 @@
 {
-  "version": "1.2.6",
+  "version": "1.2.7",
   "name": "WAI Studio",
   "changes": [
-    "Bild → Video bei älteren Installationen repariert: Das Update bringt jetzt diffusers 0.43 oder neuer mit (vorher reichte 0.32, das Wan 2.2 noch nicht kennt)",
-    "Fehlen Pakete für Videos oder sind sie zu alt, zeigt der Video-Bereich und das Update-Center einen Hinweis mit Knopf „Pakete installieren“",
-    "Video-Aufträge brechen in diesem Fall mit einer verständlichen Meldung ab statt mit einem technischen Fehler"
+    "Update-Center → „Python & Pakete“: zeigt Python-, PyTorch- und CUDA-Version und welche Pakete fehlen oder zu alt sind",
+    "Neuer Knopf „🔧 Pakete reparieren / aktualisieren“ bringt alle Pakete auf den nötigen Stand, danach „Jetzt neu starten“",
+    "Passt die Python-Version nicht (nötig 3.10 – 3.12), steht dort eine Anleitung zum Wechseln"
   ]
 }

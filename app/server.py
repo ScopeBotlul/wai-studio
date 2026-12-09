@@ -943,6 +943,18 @@ def upd_pip(body: dict):
     return {"ok": True}
 
 
+@app.get("/api/updates/python")
+def upd_python():
+    return updates.python_info()
+
+
+@app.post("/api/updates/requirements")
+def upd_requirements():
+    if not updates.pip_requirements():
+        raise HTTPException(400, "Es läuft bereits eine Paket-Installation.")
+    return {"ok": True}
+
+
 @app.get("/api/updates/pip")
 def upd_pip_state():
     return updates.pip_state()

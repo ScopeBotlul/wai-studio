@@ -606,3 +606,8 @@ details.older > summary { font-weight: 400; font-size: 12px; color: var(--accent
 .vid-deps ul { margin: 6px 0 10px 18px; padding: 0; }
 .vid-deps pre { max-height: 180px; overflow: auto; white-space: pre-wrap; margin-top: 8px; }
 #vid-deps.card { padding: 0; background: none; border: 0; }
+/* Python & Pakete (1.2.7) */
+.py-info { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.chip.bad { background: rgba(255, 93, 93, .15); color: var(--err); border-color: transparent; }
+.py-warn { border: 1px solid var(--warn); background: rgba(245, 165, 36, .08); border-radius: var(--r); padding: 8px 10px; margin: 6px 0; font-size: 13px; }
+.py-bad { margin: 4px 0 4px 18px; padding: 0; color: var(--err); font-size: 13px; }

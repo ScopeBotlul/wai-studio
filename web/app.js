@@ -1968,7 +1968,28 @@ const UPD = {
     $('#upd-lora-check').onclick = () => this.checkLoras(true);
     $('#upd-lora-all').onclick = () => (this.loraState?.updates || []).filter(l => !DL.active(l.update.file)).forEach(l => this.updateLora(l));
   },
-  async refresh() { this.checkpoint(); this.local(); this.app(); this.renderLoras(); },
+  async refresh() { this.checkpoint(); this.local(); this.app(); this.renderLoras(); this.python(); },
+  /* Python-Version + fehlende/zu alte Pakete (aus requirements.txt) – mit einem Knopf alles reparieren */
+  async python() {
+    const el = $('#upd-python'); if (!el) return;
+    let r; try { r = await api('/api/updates/python'); } catch (e) { el.innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
+    const bad = r.problems.length;
+    el.innerHTML = `<div class="py-info">
+        <span class="chip ${r.python_ok ? 'ok' : 'bad'}">Python ${esc(r.python)}</span>
+        ${r.torch ? `<span class="chip ok">PyTorch ${esc(r.torch.split('+')[0])}${r.cuda ? ' · CUDA ' + esc(r.cuda) : ' · ohne CUDA'}</span>` : '<span class="chip bad">PyTorch fehlt</span>'}
+        <span class="chip ${bad ? 'bad' : 'ok'}">${bad ? `${bad} Paket${bad > 1 ? 'e' : ''} fehlen / zu alt` : '✓ Alle Pakete vorhanden'}</span></div>
+      ${r.python_ok ? '' : `<div class="py-warn">⚠ WAI Studio braucht Python ${esc(r.python_range)}. Python selbst lässt sich nicht aus dem Programm heraus tauschen:
+        Python 3.11 von python.org installieren, im WAI-Ordner den Ordner <code>.venv</code> löschen und <code>install.bat</code> ausführen
+        (Modelle, Bilder und Einstellungen bleiben erhalten).</div>`}
+      ${bad ? `<ul class="py-bad">${r.problems.map(p => `<li><b>${esc(p.name)}</b> ${p.have ? `${esc(p.have)} → nötig ${esc(p.need)}+` : 'fehlt'}</li>`).join('')}</ul>` : ''}
+      <div class="row" style="gap:8px;align-items:center;margin:8px 0">
+        <button class="btn ${bad ? 'primary' : ''}" id="upd-py-fix">🔧 Pakete reparieren / aktualisieren</button>
+        <span class="hint">Installiert Fehlendes und bringt zu alte Pakete auf den nötigen Stand (wie nach einem Update). Danach neu starten.</span></div>`;
+    $('#upd-py-fix').onclick = async () => {
+      try { await post('/api/updates/requirements', {}); } catch (e) { return toast(e.message, 'err'); }
+      $('#upd-py-fix').disabled = true; this.pipLog();
+    };
+  },
   badge() {
     const n = (this.flags.ckpt ? 1 : 0) + (this.flags.noob ? 1 : 0) + this.flags.lora;
     $('#upd-badge').textContent = n > 1 ? n : '!';
@@ -2144,12 +2165,24 @@ const UPD = {
   },
   async pipLog() {
     const log = $('#upd-pip-log'); log.classList.remove('hidden');
+    let s;
     for (;;) {
-      const s = await api('/api/updates/pip');
+      s = await api('/api/updates/pip');
       log.textContent = s.log; log.scrollTop = log.scrollHeight;
       if (!s.running) break;
       await sleep(1000);
     }
+    $('#upd-py-fix') && ($('#upd-py-fix').disabled = false);
+    if (s.log.includes('✔') && !$('#upd-pip-restart')) {  // erfolgreich → Neustart anbieten
+      log.insertAdjacentHTML('afterend', '<button class="btn primary" id="upd-pip-restart">⟳ Jetzt neu starten</button>');
+      $('#upd-pip-restart').onclick = () => this.restart();
+    }
+    this.python();
+  },
+  async restart() {
+    try { await post('/api/restart', {}); } catch { /* Server beendet sich */ }
+    document.body.innerHTML = '<div style="padding:40px;font:16px sans-serif;color:#ccc">WAI Studio startet neu … diese Seite lädt gleich von selbst.</div>';
+    for (let i = 0; i < 60; i++) { await sleep(1000); try { await fetch('/api/updates/app'); location.reload(); return; } catch { /* noch nicht da */ } }
   },
 };
 
