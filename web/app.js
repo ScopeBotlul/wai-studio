@@ -465,7 +465,8 @@ function activationTags(l) {
 function restoredLora(id, m, l, region = null) {
   const a = m.activation || { trigger: [], core: [], variants: [] };
   const inPrompt = new Set(PromptUI.split(PromptUI.get(id)).map(PromptUI.norm));
-  const known = [...(a.trigger || []), ...(a.core || []), ...(a.variants || []).flatMap(v => [...v.trigger, ...v.tags])].map(escapeTagParens);
+  const known = [...(a.trigger || []), ...(a.core || []), ...(a.variants || []).flatMap(v => [...v.trigger, ...v.tags]),
+    ...(m.activation ? [] : (m.trainedWords || []).flatMap(w => PromptUI.split(w)))].map(escapeTagParens);  // ohne Aktivierung: Civitai-Trigger
   const inserted = (l.inserted?.length ? l.inserted : known).filter(t => inPrompt.has(PromptUI.norm(t)));
   return { name: m.name, title: m.title, preview: m.preview, weight: l.weight, act: m.activation,
     variant: l.variant ?? -1, withBody: !!l.withBody, withOutfit: !!l.withOutfit, withLook: !!(l.withBody || l.withOutfit),

@@ -1,7 +1,7 @@
 {
-  "version": "1.4.1",
+  "version": "1.4.2",
   "name": "WAI Studio",
   "changes": [
-    "Rückgängig mit Strg+Z, Wiederholen mit Strg+Y bzw. Strg+Umschalt+Z – für Prompt-Felder, LoRAs (samt ihrer Tags), Gewichte, „Einstellungen übernehmen“, Sortieren, Leeren und alle Einstellungen in Prompt → Bild und Bild → Bild"
+    "Einstellungen übernehmen: auch bei LoRAs ohne ermittelte Aktivierung werden ihre Trigger-Wörter beim Entfernen der LoRA aus dem Prompt genommen"
   ]
 }
