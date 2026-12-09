@@ -44,6 +44,7 @@ const VID = {
       <div class="progress"><div id="vid-bar"></div></div>
       <div class="vid-stage" id="vid-stage"><div class="hint">Hier erscheint dein Video.<br>Ein 5-Sekunden-Clip dauert mit dem 14B-Modell im Schnellmodus etwa 2–5 Minuten; das erste Mal länger (Modell laden).</div></div>
       <div class="row wrap hidden" id="vid-acts">
+        <button class="btn small primary" id="vid-keep" title="Video behalten (sonst wird es nach 3 Tagen gelöscht)">💾 Speichern</button>
         <button class="btn small" id="vid-full" title="Vollbild">⛶ Vollbild</button>
         <a class="btn small" id="vid-dl" download>⬇ MP4</a>
         <button class="btn small" id="vid-togif">🎞 Als GIF</button>
@@ -86,6 +87,14 @@ const VID = {
     $('#vid-stop').onclick = () => this.job && post(`/api/jobs/${this.job}/cancel`, {});
     $('#vid-again').onclick = () => { $('#vid-seed').value = -1; this.go(); };
     $('#vid-togif').onclick = () => this.toGif();
+    $('#vid-keep').onclick = async () => {
+      if (!this.cur || this.cur.saved !== false) return;
+      try {
+        this.show(await post('/api/video/keep', { path: this.cur.path }));
+        toast('Video gespeichert', 'ok');
+        this.history();
+      } catch (e) { toast(e.message, 'err'); }
+    };
     $('#vid-reveal').onclick = () => this.cur && post('/api/gallery/reveal', { path: this.cur.path }).catch(e => toast(e.message, 'err'));
     $('#vid-del').onclick = async () => {
       if (!this.cur || !await ask('Video löschen?', { ok: 'Löschen', danger: true })) return;
@@ -207,7 +216,7 @@ const VID = {
       if (j.status === 'fehler') toast(j.error, 'err');
       if (j.videos?.length) {
         this.show(j.videos[0]);
-        toast(`Video fertig (${j.videos[0].seconds} s)`, 'ok');
+        toast(`Video fertig (${j.videos[0].seconds} s) – mit „💾 Speichern“ behalten`, 'ok');
         if (j.videos[0].gif) toast('GIF gespeichert', 'ok');
       }
       this.history();
@@ -220,6 +229,9 @@ const VID = {
     $('#vid-stage').innerHTML = `<video src="${v.url}" controls autoplay loop muted playsinline></video>
       ${v.gif ? `<div class="hint">GIF: <a href="${v.gif}" download>herunterladen</a></div>` : ''}`;
     $('#vid-dl').href = v.url;
+    const k = $('#vid-keep'), unsaved = v.saved === false;
+    k.disabled = !unsaved;
+    k.textContent = unsaved ? '💾 Speichern' : '✓ Gespeichert';
     $('#vid-full').onclick = () => {  // Vollbild; ← → blättert durch die letzten Videos
       let list = this.list || [], i = list.findIndex(x => x.url === v.url);
       if (i < 0) { list = [v]; i = 0; }
@@ -242,8 +254,8 @@ const VID = {
   async history() {
     const list = await api('/api/video/list').catch(() => []);
     const el = $('#vid-hist'); if (!el) return;
-    el.innerHTML = list.length ? list.map((v, i) => `<div class="vid-h" data-i="${i}" title="${esc(v.time)}${v.prompt ? ' · ' + esc(v.prompt.slice(0, 80)) : ''}">
-        ${v.thumb ? `<img src="${v.thumb}" loading="lazy">` : ''}<video src="${v.url}" muted loop preload="none"></video><span>▶</span></div>`).join('')
+    el.innerHTML = list.length ? list.map((v, i) => `<div class="vid-h ${v.saved === false ? 'unsaved' : ''}" data-i="${i}" title="${esc(v.time)}${v.saved === false ? ' · nicht gespeichert' : ''}${v.prompt ? ' · ' + esc(v.prompt.slice(0, 80)) : ''}">
+        ${v.thumb ? `<img src="${v.thumb}" loading="lazy">` : ''}<video src="${v.url}" muted loop preload="none"></video><span>▶</span>${v.saved === false ? '<em class="vid-unsaved">nicht gespeichert</em>' : ''}</div>`).join('')
       : '<span class="hint">Noch keine Videos.</span>';
     this.list = list;
     $$('.vid-h', el).forEach(d => {

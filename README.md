@@ -39,7 +39,7 @@ Voraussetzung: NVIDIA-GPU mit ≥ 8 GB VRAM (mit Einstellung „Wenig VRAM“ ab
 ### Strukturierter Prompt
 In allen Studios lässt sich der Prompt nach Kategorien aufteilen: **Charakter, Aussehen, Kleidung & Gegenstände, Ausdruck, Pose & Aktion, Bildausschnitt & Blick, Ort & Hintergrund, Licht & Stimmung, Stil, Sonstiges**.
 - Umschalter **Felder / Freitext**. „⇅ Sortieren“ verteilt einen eingefügten Freitext-Prompt automatisch auf die Felder.
-- Sichtbar sind zunächst die wichtigsten Felder (Charakter, Aussehen, Kleidung, Pose, Ort); „+ 5 weitere Felder“ klappt den Rest auf. Gefüllte Felder bleiben immer sichtbar.
+- Alle zehn Felder sind immer sichtbar und wachsen mit dem Text mit.
 - Die Felder werden in fester Reihenfolge zu einem Prompt zusammengesetzt.
 - Im Comic Studio stehen Charakter, Aussehen und Kleidung im gemeinsamen Bereich (gilt für alle Panels). Ausdruck, Pose, Bildausschnitt, Ort und Licht werden pro Panel gesetzt.
 - Die Einsortierung beruht auf Schlüsselwörtern und einer Liste von rund 2 700 Danbooru-Figuren. Seltene Tags landen unter „Sonstiges“.
@@ -90,7 +90,7 @@ Eigener Bereich in der Seitenleiste: Datensatz anlegen, 15–40 Bilder hinzufüg
 Mehrere Figuren getrennt beschreiben, ohne dass sich Haarfarben und Outfits vermischen. Vorlagen (2 nebeneinander/übereinander, 3 Spalten, links groß) oder eigene Rechtecke ziehen; pro Bereich ein Prompt, Figuren auch direkt aus der Charakter-Bibliothek. Der Hauptprompt beschreibt die Szene (z. B. `2girls, park`), „Szene überall“ regelt, wie stark er überall mitwirkt. **Regional LoRA:** An jeder LoRA lässt sich unter „wirkt in“ ein Bereich wählen – die LoRA wirkt dann nur dort (ihre Wirkung wird mit der Bereichsmaske multipliziert; Text-Schlüssel der Cross-Attention nur für den Text des eigenen Bereichs). So bekommt Frieren keinen Fuchsschwanz von Rossis LoRA. **Automatisch verteilen:** Beim Einschalten der Bereiche (oder mit „⇣ Figuren verteilen“) werden Trigger und Aussehen jeder Charakter-LoRA aus dem Hauptprompt in einen eigenen Bereich verschoben – steht im Bereich schon ein Name („Frieren“), kommt die Figur dorthin. Im Hauptprompt bleibt die Szene (`2girls`, Pose, Ort), und jede Charakter-LoRA wird automatisch ihrem Bereich zugeordnet. Beim Ausschalten wandern die Tags zurück. Funktioniert mit Hires-Fix, Gesichts-Fix, ControlNet und IP-Adapter.
 
 ### Bild → Video (Wan 2.2)
-Eigener Bereich „🎬 Bild → Video“: Startbild wählen (ziehen, einfügen oder „🎬 Video“ an einem Ergebnis bzw. in der Galerie), beschreiben, was passieren soll, Länge wählen, „Video erzeugen“. Ergebnis als MP4 (Schleife), auf Wunsch zusätzlich als GIF; alle Videos liegen in `outputs/videos`.
+Eigener Bereich „🎬 Bild → Video“: Startbild wählen (ziehen, einfügen oder „🎬 Video“ an einem Ergebnis bzw. in der Galerie), beschreiben, was passieren soll, Länge wählen, „Video erzeugen“. Ergebnis als MP4 (Schleife), auf Wunsch zusätzlich als GIF. Wie bei Bildern wird ein Video erst mit **„💾 Speichern“** behalten (`outputs/videos`); nicht gespeicherte Videos sind in „Letzte Videos“ markiert und werden nach 3 Tagen gelöscht.
 
 - **Modelle** lädt man im **Update-Center → Video-Modelle** selbst herunter:
   - **Wan 2.2 Bild → Video 14B** (ca. 33 GB): beste Qualität, passt zu fast allen Video-LoRAs auf Civitai. Komprimiert (GGUF Q4_K_M) mit 4-Schritt-Beschleunigung (Lightning). 480p, 16 Bilder/s; „Hoch“ = 720p.

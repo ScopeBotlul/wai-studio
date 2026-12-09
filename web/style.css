@@ -420,9 +420,6 @@ label.date input { padding: 4px 6px; }
 .model-box.busy { border-color: #5f4a20; } .model-box.busy .mstate { color: var(--warn); }
 
 /* Prompt: kompakte Felder */
-.pgrid.compact .pfield.extra:not(.filled) { display: none; }
-.pmore { all: unset; cursor: pointer; align-self: end; justify-self: start; font-size: 12px; color: var(--accent); padding: 8px 4px; }
-.pmore:hover { text-decoration: underline; }
 .btn.ghost { background: transparent; }
 
 /* Abschnitte: Zustand in der Überschrift */
@@ -561,6 +558,9 @@ details.older > summary { font-weight: 400; font-size: 12px; color: var(--accent
 .vid-h video { opacity: 0; transition: opacity .15s; }
 .vid-h.play video { opacity: 1; }
 .vid-h span { position: absolute; left: 6px; bottom: 4px; color: #fff; text-shadow: 0 1px 3px #000; font-size: 13px; }
+.vid-h.unsaved { outline: 1px dashed var(--muted); outline-offset: -1px; }
+.vid-unsaved { position: absolute; right: 4px; top: 4px; font-style: normal; font-size: 10px; padding: 1px 5px; border-radius: 6px;
+  background: rgba(0,0,0,.6); color: #fff; }
 .vid-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
 .vid-pick-i { all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 8px; background: var(--panel2); }
 .vid-pick-i:hover { outline: 2px solid var(--accent); }

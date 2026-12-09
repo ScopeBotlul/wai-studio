@@ -19,11 +19,12 @@ from pathlib import Path
 
 from PIL import Image
 
-from .config import MODELS_DIR, OUTPUT_DIR, load_config
+from .config import MODELS_DIR, OUTPUT_DIR, UNSAVED_DIR, load_config
 
 VIDEO_DIR = MODELS_DIR / "video"
 VIDEO_LORA_DIR = MODELS_DIR / "video_loras"
 VIDEO_OUT = OUTPUT_DIR / "videos"
+VIDEO_UNSAVED = UNSAVED_DIR / "videos"   # frisch erzeugt, noch nicht gespeichert
 for _d in (VIDEO_DIR, VIDEO_LORA_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
@@ -742,7 +743,8 @@ def run(engine, job: dict, p: dict):
 def save(frames: list, fps: int, meta: dict, gif: bool = False) -> dict:
     import imageio.v2 as imageio
     import numpy as np
-    day = VIDEO_OUT / datetime.now().strftime("%Y-%m-%d")
+    # erst in den Zwischenordner – gespeichert wird wie bei Bildern erst mit „💾 Speichern“ (keep)
+    day = VIDEO_UNSAVED / datetime.now().strftime("%Y-%m-%d")
     day.mkdir(parents=True, exist_ok=True)
     stem = day / f"{datetime.now().strftime('%H%M%S')}_{meta.get('seed', 0)}"
     mp4 = stem.with_suffix(".mp4")
@@ -754,10 +756,41 @@ def save(frames: list, fps: int, meta: dict, gif: bool = False) -> dict:
     thumb = stem.with_suffix(".jpg")
     frames[0].convert("RGB").save(thumb, quality=88)
     stem.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-    out = {"url": _url(mp4), "thumb": _url(thumb), "seed": meta.get("seed"), "path": mp4.relative_to(OUTPUT_DIR).as_posix()}
     if gif:
-        out["gif"] = _url(make_gif(mp4))
-    return out
+        make_gif(mp4)
+    return _entry(mp4, meta)
+
+
+VIDEO_EXTS = (".mp4", ".jpg", ".json", ".gif")
+
+
+def _entry(v: Path, meta: dict | None = None) -> dict:
+    if meta is None:
+        try:
+            meta = json.loads(v.with_suffix(".json").read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            meta = {}
+    return {"url": _url(v), "thumb": _url(v.with_suffix(".jpg")) if v.with_suffix(".jpg").exists() else None,
+            "gif": _url(v.with_suffix(".gif")) if v.with_suffix(".gif").exists() else None,
+            "path": v.relative_to(OUTPUT_DIR).as_posix(), "seed": meta.get("seed"), "prompt": meta.get("prompt", ""),
+            "model": meta.get("model"), "saved": VIDEO_UNSAVED not in v.parents,
+            "time": datetime.fromtimestamp(v.stat().st_mtime).strftime("%d.%m.%Y %H:%M")}
+
+
+def keep(path: str) -> dict:
+    """„💾 Speichern“: Video (mit Vorschaubild, Einstellungen, GIF) aus dem Zwischenordner zu den gespeicherten Videos."""
+    src = (OUTPUT_DIR / path).resolve()
+    if VIDEO_UNSAVED.resolve() not in src.parents or src.suffix.lower() != ".mp4" or not src.is_file():
+        raise FileNotFoundError("Video nicht (mehr) vorhanden")
+    dst_dir = VIDEO_OUT / src.parent.name
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    stem, n = src.stem, 1
+    while (dst_dir / f"{stem}.mp4").exists():
+        stem, n = f"{src.stem}_{n}", n + 1
+    for ext in VIDEO_EXTS:
+        if src.with_suffix(ext).exists():
+            src.with_suffix(ext).replace(dst_dir / f"{stem}{ext}")
+    return _entry(dst_dir / f"{stem}.mp4")
 
 
 def make_gif(mp4: Path, width: int = 400, fps: int = 12) -> Path:
@@ -790,18 +823,7 @@ def _url(p: Path) -> str:
 
 
 def list_videos(limit: int = 60) -> list[dict]:
-    if not VIDEO_OUT.exists():
-        return []
-    vids = sorted(VIDEO_OUT.rglob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]
-    out = []
-    for v in vids:
-        meta = {}
-        try:
-            meta = json.loads(v.with_suffix(".json").read_text(encoding="utf-8"))
-        except Exception:
-            pass
-        out.append({"url": _url(v), "thumb": _url(v.with_suffix(".jpg")) if v.with_suffix(".jpg").exists() else None,
-                    "gif": _url(v.with_suffix(".gif")) if v.with_suffix(".gif").exists() else None,
-                    "path": v.relative_to(OUTPUT_DIR).as_posix(), "seed": meta.get("seed"), "prompt": meta.get("prompt", ""),
-                    "model": meta.get("model"), "time": datetime.fromtimestamp(v.stat().st_mtime).strftime("%d.%m.%Y %H:%M")})
-    return out
+    """Gespeicherte und (noch) nicht gespeicherte Videos, neueste zuerst."""
+    vids = [v for d in (VIDEO_OUT, VIDEO_UNSAVED) if d.exists() for v in d.rglob("*.mp4")]
+    vids = sorted(vids, key=lambda p: p.stat().st_mtime, reverse=True)[:limit]
+    return [_entry(v) for v in vids]

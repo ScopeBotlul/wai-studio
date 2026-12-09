@@ -30,14 +30,16 @@ def _clean_unsaved(days: float = 3):
     import shutil
     import time
     limit = time.time() - days * 86400
-    for p in UNSAVED_DIR.rglob("*.png"):
+    if not UNSAVED_DIR.exists():
+        return
+    for p in [*UNSAVED_DIR.rglob("*.png"), *(UNSAVED_DIR / "videos").rglob("*.*")]:  # Bilder und Videos
         try:
-            if p.stat().st_mtime < limit:
+            if p.is_file() and p.stat().st_mtime < limit:
                 p.unlink()
         except OSError:
             pass
-    for d in UNSAVED_DIR.iterdir():
-        if d.is_dir() and not any(d.iterdir()):
+    for d in sorted((d for d in UNSAVED_DIR.rglob("*") if d.is_dir()), key=lambda d: -len(d.parts)):
+        if not any(d.iterdir()):
             shutil.rmtree(d, ignore_errors=True)
 
 
@@ -1171,6 +1173,15 @@ def video_gif(body: dict):
     if not p.exists() or p.suffix.lower() != ".mp4":
         raise HTTPException(404)
     return {"gif": video_mod._url(video_mod.make_gif(p, int(body.get("width", 400)), int(body.get("fps", 12))))}
+
+
+@app.post("/api/video/keep")
+def video_keep(body: dict):
+    """„💾 Speichern“ für ein frisch erzeugtes Video."""
+    try:
+        return video_mod.keep(body.get("path", ""))
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
 
 
 @app.delete("/api/video")

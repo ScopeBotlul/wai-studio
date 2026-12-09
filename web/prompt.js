@@ -71,24 +71,28 @@ const PromptUI = (() => {
   const join = (fields, keys = KEYS) => keys.map(k => (fields[k] || '').trim().replace(/^,|,$/g, '').trim()).filter(Boolean).join(', ');
 
   // ------------------------------------------------------------ Felder im DOM
-  // Kompakt-Ansicht: diese Felder immer, die übrigen nur wenn gefüllt oder „weitere Felder“ aufgeklappt
-  const MAIN = ['charakter', 'aussehen', 'kleidung', 'pose', 'ort'];
-  function fieldsHTML(id, keys = KEYS, compact = false) {
-    const extra = compact ? keys.filter(k => !MAIN.includes(k)) : [];
-    const open = localStorage.getItem('wai-pfields-all') === '1';
-    return `<div class="pgrid ${compact && !open ? 'compact' : ''}" id="${id}-pgrid">${keys.map(k => {
+  function fieldsHTML(id, keys = KEYS) {
+    return `<div class="pgrid" id="${id}-pgrid">${keys.map(k => {
       const c = CATS.find(x => x.k === k);
-      return `<label class="pfield ${extra.includes(k) ? 'extra' : ''}"><span>${c.label}</span><textarea rows="1" data-k="${k}" id="${id}-f-${k}" placeholder="${esc(c.ph)}"></textarea></label>`;
-    }).join('')}${extra.length ? `<button type="button" class="pmore" id="${id}-pmore" title="Ausdruck, Bildausschnitt, Licht, Stil, Sonstiges">${open ? '− weniger Felder' : `+ ${extra.length} weitere Felder`}</button>` : ''}</div>`;
+      return `<label class="pfield"><span>${c.label}</span><textarea rows="1" data-k="${k}" id="${id}-f-${k}" placeholder="${esc(c.ph)}"></textarea></label>`;
+    }).join('')}</div>`;
   }
   function autoGrow(ta) {
-    ta.style.height = 'auto'; ta.style.height = Math.min(160, ta.scrollHeight + 2) + 'px';
     ta.closest('.pfield')?.classList.toggle('filled', !!ta.value.trim());
+    if (!ta.offsetWidth) return;  // unsichtbar (anderer Bereich/Tab): Höhe wäre falsch → beim Sichtbarwerden (s. u.)
+    ta.style.height = 'auto'; ta.style.height = Math.min(160, ta.scrollHeight + 2) + 'px';
   }
+  // Höhe neu berechnen, sobald ein Feld sichtbar wird oder seine Breite sich ändert (Fenstergröße, Bereichswechsel) –
+  // sonst bleibt die beim Start im Verborgenen berechnete Höhe stehen und der Text wird abgeschnitten
+  const growObs = typeof ResizeObserver !== 'undefined' && new ResizeObserver(entries => entries.forEach(e => {
+    const w = Math.round(e.contentRect.width);  // 0 = gerade unsichtbar geworden → beim Wiedererscheinen neu messen
+    if (e.target._w !== w) { e.target._w = w; if (w) autoGrow(e.target); }
+  }));
   function bindFields(id, onChange) {
     $$(`#${id}-pgrid textarea`).forEach(ta => {
       ta.addEventListener('input', () => { autoGrow(ta); onChange && onChange(); });
       autoGrow(ta);
+      if (growObs) growObs.observe(ta);
     });
   }
   function read(id) {
@@ -109,7 +113,7 @@ const PromptUI = (() => {
         <button class="btn small" data-char="${id}" title="Charakter-Bibliothek: Figur einsetzen oder speichern">👤 Charakter</button>
         <button class="btn small" data-de="${id}" title="Auf Deutsch beschreiben und als Tags einfügen">🇩🇪 → Tags</button>
         <button class="btn small ghost" id="${id}-pclear" title="Alle Prompt-Felder leeren">Leeren</button></div>
-      ${fieldsHTML(id, KEYS, true)}
+      ${fieldsHTML(id, KEYS)}
       <textarea id="${id}-prompt" rows="5" class="hidden" placeholder="1girl, solo, long silver hair, school uniform, cherry blossoms, smile"></textarea>
       <div class="hint">Tippen zeigt passende Tags – auch auf Deutsch („rote Ha…“) · ↑↓ + Enter · Gewichtung (tag:1.2) · Wildcards {rot|blau}</div>`;
   }
@@ -124,12 +128,6 @@ const PromptUI = (() => {
   }
   function bindPanel(id) {
     bindFields(id);
-    const more = $(`#${id}-pmore`);
-    if (more) more.onclick = () => {
-      const g = $(`#${id}-pgrid`), open = g.classList.toggle('compact') === false;
-      localStorage.setItem('wai-pfields-all', open ? '1' : '0');
-      more.textContent = open ? '− weniger Felder' : `+ ${$$(`#${id}-pgrid .pfield.extra`).length} weitere Felder`;
-    };
     $$(`#${id}-pmode button`).forEach(b => b.onclick = () => setMode(id, b.dataset.m));
     $(`#${id}-psort`).onclick = () => {
       const text = get(id);
