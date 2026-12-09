@@ -1,8 +1,8 @@
 {
-  "version": "1.3.6",
+  "version": "1.3.7",
   "name": "WAI Studio",
   "changes": [
-    "Absturz: kein Windows-Fehlerfenster mehr – WAI meldet den Absturz selbst und bietet den Neustart an",
-    "Absturz: Das Protokoll (logs/wai.log) hält fest, wobei es passiert ist (für die Fehlersuche)"
+    "Video: Bei knappem Arbeitsspeicher wird das Video-Modell vor dem Text-Encoder früher entladen; scheitert das Laden trotzdem (Fehler 1455 „Auslagerungsdatei zu klein“), automatisch ein zweiter Versuch",
+    "Video: Verständliche Meldung, wenn der Arbeitsspeicher voll ist, mit Tipps"
   ]
 }

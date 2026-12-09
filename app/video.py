@@ -427,6 +427,18 @@ def _commit_free_gb() -> float:
         return 999.0
 
 
+def _out_of_memory(e: BaseException) -> bool:
+    """Windows-Fehler 1455 („Auslagerungsdatei zu klein“) bzw. kein Speicher mehr."""
+    return isinstance(e, MemoryError) or getattr(e, "winerror", None) == 1455 or "1455" in str(e)
+
+
+def _memory_error() -> RuntimeError:
+    return RuntimeError(f"Arbeitsspeicher voll (nur noch {_commit_free_gb():.0f} GB frei inkl. Auslagerungsdatei). "
+                        "Andere speicherhungrige Programme schließen (z. B. ComfyUI, Spiele, viele Browser-Tabs) "
+                        "und es noch einmal versuchen. Dauerhaft hilft eine größere Auslagerungsdatei "
+                        "(Windows: „Erweiterte Systemeinstellungen“ → Leistung → Virtueller Arbeitsspeicher).")
+
+
 def _encode(mid: str, prompt: str, negative: str, cfg: bool, job: dict):
     """Prompt mit UMT5 auf der GPU kodieren, Encoder danach sofort wieder freigeben (Ergebnis wird gemerkt).
     Läuft vor dem Laden der großen Transformer; sind die schon geladen und ist der Speicher knapp, werden sie kurz entladen."""
@@ -438,15 +450,33 @@ def _encode(mid: str, prompt: str, negative: str, cfg: bool, job: dict):
     import torch
     from diffusers import WanImageToVideoPipeline
     from transformers import AutoTokenizer, UMT5EncoderModel
-    if _pipe is not None and _commit_free_gb() < 16:
+
+    def make_room():
         job["message"] = "Speicher knapp – entlade Video-Modell kurz für den Text-Encoder …"
         keep = dict(_emb_cache)
         unload()
         _emb_cache.update(keep)
+    # Der Encoder (11 GB) braucht beim Laden etwa so viel freien „Commit“-Speicher (RAM + Auslagerungsdatei)
+    if _pipe is not None and _commit_free_gb() < 24:
+        make_room()
     job["message"] = "Verarbeite Prompt (Text-Encoder) …"
     c = VIDEO_DIR / COMMON["dir"]
     tok = AutoTokenizer.from_pretrained(str(c / "tokenizer"))
-    te = UMT5EncoderModel.from_pretrained(str(c / "text_encoder"), torch_dtype=torch.bfloat16, device_map="cuda")
+    try:
+        te = UMT5EncoderModel.from_pretrained(str(c / "text_encoder"), torch_dtype=torch.bfloat16, device_map="cuda")
+    except (OSError, MemoryError) as e:
+        if not _out_of_memory(e):
+            raise
+        if _pipe is None:
+            raise _memory_error() from e
+        make_room()  # zweiter Versuch ohne Video-Modell im Speicher
+        gc.collect()
+        try:
+            te = UMT5EncoderModel.from_pretrained(str(c / "text_encoder"), torch_dtype=torch.bfloat16, device_map="cuda")
+        except (OSError, MemoryError) as e2:
+            if _out_of_memory(e2):
+                raise _memory_error() from e2
+            raise
     try:
         ns = types.SimpleNamespace(tokenizer=tok, text_encoder=te, _execution_device=torch.device("cuda"))
         enc = lambda t: WanImageToVideoPipeline._get_t5_prompt_embeds(  # noqa: E731 – gleiche Kodierung wie die Pipeline
@@ -655,7 +685,13 @@ def run(engine, job: dict, p: dict):
                                 "JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，"
                                 "手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走")
     pe, ne = _encode(mid, p.get("prompt", ""), neg, cfg_scale > 1, job)  # vor dem großen Modell (Speicher)
-    pipe = _load(mid, job)
+    try:
+        pipe = _load(mid, job)
+    except (OSError, MemoryError) as e:
+        if _out_of_memory(e):
+            unload()
+            raise _memory_error() from e
+        raise
     _apply_loras(mid, fast, p.get("loras") or [], job)
     pipe.scheduler = pipe.scheduler.__class__.from_config(pipe.scheduler.config, flow_shift=float(spec["shift"]))
     pipe.vae.enable_tiling() if hasattr(pipe.vae, "enable_tiling") else None
