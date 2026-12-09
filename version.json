@@ -1,8 +1,7 @@
 {
-  "version": "1.4.0",
+  "version": "1.4.1",
   "name": "WAI Studio",
   "changes": [
-    "Einstellungen übernehmen: Wird danach eine LoRA entfernt, verschwinden auch ihre Tags (Trigger, Aussehen) aus dem Prompt",
-    "Bilder speichern jetzt, welche Tags eine LoRA eingefügt hat – das Übernehmen klappt damit genau"
+    "Rückgängig mit Strg+Z, Wiederholen mit Strg+Y bzw. Strg+Umschalt+Z – für Prompt-Felder, LoRAs (samt ihrer Tags), Gewichte, „Einstellungen übernehmen“, Sortieren, Leeren und alle Einstellungen in Prompt → Bild und Bild → Bild"
   ]
 }

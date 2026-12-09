@@ -222,9 +222,84 @@ function genPanelHTML(id, i2i = false) {
   </details>`}`;
 }
 
+/* Rückgängig/Wiederholen (Strg+Z / Strg+Y bzw. Strg+Umschalt+Z) für Prompt → Bild und Bild → Bild:
+   Prompt-Felder, Negativ-Prompt, LoRAs (inkl. Gewicht, Bereiche) und alle Einstellungen des Panels.
+   Der Zustand wird regelmäßig verglichen; ist er nach einer Änderung kurz stabil, kommt er in den Verlauf –
+   so zählt eine LoRA entfernen, „Einstellungen übernehmen“ oder ein Schwung Tippen als je ein Schritt. */
+const UNDO = {
+  h: {},  // id → { list: [JSON], i, pending, busy }
+  TABS: { txt2img: 't2i', img2img: 'i2i' },
+  snap(id) {
+    const root = GEN[id]?.root; if (!root) return null;
+    const vals = {};
+    $$('textarea[id], select[id], input[id]', root).forEach(el => {
+      if (!el.id.startsWith(id + '-') || el.type === 'file') return;
+      vals[el.id] = el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value;
+    });
+    const g = GEN[id];
+    return JSON.stringify({ mode: PromptUI.mode(id), vals, loras: g.loras.map(({ loading, ...l }) => l), regions: g.regions || null, regOn: !!g.regOn });
+  },
+  apply(id, s) {
+    const st = JSON.parse(s), g = GEN[id], root = g.root;
+    this.h[id].busy = true;
+    try {
+      PromptUI.setMode(id, st.mode);
+      Object.entries(st.vals).forEach(([k, v]) => {
+        const el = $('#' + k, root); if (!el) return;
+        if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v;
+      });
+      PromptUI.write(id, PromptUI.read(id));  // Feldhöhen anpassen
+      g.loras = st.loras; g.regions = st.regions || g.regions; g.regOn = st.regOn;
+      renderLoraChips(id);
+      try { Regions.render(id); } catch { /* ohne Bereiche */ }
+      $('#' + id + '-width')?.oninput?.();
+    } finally { this.h[id].busy = false; }
+  },
+  init(id) {
+    this.h[id] = { list: [this.snap(id)], i: 0, pending: null };
+    setInterval(() => this.tick(id), 400);
+  },
+  commit(id, s) {
+    const h = this.h[id];
+    if (s === h.list[h.i]) return;
+    h.list = h.list.slice(0, h.i + 1); h.list.push(s);
+    if (h.list.length > 100) h.list.shift();
+    h.i = h.list.length - 1;
+  },
+  tick(id) {
+    const h = this.h[id]; if (!h || h.busy) return;
+    const s = this.snap(id);
+    if (s === h.list[h.i]) { h.pending = null; return; }
+    if (s === h.pending) this.commit(id, s);  // seit dem letzten Blick unverändert → als Schritt merken
+    else h.pending = s;
+  },
+  step(id, dir) {
+    const h = this.h[id]; if (!h) return;
+    this.commit(id, this.snap(id));  // noch nicht übernommene Änderung zuerst sichern
+    const j = h.i + dir;
+    if (j < 0 || j >= h.list.length) return toast(dir < 0 ? 'Nichts mehr rückgängig zu machen' : 'Nichts zum Wiederholen');
+    h.i = j; h.pending = null;
+    this.apply(id, h.list[j]);
+  },
+  key(e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const k = e.key.toLowerCase();
+    const redo = k === 'y' || (k === 'z' && e.shiftKey);
+    if (k !== 'z' && !redo) return;
+    const id = this.TABS[activeTab()];
+    if (!id || !GEN[id] || !$('#modal')?.classList.contains('hidden')) return;
+    const t = e.target;  // in fremden Eingabefeldern (z. B. Suche) die normale Rückgängig-Funktion lassen
+    if (t !== document.body && !GEN[id].root.contains(t) && !t.closest?.('#tab-' + activeTab())) return;
+    e.preventDefault();
+    this.step(id, redo ? 1 : -1);
+  },
+};
+document.addEventListener('keydown', e => UNDO.key(e), true);
+
 function initGenPanel(id, container, i2i = false) {
-  GEN[id] = { loras: [], ip: [], cn: null, lastSeed: -1 };
+  GEN[id] = { loras: [], ip: [], cn: null, lastSeed: -1, root: container };
   container.innerHTML = genPanelHTML(id, i2i);
+  setTimeout(() => UNDO.init(id), 2500);  // erst nach dem Wiederherstellen der letzten Sitzung mitschreiben
   bindSliders(container);
   PromptUI.bindPanel(id);
   $('#' + id + '-negative').value = OPTIONS.default_negative || '';
