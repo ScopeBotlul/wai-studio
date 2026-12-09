@@ -1343,6 +1343,7 @@ const BR = {
   },
   detail(m, vIndex = 0) {
     const v = m.versions[vIndex];
+    this.shown = { m, v };  // was gerade im Detailfenster steht (Download-Rückmeldungen nur dorthin)
     const opts = m.versions.map((x, i) => `<option value="${i}" ${i === vIndex ? 'selected' : ''}>${esc(x.name)} (${esc(x.baseModel)})${x.installed ? ' ✓' : ''}</option>`).join('');
     const base = (CONFIG?.civitai_base_url || 'https://civitai.red');
     const body = modal(`
@@ -1380,8 +1381,11 @@ const BR = {
     this.renderActions(m, v);
     DL.paint();
   },
+  /* Knöpfe nur neu zeichnen, wenn genau diese LoRA-Version noch offen ist – ein Download kann fertig werden,
+     während längst eine andere LoRA angezeigt wird. */
   renderActions(m, v) {
     const el = $('#ld-actions'); if (!el) return;
+    if (this.shown?.m !== m || this.shown?.v !== v || $('#modal')?.classList.contains('hidden')) return;
     const local = { name: v.file.name, title: m.name, trainedWords: v.trainedWords, preview: v.images[0]?.url };
     if (this.video) {
       const files = v.files || [v.file];
@@ -1449,7 +1453,7 @@ const BR = {
       DL.watch(r.id, d => {
         if (d.status === 'fertig') {
           v.installed = true;
-          if ($('#ld-actions') && $('#ld-ver')?.value != null && m.versions[+$('#ld-ver').value] === v) this.renderActions(m, v);
+          this.renderActions(m, v);  // zeichnet nur, wenn diese LoRA noch offen ist
           toast(`LoRA installiert: ${m.name}`, 'ok');
         }
         if (d.status === 'fehler') { toast(d.error, 'err'); this.renderActions(m, v); }

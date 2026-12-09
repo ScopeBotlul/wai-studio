@@ -1,7 +1,7 @@
 {
-  "version": "1.4.2",
+  "version": "1.4.3",
   "name": "WAI Studio",
   "changes": [
-    "Einstellungen übernehmen: auch bei LoRAs ohne ermittelte Aktivierung werden ihre Trigger-Wörter beim Entfernen der LoRA aus dem Prompt genommen"
+    "LoRA-Browser: Wird ein Download fertig, während schon eine andere LoRA offen ist, bleibt deren Fenster unverändert (vorher erschienen dort die Knöpfe der heruntergeladenen LoRA)"
   ]
 }
