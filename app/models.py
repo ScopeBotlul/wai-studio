@@ -243,6 +243,8 @@ def lora_arch(path: Path) -> str:
     if any("lora_te2_" in k or "text_encoder_2." in k or "lora_unet_input_blocks" in k
            or "lora_unet_output_blocks" in k or "lora_unet_middle_block" in k for k in keys):
         return "SDXL"
+    if any("double_blocks" in k or "single_blocks" in k or "single_transformer_blocks" in k for k in keys):
+        return "andere"  # Flux (auch im Kohya-Format „lora_unet_double_blocks_…“)
     if any(k.startswith(("unet.", "lora_unet_")) for k in keys):
         # SDXL hat bis zu 10 Transformer-Blöcke pro Attention, SD1.x nur einen
         if any("transformer_blocks.2." in k or "transformer_blocks_2_" in k for k in keys):

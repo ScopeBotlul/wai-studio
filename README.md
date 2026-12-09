@@ -11,7 +11,7 @@ Lokales Bildgenerierungs-Programm für **WAI-illustrious-SDXL** (aktuell v17.0) 
    - **Herunterladen:** Update-Center → neueste WAI-Version (~6,6 GB). Abgebrochene Downloads werden automatisch fortgesetzt.
 4. Oben links in der Leiste das aktive Modell wählen.
 
-Voraussetzung: NVIDIA-GPU mit ≥ 8 GB VRAM (mit Einstellung „Wenig VRAM“ ab ~6 GB), Python 3.11 oder 3.12 (3.10 geht für Bilder, Bild → Video braucht 3.11+). `install.bat` wählt automatisch 3.12/3.11, wenn installiert.
+Voraussetzung: NVIDIA-GPU mit ≥ 8 GB VRAM (mit Einstellung „Wenig VRAM“ ab ~6 GB), Python 3.11 oder 3.12 (3.10 geht für Bilder, Bild → Video braucht 3.11+). `install.bat` wählt automatisch 3.12/3.11, wenn installiert. Läuft WAI Studio schon mit Python 3.10: Update-Center → „Python & Pakete“ → **„🐍 Python 3.12 automatisch einrichten“** installiert Python 3.12 (nur für den Benutzer, ohne Admin), baut daneben eine neue Umgebung (`.venv-new`, ca. 10 GB) und tauscht sie per „Umstellen & neu starten“ aus. Modelle, Bilder und Einstellungen bleiben erhalten.
 
 ## Funktionen
 
@@ -69,6 +69,8 @@ Beim Tippen in jedem Prompt-Feld erscheinen passende Danbooru-Tags mit Häufigke
 ### LoRAs und Modelle vom PC einbinden
 LoRA-Browser → „Installiert“ → **„💻 PC durchsuchen“**: durchsucht alle Laufwerke (parallel, liest nur die Dateiköpfe) nach SDXL-LoRAs **und Modellen (Checkpoints wie WAI, NoobAI, andere SDXL-Modelle)**. Pro Ordner steht, was zu WAI/NoobAI passt, was schon in der Sammlung liegt und was für andere Modelle ist (SD 1.5, Flux, Wan, Anima …). Ausgewählte Ordner werden **eingebunden** – die Dateien werden direkt aus ihrem Ordner geladen, nichts wird kopiert (`extra_lora_dirs` / `extra_checkpoint_dirs`, Unterordner inklusive). LoRAs lassen sich auf Wunsch auch nach `models/loras` kopieren.
 
+**Per Drag & Drop installieren:** eine `.safetensors`-Datei einfach ins Programmfenster ziehen. Die Art wird automatisch erkannt: SDXL-LoRAs landen in `models/loras` (und werden in „Prompt → Bild“ gleich eingefügt), Wan-2.2-Video-LoRAs in `models/video_loras`, SDXL-Checkpoints in `models/checkpoints`. Passt eine Datei nicht (SD 1.5, Flux …), kommt eine Meldung. Civitai-Infos (Aktivierungswörter, Vorschaubild) werden automatisch nachgeladen.
+
 ### Lieblings-Ersteller
 Im LoRA-Browser neben jedem Ersteller-Namen ein **☆** – anklicken merkt den Ersteller. **„★ Ersteller“** oben listet alle gemerkten Ersteller; ein Klick zeigt nur ihre LoRAs (neueste zuerst). Ein Klick auf einen Ersteller-Namen filtert ebenfalls. Ersteller lassen sich dort auch per Benutzername hinzufügen oder entfernen.
 
@@ -100,6 +102,9 @@ Eigener Bereich „🎬 Bild → Video“: Startbild wählen (ziehen, einfügen 
 
 ### Gesichts-Fix (wie ADetailer)
 Schalter unter „Gesichts-Fix“ (Prompt → Bild und Bild → Bild): Nach dem Generieren (und nach dem Hires-Fix) findet ein kleines Erkennungsmodell (`face_yolov8n`, ~6 MB, wird beim ersten Mal nach `models/adetailer` geladen) alle Gesichter. Jedes wird mit Rand ausgeschnitten, in ~1 Megapixel mit wenig Denoise (Standard 0,4) neu gemalt und mit weicher Maske wieder eingesetzt – schärfere Augen und Gesichter, besonders bei kleinen Figuren. Mit Bereichen bekommt jedes Gesicht den Prompt und die LoRAs seines Bereichs. Optional ein Zusatz-Prompt nur fürs Gesicht. Einstellungen entsprechen ADetailer (Erkennung ab 0,3, Rand 32 px, Masken-Weichzeichnung 4, Vergrößerung 4).
+
+### Bild in „Prompt → Bild“ ziehen
+Ein PNG mit Metadaten (eigene WAI-Bilder, A1111/Forge) auf „Prompt → Bild“ ziehen öffnet ein Auswahlfenster: einzeln anhaken, was übernommen wird, nämlich Charakter, Aussehen, Kleidung, Ausdruck, Pose, Ort … (jede Prompt-Gruppe einzeln), Negativ-Prompt, LoRAs mit Gewicht, Seed, Größe, Sampler/Schritte/CFG, Hires-Fix, Gesichts-Fix, Bereiche und Modell. **Ersetzen** oder **Ergänzen**, Schnellauswahl „Alles / Nur Prompt / Nur Figur / Nichts“. Nicht installierte LoRAs werden angezeigt und lassen sich per Klick suchen.
 
 ### Bilder aus A1111 / Forge nachstellen
 „Parameter aus Bild lesen“ (Bild → Bild) und „Einstellungen übernehmen“ (Galerie) verstehen auch Bilder aus A1111/Forge: Prompt und Negativ, `<lora:Name:Gewicht>` (wird der installierten LoRA zugeordnet), Sampler inkl. „Schedule type: Karras“, Schritte, CFG, Seed, Größe, Hires-Fix und ADetailer (→ Gesichts-Fix). Ist das Modell installiert, kann es gleich aktiviert werden; fehlende LoRAs lassen sich per Klick auf Civitai suchen. Wichtig: Bilder als **Originaldatei** weitergeben (z. B. Discord-Anhang über `cdn.discordapp.com` herunterladen) – Vorschaubilder, WebP-Konvertierung oder Upscaler wie Upscayl entfernen die Daten.

@@ -1978,13 +1978,13 @@ const UPD = {
         <span class="chip ${r.python_ok ? 'ok' : 'bad'}">Python ${esc(r.python)}</span>
         ${r.torch ? `<span class="chip ok">PyTorch ${esc(r.torch.split('+')[0])}${r.cuda ? ' · CUDA ' + esc(r.cuda) : ' · ohne CUDA'}</span>` : '<span class="chip bad">PyTorch fehlt</span>'}
         <span class="chip ${bad ? 'bad' : 'ok'}">${bad ? `${bad} Paket${bad > 1 ? 'e' : ''} fehlen / zu alt` : '✓ Alle Pakete vorhanden'}</span></div>
-      ${r.python_ok ? '' : `<div class="py-warn">⚠ WAI Studio braucht Python ${esc(r.python_range)}. Python selbst lässt sich nicht aus dem Programm heraus tauschen:
-        Python 3.11 von python.org installieren, im WAI-Ordner den Ordner <code>.venv</code> löschen und <code>install.bat</code> ausführen
-        (Modelle, Bilder und Einstellungen bleiben erhalten).</div>`}
-      ${r.python_ok && !r.python_video_ok ? `<div class="py-warn">ℹ Mit Python ${esc(r.python)} funktionieren alle Bild-Funktionen, aber <b>Bild → Video</b> braucht Python 3.11 oder 3.12
-        (die nötige diffusers-Version gibt es für 3.10 nicht). Wechsel: WAI Studio schließen, Python 3.11 von python.org installieren
-        („Add python.exe to PATH“ anhaken), im WAI-Ordner den Ordner <code>.venv</code> löschen und <code>install.bat</code> ausführen.
-        Modelle, Bilder und Einstellungen bleiben erhalten.</div>` : ''}
+      ${!r.python_ok || !r.python_video_ok ? `<div class="py-warn">${r.python_ok
+          ? `ℹ Mit Python ${esc(r.python)} funktionieren alle Bild-Funktionen, aber <b>Bild → Video</b> braucht Python 3.11 oder 3.12
+             (die nötige diffusers-Version gibt es für 3.10 nicht).`
+          : `⚠ WAI Studio braucht Python ${esc(r.python_range)}, installiert ist ${esc(r.python)}.`}
+          Das Programm kann das selbst umstellen: Python 3.12 wird installiert und eine neue Umgebung daneben aufgebaut (ca. 10 GB,
+          10–20 Min.). Bis zum Umstellen läuft alles normal weiter. Modelle, Bilder und Einstellungen bleiben erhalten.
+          <div id="upd-pysw" style="margin-top:8px"></div></div>` : ''}
       ${bad ? `<ul class="py-bad">${r.problems.map(p => `<li><b>${esc(p.name)}</b> ${p.have ? `${esc(p.have)} → nötig ${esc(p.need)}+` : 'fehlt'}</li>`).join('')}</ul>` : ''}
       <div class="row" style="gap:8px;align-items:center;margin:8px 0">
         <button class="btn ${bad ? 'primary' : ''}" id="upd-py-fix">🔧 Pakete reparieren / aktualisieren</button>
@@ -1993,6 +1993,33 @@ const UPD = {
       try { await post('/api/updates/requirements', {}); } catch (e) { return toast(e.message, 'err'); }
       $('#upd-py-fix').disabled = true; this.pipLog();
     };
+    if ($('#upd-pysw')) this.pySwitch();
+  },
+  /* Python-Wechsel (z. B. 3.10 → 3.12): vorbereiten im Hintergrund, dann Ordner tauschen + Neustart */
+  async pySwitch(poll) {
+    const box = $('#upd-pysw'); if (!box) return;
+    let s; try { s = await api('/api/pyswitch'); } catch (e) { box.innerHTML = `<span class="hint">${esc(e.message)}</span>`; return; }
+    const STEP = { suche: 'Suche Python …', python: 'Installiere Python 3.12 …', venv: 'Erstelle Umgebung …', pakete: 'Installiere Pakete …', test: 'Teste …' };
+    const logHtml = s.log ? `<pre class="pip-log" id="upd-pysw-log" style="max-height:220px">${esc(s.log)}</pre>` : '';
+    if (s.running) box.innerHTML = `<div class="hint">⏳ ${esc(STEP[s.step] || 'Läuft …')} (Fenster darf offen bleiben)</div>${logHtml}`;
+    else if (s.ready) box.innerHTML = `<div class="row" style="gap:8px;align-items:center">
+        <button class="btn primary" id="upd-pysw-go">⟳ Umstellen &amp; neu starten</button>
+        <span class="hint">WAI Studio schließt sich, ein kleines Fenster tauscht die Umgebung und startet das Programm neu.</span></div>${logHtml}`;
+    else box.innerHTML = `<div class="row" style="gap:8px;align-items:center">
+        <button class="btn primary" id="upd-pysw-start">🐍 ${s.error ? 'Erneut versuchen' : s.found ? 'Auf Python ' + esc(s.found) + ' umstellen' : 'Python 3.12 automatisch einrichten'}</button>
+        <span class="hint">${s.found ? `Python ${esc(s.found)} ist schon installiert – wird verwendet.` : 'Python 3.12 wird heruntergeladen und nur für diesen Benutzer installiert (ohne Admin).'}</span></div>
+        ${s.error ? `<div class="hint" style="color:var(--bad,#f66)">✘ ${esc(s.error)}</div>` : ''}${logHtml}`;
+    const log = $('#upd-pysw-log'); if (log) log.scrollTop = log.scrollHeight;
+    $('#upd-pysw-start') && ($('#upd-pysw-start').onclick = async () => {
+      try { await post('/api/pyswitch/start', {}); } catch (e) { return toast(e.message, 'err'); }
+      this.pySwitch(true);
+    });
+    $('#upd-pysw-go') && ($('#upd-pysw-go').onclick = async () => {
+      if (!confirm('WAI Studio jetzt beenden und auf das neue Python umstellen? Das Programm startet danach von selbst wieder.')) return;
+      try { await post('/api/pyswitch/switch', {}); } catch (e) { return toast(e.message, 'err'); }
+      document.body.innerHTML = '<div style="padding:40px;font:16px sans-serif;color:#ccc">Python wird umgestellt – WAI Studio startet gleich in einem neuen Fenster.</div>';
+    });
+    if (s.running && !this._pyswT) this._pyswT = setTimeout(() => { this._pyswT = null; this.pySwitch(true); }, 1500);
   },
   badge() {
     const n = (this.flags.ckpt ? 1 : 0) + (this.flags.noob ? 1 : 0) + this.flags.lora;

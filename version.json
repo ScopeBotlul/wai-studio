@@ -1,11 +1,12 @@
 {
-  "version": "1.3.0",
+  "version": "1.3.1",
   "name": "WAI Studio",
   "changes": [
-    "„Jetzt neu starten“ lädt nur noch die Seite neu: Das Fenster bleibt offen, nur der Server im Hintergrund startet neu (vorher beendete sich das Programm teils ganz)",
-    "Python 3.10: Paket-Reparatur und Updates funktionieren wieder (diffusers 0.43 wird nur noch ab Python 3.11 verlangt)",
-    "Mit Python 3.10 zeigen Bild → Video und das Update-Center eine Anleitung zum Wechsel auf Python 3.11 statt eines Fehlers",
-    "install.bat wählt automatisch Python 3.12 oder 3.11, wenn mehrere Versionen installiert sind",
-    "Fenster-Vollbild läuft direkt über das App-Fenster"
+    "Python-Wechsel direkt im Programm: Update-Center → „Python & Pakete“ → „Python 3.12 automatisch einrichten“ installiert Python 3.12 (ohne Admin), baut die Umgebung neu auf und stellt per Klick um – Modelle, Bilder und Einstellungen bleiben",
+    "Bild in „Prompt → Bild“ ziehen öffnet ein Auswahlfenster: Charakter, Aussehen, Ausdruck, Kleidung, Ort …, LoRAs, Seed, Größe, Sampler, Hires, Gesichts-Fix einzeln übernehmen (ersetzen oder ergänzen)",
+    "Nicht installierte LoRAs aus einem Bild werden angezeigt und lassen sich per Klick suchen",
+    "LoRAs, Video-LoRAs und Checkpoints per Drag & Drop installieren: .safetensors einfach ins Fenster ziehen, die Art wird automatisch erkannt",
+    "Flux-LoRAs werden zuverlässig als „passt nicht“ erkannt",
+    "install.bat nutzt python -m pip (robuster bei verschobenen Umgebungen)"
   ]
 }

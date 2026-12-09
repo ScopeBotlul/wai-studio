@@ -4,10 +4,11 @@ from __future__ import annotations
 import base64
 import json
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -15,6 +16,7 @@ from urllib.parse import quote
 
 from . import (characters, civitai, downloads, gallery, lora_info, lora_scan, models, selfupdate, tags, trainer,
                translate, updates)
+from . import pyswitch
 from . import video as video_mod
 from .config import (CHECKPOINT_DIR, COMIC_DIR, LORA_DIR, OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, WEB_DIR, app_version,
                      load_config, save_config)
@@ -955,6 +957,29 @@ def upd_requirements():
     return {"ok": True}
 
 
+@app.get("/api/pyswitch")
+def pyswitch_state():
+    s = pyswitch.state()
+    if not s["running"] and not s["ready"] and not s["log"]:
+        f = pyswitch.find_python()
+        s["found"] = f"{'.'.join(map(str, f[1]))}" if f else None
+    return s
+
+
+@app.post("/api/pyswitch/start")
+def pyswitch_start():
+    return pyswitch.start()
+
+
+@app.post("/api/pyswitch/switch")
+def pyswitch_switch():
+    try:
+        pyswitch.switch()
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
 @app.get("/api/updates/pip")
 def upd_pip_state():
     return updates.pip_state()
@@ -1044,6 +1069,86 @@ def video_generate(body: dict):
                                        "fast", "seed", "gif", "quality")}
     params.update(mode="video", batch=1)
     return {"job_id": ENGINE.submit(params)}
+
+
+# ------------------------------------------------------------------ LoRA/Checkpoint per Drag & Drop installieren
+def _is_video_lora(keys: list[str]) -> bool:
+    """Wan-Video-LoRAs: Transformer-Blöcke mit self_attn/cross_attn/ffn (Bild-LoRAs für SDXL haben UNet-Namen)."""
+    return any(re.search(r"blocks[._]\d+[._](self_attn|cross_attn|ffn)", k) for k in keys)
+
+
+def _video_lora_meta(dest: Path):
+    """Video-LoRA: Civitai-Infos per Prüfsumme (Name, Basis-Modell 14B/5B, Trigger, Vorschau) wie beim Download."""
+    from . import downloads, lora_info
+    try:
+        v = lora_info._civitai_get(f"model-versions/by-hash/{lora_info.sha256(dest)}")
+    except Exception:  # noqa: BLE001
+        v = None
+    if not v or not v.get("id"):
+        return
+    img = next((i for i in v.get("images", []) if (i.get("nsfwLevel") or 1) <= 1), None) or (v.get("images") or [None])[0]
+    meta = {"modelId": v.get("modelId"), "modelName": (v.get("model") or {}).get("name"), "versionId": v["id"],
+            "versionName": v.get("name"), "baseModel": v.get("baseModel"), "trainedWords": v.get("trainedWords") or [],
+            "preview": re.sub(r"/width=\d+/", "/width=450/", img["url"]) if img else None}
+    downloads._write_lora_meta(dest, meta, analyze=False)
+
+
+@app.post("/api/import/model")
+async def import_model(request: Request, name: str):
+    """Eine .safetensors-Datei aus dem Explorer: erkennt Bild-LoRA (SDXL), Video-LoRA (Wan) oder SDXL-Checkpoint
+    und legt sie in den passenden Ordner. Passt sie nicht zu WAI, wird sie verworfen."""
+    from starlette.concurrency import run_in_threadpool
+    fname = Path(name).name
+    if not fname.lower().endswith(".safetensors"):
+        raise HTTPException(400, "Nur .safetensors-Dateien (LoRAs oder Checkpoints).")
+    tmp_dir = LORA_DIR.parent / ".import"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp = tmp_dir / (fname + ".part")
+    size = 0
+    try:
+        with open(tmp, "wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+                size += len(chunk)
+        keys, _ = models.header(tmp)
+        if not keys:
+            raise HTTPException(400, f"„{fname}“ ist keine gültige safetensors-Datei.")
+        if _is_video_lora(keys):
+            kind, dest_dir = "video_lora", video_mod.VIDEO_LORA_DIR
+        elif models.checkpoint_arch(tmp) == "SDXL" or size > 3_000_000_000:
+            if models.checkpoint_arch(tmp) != "SDXL":
+                raise HTTPException(400, f"„{fname}“ ist ein Checkpoint, aber kein SDXL-Modell – passt nicht zu WAI.")
+            kind, dest_dir = "checkpoint", CHECKPOINT_DIR
+        else:
+            arch = models.lora_arch(tmp)
+            if arch != "SDXL":
+                raise HTTPException(400, f"„{fname}“ passt nicht zu WAI (Architektur: {arch}). "
+                                         "Nur SDXL/Illustrious-LoRAs und Wan-2.2-Video-LoRAs werden unterstützt.")
+            kind, dest_dir = "lora", LORA_DIR
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / fname
+        if dest.exists():
+            if dest.stat().st_size == size:
+                tmp.unlink(missing_ok=True)
+                return {"kind": kind, "name": fname, "existed": True}
+            dest = dest_dir / f"{dest.stem}_{int(time.time())}.safetensors"
+        tmp.replace(dest)
+    except HTTPException:
+        tmp.unlink(missing_ok=True)
+        raise
+    except Exception as e:  # noqa: BLE001
+        tmp.unlink(missing_ok=True)
+        _err(e)
+    # Infos von Civitai (Name, Vorschau, Aktivierungswörter) – wie bei einem Download über den Browser
+    try:
+        if kind == "lora":
+            from . import lora_info
+            await run_in_threadpool(lora_info.analyze, dest, True)
+        elif kind == "video_lora":
+            await run_in_threadpool(_video_lora_meta, dest)
+    except Exception as e:  # noqa: BLE001
+        print("Analyse nach Import fehlgeschlagen:", e)
+    return {"kind": kind, "name": dest.name, "existed": False}
 
 
 @app.post("/api/video/deps/fix")

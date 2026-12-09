@@ -3,6 +3,9 @@ config.json
 
 # Python-Umgebung und Caches
 .venv/
+.venv-new/
+.venv-old/
+_python_wechsel.bat
 venv/
 __pycache__/
 *.pyc

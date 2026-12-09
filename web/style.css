@@ -642,3 +642,25 @@ details.older > summary { font-weight: 400; font-size: 12px; color: var(--accent
 :root[data-base=light] { --ok: #1fa565; --warn: #c98200; --err: #e04343; }
 :root[data-base=light] .modal { background: rgba(20, 22, 30, .45); }
 :root[data-base=light] .toast, :root[data-base=light] .modal-box, :root[data-base=light] .ask-box { box-shadow: 0 10px 40px rgba(0, 0, 0, .18); }
+/* Import aus Bild (1.3.1) */
+#tab-txt2img { position: relative; }
+#tab-txt2img.imp-drag::after { content: "📥  Bild ablegen – Prompt, LoRAs & Einstellungen übernehmen\A📦  .safetensors ablegen – LoRA installieren und hinzufügen"; white-space: pre; text-align: center; line-height: 2; position: absolute; inset: 8px; z-index: 40;
+  display: grid; place-items: center; font-size: 18px; font-weight: 600; color: var(--text); pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 82%, transparent); border: 2px dashed var(--accent); border-radius: var(--r); }
+.imp { min-width: min(760px, 86vw); }
+.imp-head { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
+.imp-head img { width: 110px; max-height: 150px; object-fit: cover; border-radius: 8px; flex: none; }
+.imp-head h3 { margin: 0 0 4px; }
+.imp-mode { margin: 8px 0 6px; display: inline-flex; }
+.imp-quick { gap: 6px; flex-wrap: wrap; }
+.imp-g { margin-top: 10px; }
+.imp-gt { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 4px; }
+.imp-row { display: grid; grid-template-columns: 22px 190px 1fr auto; align-items: center; gap: 8px; padding: 5px 8px; margin: 0;
+  border-radius: 8px; cursor: pointer; font-size: 13px; }
+.imp-row:hover { background: var(--panel2); }
+.imp-row.off { opacity: .55; cursor: default; }
+.imp-l { font-weight: 600; }
+.imp-p { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-go { margin-top: 14px; gap: 8px; }body.file-drag::before { content: "📦  LoRA- oder Checkpoint-Datei (.safetensors) loslassen zum Installieren"; position: fixed; top: 10px; left: 50%;
+  transform: translateX(-50%); z-index: 9500; padding: 8px 16px; border-radius: 10px; background: var(--accent); color: var(--on-accent, #fff);
+  font-weight: 600; font-size: 13px; pointer-events: none; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }

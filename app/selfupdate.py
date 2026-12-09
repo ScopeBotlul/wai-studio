@@ -22,7 +22,7 @@ import requests
 
 from .config import ROOT, app_version, load_config
 
-KEEP = {"config.json", "models", "outputs", ".venv", "venv", "backup", ".git"}  # niemals überschreiben
+KEEP = {"config.json", "models", "outputs", ".venv", ".venv-new", ".venv-old", "venv", "backup", ".git"}  # niemals überschreiben
 API = "https://api.github.com/repos/{repo}"
 HEAD = {"Accept": "application/vnd.github+json", "User-Agent": "WAI-Studio-Updater"}
 
