@@ -467,7 +467,13 @@ class Engine:
         self.vpred = info["vpred"]
         self.family = info["family"]
         self.low_vram = low_vram and self.device == "cuda"
-        self.builtin_vae = pipe.vae  # VAE aus dem Checkpoint, für „Im Modell enthalten“
+        # VAE aus dem Checkpoint, für „Im Modell enthalten“. Eigene Kopie der Gewichte: Sie zeigen sonst in die
+        # eingeblendete Modelldatei – bleibt der VAE (bei fp16-fix) als Reserve im Arbeitsspeicher, hielte er die
+        # ganze Datei (~6,5 GB) belegt, obwohl das Modell längst auf der Grafikkarte liegt.
+        for t in list(pipe.vae.parameters()) + list(pipe.vae.buffers()):
+            if t.device.type == "cpu":
+                t.data = t.data.clone()
+        self.builtin_vae = pipe.vae
         self._set_vae(pipe, cfg, place=False)
         if self.low_vram:
             pipe.enable_model_cpu_offload()

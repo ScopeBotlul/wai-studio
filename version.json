@@ -1,7 +1,9 @@
 {
-  "version": "1.4.4",
+  "version": "1.4.5",
   "name": "WAI Studio",
   "changes": [
-    "Speicher: Erledigte Aufträge behalten ihre Eingabebilder (Bild → Bild, Referenz, Pose, Video-Startbild) und die Zwischenvorschau nicht mehr im Arbeitsspeicher"
+    "Speicher: Freigegebener Arbeitsspeicher geht sofort an Windows zurück, statt von PyTorch zurückgehalten zu werden",
+    "Speicher: Die Modelldatei (~6,5 GB) bleibt nach dem Laden nicht mehr im Arbeitsspeicher eingeblendet",
+    "Log: Keine falschen Absturz-Einträge mehr aus dem Programmfenster"
   ]
 }

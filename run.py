@@ -1,6 +1,14 @@
 """Startet WAI Studio. Optionen: --port 7860  --window (eigenes Fenster via pywebview)  --no-browser"""
+import os
 import sys
 from pathlib import Path
+
+# PyTorch für Windows hat eine eigene Speicherverwaltung (mimalloc) eingebaut, die freigegebenen Arbeitsspeicher
+# sonst für später behält: nach dem Laden eines Modells blieben so mehrere GB belegt, obwohl die Gewichte längst auf
+# der Grafikkarte liegen. So gibt sie ihn sofort an Windows zurück. Muss vor dem ersten „import torch“ gesetzt sein.
+os.environ.setdefault("MIMALLOC_PURGE_DECOMMITS", "1")
+os.environ.setdefault("MIMALLOC_PURGE_DELAY", "0")
+os.environ.setdefault("MIMALLOC_RESET_DECOMMITS", "1")  # gleiche Einstellung unter dem Namen älterer Versionen
 
 from app import console
 
@@ -11,7 +19,6 @@ console.setup(LOG)
 NO_CONSOLE = sys.__stdout__ is None  # mit pythonw gestartet
 
 import argparse
-import os
 import threading
 import time
 import webbrowser

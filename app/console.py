@@ -54,11 +54,14 @@ def setup(log: Path):
     sys.stdout = sys.stderr = _tee
     # Bei einem harten Absturz (Zugriffsverletzung in torch o. Ä.) die Python-Aufrufe aller Threads ins Protokoll,
     # sonst sieht man nur „Server beendet (Code 3221225477)“ ohne Hinweis, wobei es passiert ist.
-    try:
-        import faulthandler
-        faulthandler.enable(file=f, all_threads=True)
-    except Exception:  # noqa: BLE001
-        pass
+    # Nur im Server: Im Fenster-Prozess meldet Windows harmlose, abgefangene Ausnahmen der Fenster-Technik
+    # (z. B. 0x8001010d), die sonst als „Windows fatal exception“ im Protokoll stünden.
+    if "--child" in sys.argv or "--window" not in sys.argv:
+        try:
+            import faulthandler
+            faulthandler.enable(file=f, all_threads=True)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _k32():
