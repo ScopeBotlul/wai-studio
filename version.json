@@ -1,7 +1,11 @@
 {
-  "version": "1.2.8",
+  "version": "1.2.9",
   "name": "WAI Studio",
   "changes": [
-    "Update-Suche findet neue Versionen sofort (vorher bis zu 5 Minuten Verzögerung durch den GitHub-Zwischenspeicher)"
+    "Einstellungen → Farbschema: 7 Vorlagen (Violett, Ozean, Smaragd, Sonnenuntergang, Rosé, Feuer, Graphit)",
+    "Grundton wählbar: Dunkel, Schwarz (OLED) oder Hell",
+    "Eigene Haupt- und Zweitfarbe per Farbwähler, mit Live-Vorschau",
+    "Schrift auf farbigen Knöpfen passt sich automatisch an (dunkel auf hellen Farben wie Gelb)",
+    "Das Schema wird gespeichert und gilt sofort beim nächsten Start"
   ]
 }
