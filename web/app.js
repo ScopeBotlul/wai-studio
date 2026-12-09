@@ -2000,7 +2000,7 @@ const UPD = {
     const box = $('#upd-pysw'); if (!box) return;
     let s; try { s = await api('/api/pyswitch'); } catch (e) { box.innerHTML = `<span class="hint">${esc(e.message)}</span>`; return; }
     const STEP = { suche: 'Suche Python …', python: 'Installiere Python 3.12 …', venv: 'Erstelle Umgebung …', pakete: 'Installiere Pakete …', test: 'Teste …' };
-    const logHtml = s.log ? `<pre class="pip-log" id="upd-pysw-log" style="max-height:220px">${esc(s.log)}</pre>` : '';
+    const logHtml = s.log ? `<pre class="log" id="upd-pysw-log" style="max-height:240px;overflow:auto;white-space:pre-wrap;margin-top:8px">${esc(s.log)}</pre>` : '';
     if (s.running) box.innerHTML = `<div class="hint">⏳ ${esc(STEP[s.step] || 'Läuft …')} (Fenster darf offen bleiben)</div>${logHtml}`;
     else if (s.ready) box.innerHTML = `<div class="row" style="gap:8px;align-items:center">
         <button class="btn primary" id="upd-pysw-go">⟳ Umstellen &amp; neu starten</button>

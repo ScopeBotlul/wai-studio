@@ -79,8 +79,8 @@ def find_python() -> tuple[str, tuple] | None:
 def _run(cmd: list[str], **kw) -> int:
     """Befehl ausführen und Ausgabe ins Protokoll streamen."""
     _log("> " + " ".join(cmd))
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-                            cwd=ROOT, creationflags=NOWIN, **kw)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                            cwd=ROOT, creationflags=NOWIN, env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}, **kw)
     for line in proc.stdout:
         line = line.rstrip()
         if line and not line.startswith(("   ━", "     ━")):  # Fortschrittsbalken von pip weglassen
@@ -143,12 +143,12 @@ def _work():
         else:
             _log("Setze vorhandene .venv-new fort …")
         _state["step"] = "pakete"
-        _run([str(py), "-m", "pip", "install", "--upgrade", "pip"])
+        _run([str(py), "-m", "pip", "install", "--progress-bar", "off", "--upgrade", "pip"])
         _log("Installiere PyTorch mit CUDA (ca. 3 GB, dauert je nach Internet ein paar Minuten) …")
-        if _run([str(py), "-m", "pip", "install", "torch", "torchvision", "--index-url", TORCH_INDEX]):
+        if _run([str(py), "-m", "pip", "install", "--progress-bar", "off", "torch", "torchvision", "--index-url", TORCH_INDEX]):
             raise RuntimeError("PyTorch-Installation fehlgeschlagen (siehe Protokoll).")
         _log("Installiere weitere Pakete …")
-        if _run([str(py), "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")]):
+        if _run([str(py), "-m", "pip", "install", "--progress-bar", "off", "-r", str(ROOT / "requirements.txt")]):
             raise RuntimeError("Paket-Installation fehlgeschlagen (siehe Protokoll).")
         _state["step"] = "test"
         if _run([str(py), "-c", "import torch, diffusers, fastapi, uvicorn, webview; "
