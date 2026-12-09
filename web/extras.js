@@ -112,7 +112,7 @@ const TagAC = {
   },
   close() { this.box?.classList.add('hidden'); this.items = []; },
   onKey(e) {
-    if (this.box.classList.contains('hidden') || e.target !== this.ta) return;
+    if (this.box.classList.contains('hidden') || e.target !== this.ta || e.ctrlKey) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       this.idx = (this.idx + (e.key === 'ArrowDown' ? 1 : -1) + this.items.length) % this.items.length;

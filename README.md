@@ -33,6 +33,8 @@ Voraussetzung: NVIDIA-GPU mit ≥ 8 GB VRAM (mit Einstellung „Wenig VRAM“ ab
 
 ### Prompt-Syntax
 - Gewichtung wie A1111: `(silver hair:1.3)`, `(smile)`, `[background]`
+- **Gewichtungs-Regler:** Cursor in einen Tag setzen → kleine Leiste über dem Feld (− / Wert / + / ↺), alternativ Strg+↑/↓ in 0,05er-Schritten
+- **Keine doppelten Tags:** steht ein Tag schon im Prompt (auch in einem anderen Feld oder mit anderer Gewichtung), wird er nicht noch einmal eingefügt
 - Wildcards: `{red|blue|green} dress` → pro Bild zufällig (seed-abhängig)
 - Lange Prompts (> 77 Token) werden vollständig berücksichtigt.
 - Tags mit Klammern im Namen (z. B. `rossi_(arknights)`) werden beim Einfügen automatisch maskiert: `rossi_\(arknights\)`.

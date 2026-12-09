@@ -42,8 +42,18 @@ const PromptUI = (() => {
     out.push(cur);
     return out.map(t => t.trim().replace(/\s+/g, ' ')).filter(Boolean);
   }
-  const norm = t => String(t).toLowerCase().replace(/_/g, ' ').replace(/\\([()])/g, '$1')
-    .replace(/^\((.*):\s*-?[\d.]+\)$/, '$1').replace(/^\(([^()]*)\)$/, '$1').replace(/^\[([^[\]]*)\]$/, '$1').trim();
+  // Vergleichsform eines Tags: ohne Gewichtung/Klammern, "_" = Leerzeichen → "(blue eyes:1.2)" == "((blue_eyes))"
+  const norm = t => {
+    let s = String(t).toLowerCase().replace(/_/g, ' ').trim(), prev;
+    do {
+      prev = s;
+      s = s.replace(/^\((.*):\s*-?[\d.]+\)$/, '$1').replace(/^\((.*)\)$/, '$1').replace(/^\[(.*)\]$/, '$1').trim();
+    } while (s !== prev);
+    return s.replace(/\\([()])/g, '$1').replace(/\s+/g, ' ');
+  };
+
+  // Darf mehrfach vorkommen: BREAK-Trenner und Wildcards {a|b}
+  const repeatable = t => /^BREAK$/.test(t.trim()) || /[{}|]/.test(t);
 
   let CHARS = new Set();
   fetch('/api/tags/characters').then(r => r.json()).then(l => CHARS = new Set(l)).catch(() => {});
@@ -59,7 +69,9 @@ const PromptUI = (() => {
   function sort(text, { triggers = [], keys = KEYS, fallback } = {}) {
     const f = {};
     keys.forEach(k => f[k] = []);
+    const seen = new Set();
     split(text).forEach(t => {
+      if (!repeatable(t)) { if (seen.has(norm(t))) return; seen.add(norm(t)); }
       let k = classify(t, triggers);
       if (!keys.includes(k)) k = fallback || keys[keys.length - 1];
       f[k].push(t);
@@ -115,7 +127,7 @@ const PromptUI = (() => {
         <button class="btn small ghost" id="${id}-pclear" title="Alle Prompt-Felder leeren">Leeren</button></div>
       ${fieldsHTML(id, KEYS)}
       <textarea id="${id}-prompt" rows="5" class="hidden" placeholder="1girl, solo, long silver hair, school uniform, cherry blossoms, smile"></textarea>
-      <div class="hint">Tippen zeigt passende Tags – auch auf Deutsch („rote Ha…“) · ↑↓ + Enter · Gewichtung (tag:1.2) · Wildcards {rot|blau}</div>`;
+      <div class="hint">Tippen zeigt passende Tags – auch auf Deutsch („rote Ha…“) · ↑↓ + Enter · Gewichtung: Cursor in einen Tag setzen → Leiste oben rechts oder Strg+↑/↓ · keine doppelten Tags · Wildcards {rot|blau}</div>`;
   }
   const mode = id => ($(`#${id}-pmode .active`)?.dataset.m) || 'struct';
   function setMode(id, m) {
@@ -185,7 +197,196 @@ const PromptUI = (() => {
 
   // Figuren, die das Modell schon über ihren Danbooru-Tag kennt (z. B. "frieren")
   const knownChars = text => split(text || '').filter(t => CHARS.has(norm(t)));
-  return { CATS, KEYS, split, norm, classify, sort, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
+  return { CATS, KEYS, split, norm, repeatable, classify, sort, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
     get, setText, setMode, mode, state, restore, addTags, removeTags, knownChars };
 })();
 window.PromptUI = PromptUI;
+
+/* ============================================================ Tag-Werkzeuge
+   1) Keine doppelten Tags: ein abgeschlossener Tag (Komma, Vorschlag übernommen, Einfügen, Feld verlassen),
+      der im selben Prompt schon steht, wird wieder entfernt – mit Hinweis, wo er bereits steht.
+   2) Gewichtung: steht der Cursor in einem Tag, zeigt eine kleine Leiste − 1.15 + ; Strg+↑/↓ geht auch. */
+const TagTools = (() => {
+  const STEP = 0.05, MIN = 0.1, MAX = 2;
+  const SCOPE = '.pgrid textarea, textarea[id$="-prompt"], textarea[id$="-negative"], [id$="-reg-list"] textarea, #cm-style, #cm-negative';
+  const inScope = el => el?.tagName === 'TEXTAREA' && el.matches(SCOPE) && !el.matches('#vid-prompt, [data-noac]');
+  // Felder, die zusammen einen Prompt bilden: alle Kategorie-Felder eines Panels, sonst das Feld allein
+  const group = ta => ta.closest('.pgrid') ? [...ta.closest('.pgrid').querySelectorAll('textarea')] : [ta];
+
+  // Tags mit Position: [{text, start, end}] – Kommas/Zeilenumbrüche auf Klammerebene 0 trennen
+  function spans(v) {
+    const out = []; let depth = 0, s = 0;
+    for (let i = 0; i <= v.length; i++) {
+      const ch = v[i];
+      if (ch === '(' && v[i - 1] !== '\\') depth++;
+      else if (ch === ')' && v[i - 1] !== '\\') depth = Math.max(0, depth - 1);
+      if (i === v.length || ((ch === ',' || ch === '\n') && depth === 0)) {
+        const raw = v.slice(s, i), lead = raw.length - raw.trimStart().length, text = raw.trim();
+        if (text) out.push({ text, start: s + lead, end: s + lead + text.length });
+        s = i + 1;
+      }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ Doppelte entfernen
+  function flash(ta) {
+    const lab = ta.closest('.pfield') || ta;
+    lab.classList.remove('flash'); void lab.offsetWidth; lab.classList.add('flash');
+  }
+  /* Entfernt in `ta` Tags, die schon (weiter vorne) im selben Prompt stehen. Der Tag unter dem Cursor bleibt,
+     solange noch getippt wird (sonst würde "blue" verschwinden, während man "blue eyes" schreibt). */
+  function dedupe(ta, { typing = false } = {}) {
+    const N = PromptUI.norm, others = new Map();
+    group(ta).forEach(o => { if (o !== ta) spans(o.value).forEach(t => { if (!PromptUI.repeatable(t.text)) others.set(N(t.text), o); }); });
+    const v = ta.value, caret = ta.selectionStart, list = spans(v), seen = new Set(), drop = [];
+    list.forEach(t => {
+      if (PromptUI.repeatable(t.text)) return;
+      const n = N(t.text);
+      if (typing && caret === t.end && !/^\s*,/.test(v.slice(t.end))) {
+        seen.add(n); return;  // wird gerade getippt
+      }
+      if (seen.has(n) || others.has(n)) drop.push({ ...t, where: others.get(n) || ta });
+      seen.add(n);
+    });
+    if (!drop.length) return [];
+    let out = v, c = caret;
+    drop.slice().reverse().forEach(t => {
+      // Tag samt angrenzendem Komma/Leerraum entfernen
+      let a = t.start, b = t.end;
+      const after = out.slice(b).match(/^\s*,\s*/);
+      if (after) b += after[0].length;
+      else { const before = out.slice(0, a).match(/,\s*$/); if (before) a -= before[0].length; }
+      out = out.slice(0, a) + out.slice(b);
+      if (c > a) c -= Math.min(c, b) - a;
+    });
+    ta.value = out;
+    if (document.activeElement === ta) ta.setSelectionRange(c, c);
+    const names = [...new Set(drop.map(d => d.text))];
+    const where = drop[0].where;
+    const lab = where.closest('.pfield')?.querySelector('span')?.textContent;
+    toast(`${names.length > 1 ? names.length + ' Tags stehen' : '„' + names[0] + '“ steht'} schon im Prompt${lab && where !== ta ? ' (' + lab + ')' : ''} – nicht doppelt eingefügt`);
+    flash(where);
+    return names;
+  }
+
+  // ------------------------------------------------------------ Gewichtung
+  function parse(text) {
+    let m = text.match(/^\((.*):\s*(-?[\d.]+)\)$/s);
+    if (m && !/^\s*$/.test(m[1])) return { tag: m[1].trim(), w: parseFloat(m[2]) };
+    let w = 1, t = text;
+    while ((m = t.match(/^\((.*)\)$/s)) && balanced(m[1])) { w *= 1.1; t = m[1].trim(); }
+    while ((m = t.match(/^\[(.*)\]$/s))) { w *= 0.9; t = m[1].trim(); }
+    return { tag: t, w: Math.round(w * 100) / 100 };
+  }
+  function balanced(s) {
+    let d = 0;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '(' && s[i - 1] !== '\\') d++;
+      else if (s[i] === ')' && s[i - 1] !== '\\' && --d < 0) return false;
+    }
+    return d === 0;
+  }
+  const fmt = (tag, w) => Math.abs(w - 1) < 0.001 ? tag : `(${tag}:${(+w.toFixed(2)).toString()})`;
+  const weighable = t => t && !PromptUI.repeatable(t) && !/^<.*>$/.test(t);
+
+  function current(ta) {
+    if (!inScope(ta) || ta.selectionStart !== ta.selectionEnd && spans(ta.value.slice(ta.selectionStart, ta.selectionEnd)).length > 1) return null;
+    const c = ta.selectionStart;
+    const t = spans(ta.value).find(s => c >= s.start && c <= s.end);
+    return t && weighable(t.text) ? { ...t, ...parse(t.text) } : null;
+  }
+  function setWeight(ta, w) {
+    const t = current(ta);
+    if (!t) return;
+    w = Math.min(MAX, Math.max(MIN, Math.round(w * 100) / 100));
+    const rep = fmt(t.tag, w), v = ta.value;
+    ta.value = v.slice(0, t.start) + rep + v.slice(t.end);
+    // Cursor im Tag-Text halten, damit weitere Klicks/Tasten denselben Tag treffen
+    const off = rep.indexOf(t.tag), pos = t.start + (off < 0 ? 0 : off) + t.tag.length;
+    ta.setSelectionRange(pos, pos);
+    // Änderung melden (Rückgängig, Bereiche …), aber ohne Vorschlagsliste – die würde sonst das nächste Feld verdecken
+    const ac = typeof TagAC !== 'undefined' ? TagAC : null;
+    if (ac) ac.mute = true;
+    try { ta.dispatchEvent(new Event('input', { bubbles: true })); } finally { if (ac) { ac.mute = false; ac.close(); } }
+    show(ta);
+  }
+
+  // ------------------------------------------------------------ Leiste
+  let bar = null, barTa = null;
+  function makeBar() {
+    bar = document.createElement('div');
+    bar.className = 'wbar hidden';
+    bar.innerHTML = `<span class="wt" title="Tag unter dem Cursor"></span>
+      <button data-d="-1" title="Schwächer (Strg+↓)">−</button>
+      <input type="number" step="${STEP}" min="${MIN}" max="${MAX}" title="Gewichtung: 1 = normal, über 1 stärker, unter 1 schwächer. Üblich: 0.6 – 1.4">
+      <button data-d="1" title="Stärker (Strg+↑)">+</button>
+      <button data-d="0" class="wr" title="Auf 1 zurücksetzen">↺</button>`;
+    document.body.appendChild(bar);
+    bar.addEventListener('mousedown', e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
+    bar.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b || !barTa) return;
+      const t = current(barTa); if (!t) return;
+      const d = +b.dataset.d;
+      setWeight(barTa, d ? t.w + d * STEP : 1);
+    });
+    const inp = bar.querySelector('input');
+    inp.addEventListener('change', () => {
+      if (!barTa) return;
+      const w = parseFloat(inp.value);
+      const ta = barTa;
+      ta.focus(); ta.setSelectionRange(bar._caret, bar._caret);
+      if (!isNaN(w)) setWeight(ta, w);
+    });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.dispatchEvent(new Event('change')); } });
+  }
+  function show(ta) {
+    if (!bar) makeBar();
+    const t = document.activeElement === ta ? current(ta) : null;
+    if (!t) return hide();
+    barTa = ta; bar._caret = ta.selectionStart;
+    bar.querySelector('.wt').textContent = t.tag.length > 28 ? t.tag.slice(0, 27) + '…' : t.tag;
+    const inp = bar.querySelector('input');
+    if (document.activeElement !== inp) inp.value = t.w.toFixed(2);
+    bar.classList.toggle('changed', Math.abs(t.w - 1) > 0.001);
+    bar.classList.remove('hidden');
+    const r = ta.getBoundingClientRect(), bw = bar.offsetWidth;
+    bar.style.left = Math.max(4, Math.min(r.right - bw, innerWidth - bw - 4)) + 'px';
+    bar.style.top = Math.max(4, r.top - bar.offsetHeight - 2) + 'px';
+  }
+  function hide() { bar?.classList.add('hidden'); }
+
+  // ------------------------------------------------------------ Ereignisse
+  function init() {
+    document.addEventListener('input', e => {
+      const ta = e.target;
+      if (!inScope(ta)) return;
+      const t = e.inputType || '';
+      // Komma/Umbruch getippt, Einfügen, Drag&Drop oder Programm (Vorschlag übernommen) → Tag ist abgeschlossen
+      if (!e.isTrusted || t === 'insertFromPaste' || t === 'insertFromDrop' || t === 'insertLineBreak' || (t === 'insertText' && e.data === ','))
+        dedupe(ta, { typing: false });
+      if (document.activeElement === ta) show(ta);
+    });
+    document.addEventListener('focusout', e => {
+      if (!inScope(e.target)) return;
+      dedupe(e.target, { typing: false });
+      setTimeout(() => { if (!bar?.contains(document.activeElement) && !inScope(document.activeElement)) hide(); }, 120);
+    });
+    const upd = e => { if (inScope(e.target)) show(e.target); };
+    document.addEventListener('focusin', upd);
+    document.addEventListener('mouseup', upd);
+    document.addEventListener('keyup', upd);
+    document.addEventListener('scroll', () => { if (barTa && document.activeElement === barTa) show(barTa); else hide(); }, true);
+    window.addEventListener('resize', hide);
+    document.addEventListener('keydown', e => {
+      if (!e.ctrlKey || e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || !inScope(e.target)) return;
+      const t = current(e.target);
+      if (!t) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      setWeight(e.target, t.w + (e.key === 'ArrowUp' ? STEP : -STEP));
+    }, true);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+  return { dedupe, parse, spans };
+})();
+window.TagTools = TagTools;

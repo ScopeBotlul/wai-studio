@@ -1,9 +1,8 @@
 {
-  "version": "1.4.5",
+  "version": "1.4.6",
   "name": "WAI Studio",
   "changes": [
-    "Speicher: Freigegebener Arbeitsspeicher geht sofort an Windows zurück, statt von PyTorch zurückgehalten zu werden",
-    "Speicher: Die Modelldatei (~6,5 GB) bleibt nach dem Laden nicht mehr im Arbeitsspeicher eingeblendet",
-    "Log: Keine falschen Absturz-Einträge mehr aus dem Programmfenster"
+    "Prompt: Doppelte Tags werden verhindert – steht ein Tag schon im Prompt (auch in einem anderen Feld oder gewichtet), wird er nicht noch einmal eingefügt",
+    "Prompt: Gewichtungs-Regler – Cursor in einen Tag setzen, dann über die kleine Leiste (− / Wert / + / ↺) oder mit Strg+↑/↓ stärker oder schwächer machen"
   ]
 }

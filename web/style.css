@@ -232,6 +232,15 @@ table.pk td, table.pk th { padding: 6px; border-bottom: 1px solid var(--line); t
   overflow: auto; box-shadow: 0 8px 30px #000a; padding: 3px; font-size: 13px; max-width: 520px; }
 .ac-it { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
 .ac-it.on, .ac-it:hover { background: #7c6cff40; }
+.wbar { position: fixed; z-index: 190; display: flex; align-items: center; gap: 3px; background: var(--panel2); border: 1px solid var(--line);
+  border-radius: 7px; padding: 2px 4px; font-size: 12px; box-shadow: 0 4px 16px #0008; }
+.wbar.changed { border-color: var(--accent); }
+.wbar .wt { color: var(--muted); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; }
+.wbar button { background: none; border: 0; color: var(--text); cursor: pointer; padding: 1px 6px; border-radius: 4px; font-size: 13px; line-height: 1.2; }
+.wbar button:hover { background: #7c6cff40; }
+.wbar .wr { color: var(--muted); }
+.wbar input { width: 54px; padding: 1px 3px; font-size: 12px; text-align: center; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--text); }
+.wbar.changed input { border-color: var(--accent); }
 .ac-it .t { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .ac-it .al { color: var(--muted); font-size: 11px; }
 .ac-it .n { color: var(--muted); font-size: 11px; min-width: 36px; text-align: right; }
