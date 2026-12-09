@@ -143,10 +143,11 @@ def search_loras(query: str = "", sort: str = "Most Downloaded", period: str = "
     bases = video_bases("" if video == "all" else video) if video else compatible_bases(cfg.get("include_noobai", False))
     show_nsfw = bool(cfg.get("show_nsfw"))
     params: list[tuple[str, str]] = [("limit", str(limit)), ("nsfw", "true" if show_nsfw else "false")]
-    if not query:
-        # Civitai-Fehler: Mit sort/period ignoriert die API den Suchbegriff und liefert einfach die beliebtesten
-        # LoRAs. Mit Suchbegriff deshalb ohne – dann sortiert Civitai nach Relevanz.
-        params += [("sort", sort), ("period", period)]
+    if sort == "Relevance" and query:
+        pass  # ohne sort/period sortiert Civitai nach Treffergüte. Mit Sortierung findet die Suche manche Begriffe
+        # nicht (z. B. „blue archive“ → die beliebtesten LoRAs überhaupt), andere schon.
+    else:
+        params += [("sort", "Most Downloaded" if sort == "Relevance" else sort), ("period", period)]
     params += [("types", t) for t in LORA_TYPES]
     params += [("baseModels", b) for b in bases]
     if query:

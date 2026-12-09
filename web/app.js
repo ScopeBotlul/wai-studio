@@ -1165,8 +1165,9 @@ const BR = {
     try {
       if (this.src === 'local') return await (this.video ? this.localVideo() : this.local());
       const query = $('#br-query').value.trim();
-      // Mit Suchbegriff sortiert Civitai nach Relevanz (Sortierung/Zeitraum würden die Suche aushebeln)
-      ['#br-sort', '#br-period'].forEach(s => { $(s).disabled = !!query; $(s).title = query ? 'Bei einer Suche wird nach Relevanz sortiert' : ''; });
+      // Relevanz mit Suchbegriff: ohne Zeitraum (Civitai sortiert dann selbst nach Treffergüte)
+      const rel = query && $('#br-sort').value === 'Relevance';
+      $('#br-period').disabled = rel; $('#br-period').title = rel ? 'Bei „Relevanz“ wird der ganze Zeitraum durchsucht' : '';
       const qs = new URLSearchParams({ query, sort: $('#br-sort').value, period: $('#br-period').value });
       if (this.cursor) qs.set('cursor', this.cursor);
       if (this.creator) qs.set('username', this.creator);
