@@ -1,8 +1,9 @@
 {
-  "version": "1.5.2",
+  "version": "1.5.3",
   "name": "WAI Studio",
   "changes": [
-    "Sortieren ordnet deutlich mehr Tags ein: viele neue Begriffe für Kleidung, Pose, Ausdruck, Ort und Stil (z. B. ascot, wariza, pillow, signature)",
-    "Unbekannte Tags werden in der Danbooru-Tagliste nachgeschlagen: Figuren und Serien ohne Klammer-Schreibweise landen bei „Charakter“, Künstler und Meta-Tags bei „Stil“"
+    "Getippte Tags springen nach dem Komma (oder beim Verlassen des Feldes) automatisch in ihr passendes Feld, z. B. „long hair“ von Charakter nach Aussehen",
+    "Sortieren: Tags, die keine Regel kennt, bleiben in ihrem Feld statt nach „Sonstiges“ zu wandern",
+    "Fehler behoben: Tags mit „o“ am Anfang (outdoors, ocean, onsen, obi, overalls …) wurden als Smiley erkannt und landeten bei „Ausdruck“"
   ]
 }

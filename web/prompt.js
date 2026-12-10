@@ -23,10 +23,10 @@ const PromptUI = (() => {
     // Figur (Serie), z. B. "rossi (arknights)" – aber nicht "bow (weapon)" o. ä.
     ['charakter', /\((?!medium|weapon|object|instrument|food|animal|plant|pattern|hairstyle|cosplay|style|mood|clothing|shape|creature|emblem|symbol|module|meme|artwork)[^():]*[a-z][^():]*\)\s*$/i],
     ['kamera', W(String.raw`\b(close-up|closeup|upper body|lower body|full body|cowboy shot|portrait|from (above|below|side|behind|front)|dynamic angle|low angle|high angle|pov|looking (at|away|back|up|down|to the side|ahead)|eye contact|dutch angle|wide shot|very wide shot|profile|straight-on|facing (viewer|away)|depth of field|blurry (background|foreground)|bokeh|foreshortening|out of frame|head tilt|split screen|multiple views|aerial)\b`)],
-    ['ausdruck', W(String.raw`\b(smile|smiling|grin|laugh(ing)?|blush(ing)?|open mouth|closed mouth|tears|crying|angry|anger|sad|surprised|shocked|expressionless|happy|pout(ing)?|frown(ing)?|smug|embarrassed|tongue( out)?|wink|closed eyes|half-closed eyes|scared|serious|annoyed|nervous|sweat(drop)?|parted lips|clenched teeth|teeth|furrowed brow|raised eyebrows?|light smile|evil smile|crazy|sleepy|bored|excited|determined|confused|wavy mouth|trembling|crying with eyes open|naughty face|light blush|sparkling eyes|happy tears|:d|:o|:3|;d|;\)|>_<|\^_\^|o_o|=_=)\b|^[:;>^o=][a-z_<>()3^]+$|^\^ \^$|^\?+$|^!+$`)],
+    ['ausdruck', W(String.raw`\b(smile|smiling|grin|laugh(ing)?|blush(ing)?|open mouth|closed mouth|tears|crying|angry|anger|sad|surprised|shocked|expressionless|happy|pout(ing)?|frown(ing)?|smug|embarrassed|tongue( out)?|wink|closed eyes|half-closed eyes|scared|serious|annoyed|nervous|sweat(drop)?|parted lips|clenched teeth|teeth|furrowed brow|raised eyebrows?|light smile|evil smile|crazy|sleepy|bored|excited|determined|confused|wavy mouth|trembling|crying with eyes open|naughty face|light blush|sparkling eyes|happy tears|:d|:o|:3|;d|;\)|>_<|\^_\^|o_o|=_=)\b|^[:;>=][a-z_<>()3^]+$|^\^+$|^\^ \^$|^\?+$|^!+$`)],
     ['pose', W(String.raw`\b(sitting|seiza|standing|lying|kneeling|squatting|crouching|walking|running|jumping|flying|floating|falling|leaning( forward| back)?|bent over|arms? (up|behind|crossed|raised|at sides)|arm support|crossed arms|hands? (on|up|in|together|behind|between|over)|hand on|holding|reaching|stretching|pointing|waving|peace sign|v sign|salute|thumbs up|crossed legs|legs (up|apart|together|crossed)|knees up|spread|on back|on stomach|on side|fighting stance|dancing|sleeping|eating|drinking|reading|writing|singing|playing|hug(ging)?|kiss(ing)?|carrying|riding|swimming|bathing|wading|dynamic pose|action|attacking|casting|fighting|t-pose|contrapposto|head rest|chin rest|own hands together|outstretched|leg up|wariza|mouth hold|^v$|hand up|arm up|selfie|stretch|yawning|praying|clenched hands?|fist|paw pose|claw pose|heart hands|finger to mouth|index finger raised|looking at phone)\b`)],
-    ['kleidung', W(String.raw`\b(dress|shirt|t-shirt|blouse|skirt|uniform|jacket|coat|cloak|cape|capelet|hood|hoodie|hooded|pants|trousers|shorts|jeans|socks|thighhighs|kneehighs|pantyhose|legwear|stockings|boots|shoes|footwear|sandals|heels|slippers|gloves|mittens|hat|cap|beret|helmet|bow|ribbon|hair ornament|hairclip|hair clip|hairband|headband|headwear|headpiece|headphones|crown|tiara|earrings?|rings?|necklace|pendant|choker|jewelry|bracelet|ring|glasses|eyewear|sunglasses|goggles|mask|scarf|tie|necktie|bowtie|bikini|swimsuit|leotard|armor|armour|apron|kimono|yukata|hakama|sweater|cardigan|vest|corset|belt|pouch|strap|bag|backpack|sleeves|sleeveless|collar|frills|frilled|lace|bodysuit|underwear|bra|panties|lingerie|nude|naked|topless|clothes|clothing|outfit|costume|serafuku|blazer|camisole|gown|robe|holster|sash|veil|maid|nurse|witch|cosplay|buttons|double-breasted|zipper|pocket|cuffs|wrist|ankle|garter|harness|tabard|pauldrons?|gauntlets?|weapon|sword|katana|staff|wand|gun|rifle|bow \(weapon\)|spear|axe|shield|book|umbrella|phone|cup|flower in hair|hair flower|hair bow|hair ribbon|alternate costume|print|miniskirt|microskirt|pleated|sundress|overalls|brooch|pin|badge|headset|earpiece|magical girl|idol|cheerleader|thighhigh|thigh strap|wristband|armband|arm warmers|leg warmers|detached sleeves|neckerchief|sailor collar|hair tie|scrunchie|hair stick|hairpin|epaulettes?|medal|amulet|talisman|mantle|poncho|parka|tunic|shawl|stole|obi|haori|cheongsam|china dress|qipao|hanfu|tuxedo|suit|crop top|tank top|tube top|halterneck|off-shoulder|off shoulder|turtleneck|bunny suit|fishnets|leggings|tights|loafers|sneakers|mary janes|bandeau|bloomers|sarong|pareo|chain|bell|tassel|feather hair ornament|emblem|insignia|wristwatch|watch|ascot|fur trim|fur-trimmed|strapless|highleg|denim|suspenders|eyepatch|headgear|piercing|ear piercing|gem|gemstone|jewel|stuffed toy|stuffed animal|plush|cellphone|smartphone|bottle|military uniform|military hat|bandana|bandaid|cross necklace|lanyard|name tag|shoulder armor|knee pads|elbow gloves|fingerless gloves|detached collar|bowtie|neck bell|hair bobbles|hair beads|hairpin|food in mouth)\b`)],
-    ['aussehen', W(String.raw`\b(hair|eyes|eye|pupils|iris|skin|tan|tanned|dark-skinned|pale|ears|tail|wings|horns?|halo|breasts|chest|flat chest|tall|short|petite|muscular|abs|freckles|mole|fang|fangs|elf|animal ears|kemonomimi|bangs|sidelocks|ponytail|twintails|braid|braids|bun|ahoge|drill|side up|two side up|hair intakes|odango|lips|eyelashes|eyebrows|makeup|lipstick|nail|nails|heterochromia|body|thighs|curvy|slim|plump|young|mature|old|aged|loli|shota|androgynous|bob cut|hime cut|ringlets|forehead|scar|tattoo|bandage|glowing eyes|slit pupils|catgirl|foxgirl|wolf girl|kitsune|demon|angel|vampire|robot|android|mecha|monster girl|collarbone|bare shoulders|bare arms|fingernails|animal ear fluff|facial mark|alternate hairstyle|animal hands|animal nose|animal feet|bun cover|cat girl|fox girl|horse girl|dog girl|furry|bandages|wet|beard|mustache|stubble|whisker markings|pointy ears|hair between eyes|blunt bangs|swept bangs|parted bangs|asymmetrical bangs|multicolored hair|streaked hair|gradient hair|colored inner hair|eyeshadow|eyeliner|blood on face)\b`)],
+    ['kleidung', W(String.raw`\b(dress|shirt|t-shirt|blouse|skirt|uniform|jacket|coat|cloak|cape|capelet|hood|hoodie|hooded|pants|trousers|shorts|jeans|socks|thighhighs|kneehighs|pantyhose|legwear|stockings|boots|shoes|footwear|sandals|heels|slippers|gloves|mittens|hat|cap|beret|helmet|bow|ribbon|hair ornament|hairclip|hair clip|hairband|headband|headwear|headpiece|headphones|crown|tiara|earrings?|rings?|necklace|pendant|choker|jewelry|bracelet|ring|glasses|eyewear|sunglasses|goggles|mask|scarf|tie|necktie|bowtie|bikini|swimsuit|leotard|armor|armour|apron|kimono|yukata|hakama|sweater|cardigan|vest|corset|belt|pouch|strap|bag|backpack|sleeves|sleeveless|collar|frills|frilled|lace|bodysuit|underwear|bra|panties|lingerie|nude|naked|topless|clothes|clothing|outfit|costume|serafuku|blazer|camisole|gown|robe|holster|sash|veil|maid|nurse|witch|cosplay|buttons|double-breasted|zipper|pocket|cuffs|wrist|ankle|garter|harness|tabard|pauldrons?|gauntlets?|weapon|sword|katana|staff|wand|gun|rifle|bow \(weapon\)|spear|axe|shield|book|umbrella|phone|cup|flower in hair|hair flower|hair bow|hair ribbon|alternate costume|print|miniskirt|microskirt|pleated|sundress|overalls|brooch|pin|badge|headset|earpiece|magical girl|idol|cheerleader|thighhigh|thigh strap|wristband|armband|arm warmers|leg warmers|detached sleeves|neckerchief|sailor collar|hair tie|scrunchie|hair stick|hairpin|epaulettes?|medal|amulet|talisman|mantle|poncho|parka|tunic|shawl|stole|obi|haori|cheongsam|china dress|qipao|hanfu|tuxedo|suit|crop top|tank top|tube top|halterneck|off-shoulder|off shoulder|turtleneck|bunny suit|fishnets|leggings|tights|loafers|sneakers|mary janes|bandeau|bloomers|sarong|pareo|chain|bell|tassel|feather hair ornament|emblem|insignia|wristwatch|watch|ascot|fur trim|fur-trimmed|strapless|highleg|denim|suspenders|eyepatch|headgear|piercing|ear piercing|gem|gemstone|jewel|stuffed toy|stuffed animal|plush|cellphone|smartphone|bottle|military uniform|military hat|bandana|bandaid|cross necklace|lanyard|dog tags|name tag|shoulder armor|knee pads|elbow gloves|fingerless gloves|detached collar|bowtie|neck bell|hair bobbles|hair beads|hairpin|food in mouth)\b`)],
+    ['aussehen', W(String.raw`\b(hair|eyes|eye|pupils|iris|skin|tan|tanned|dark-skinned|pale|ears|tail|wings|horns?|halo|breasts|chest|flat chest|tall|short|petite|muscular|abs|freckles|mole|fang|fangs|elf|animal ears|kemonomimi|bangs|sidelocks|ponytail|twintails|braid|braids|bun|ahoge|drill|side up|two side up|hair intakes|odango|lips|eyelashes|eyebrows|makeup|lipstick|nail|nails|heterochromia|body|thighs|curvy|slim|plump|young|mature|old|aged|loli|shota|androgynous|bob cut|hime cut|ringlets|forehead|scar|tattoo|bandage|glowing eyes|slit pupils|catgirl|foxgirl|wolf girl|kitsune|demon|angel|vampire|robot|android|mecha|monster girl|collarbone|bare shoulders|bare arms|fingernails|animal ear fluff|facial mark|alternate hairstyle|animal hands|animal nose|animal feet|bun cover|cat girl|cat boy|dog boy|fox boy|wolf boy|fox girl|horse girl|dog girl|furry|bandages|wet|beard|mustache|stubble|whisker markings|pointy ears|hair between eyes|blunt bangs|swept bangs|parted bangs|asymmetrical bangs|multicolored hair|streaked hair|gradient hair|colored inner hair|eyeshadow|eyeliner|blood on face)\b`)],
     ['ort', W(String.raw`\b(background|outdoors|indoors|forest|woods|city|cityscape|street|road|town|village|beach|ocean|sea|shore|sky|cloud|clouds|room|bedroom|classroom|school|park|garden|field|meadow|mountain|hill|river|lake|pond|water|waterfall|snow|rain|cafe|restaurant|shop|store|castle|palace|ruins|space|stars|starry|moon|tree|trees|flower|flowers|cherry blossoms|petals|grass|building|window|bed|chair|couch|sofa|table|desk|train|car|bus|stage|library|kitchen|bathroom|bath|onsen|pool|desert|cave|dungeon|temple|shrine|church|bridge|rooftop|alley|scenery|landscape|nature|horizon|sunflower|leaves|autumn|winter|summer|spring|fantasy|sci-fi|cyberpunk|interior|office|hallway|corridor|stairs|balcony|fence|lantern|campfire|fireworks|pillow|curtains|food|fruit|rose|bird|leaf|animal|cat|dog|plant|feathers|bug|butterfly|fire|creature|cushion|blanket|bookshelf|shelf|mirror|lamp|clock|vase|potted plant|cake|candy|dessert|drink|bread|sky|sunlight through|wall|floor|door|tatami|futon|vehicle|carpet|rug|tiles|night sky|moonlight scene)\b`)],
     ['licht', W(String.raw`(sun|moon|star|candle|fire|day|back|side|rim|soft|hard|natural|ambient|neon)light(ing)?\b|\b(light|lighting|lit|shadow|shadows|glow|glowing|sunset|sunrise|dusk|dawn|twilight|backlight(ing)?|rim light|bloom|lens flare|light rays|sunbeam|god rays|dark|darkness|night|evening|day|daytime|morning|golden hour|neon|cinematic|atmospheric|moody|dramatic|soft|warm|cold|colorful|vibrant|pastel|chromatic aberration|film grain|bokeh)\b`)],
   ];
@@ -121,6 +121,68 @@ const PromptUI = (() => {
     return f;
   }
 
+  /* Wie sort, aber Tags, die keine Regel kennt, bleiben in ihrem bisherigen Feld (statt „Sonstiges“). */
+  function sortFields(fields, { triggers = [], keys = KEYS } = {}) {
+    const f = {}, seen = new Set();
+    keys.forEach(k => f[k] = []);
+    keys.forEach(src => split(fields[src] || '').forEach(t => {
+      if (!repeatable(t)) { if (seen.has(norm(t))) return; seen.add(norm(t)); }
+      let k = classify(t, triggers);
+      if (k === 'sonstiges' || !keys.includes(k)) k = src;
+      f[k].push(t);
+    }));
+    Object.keys(f).forEach(k => f[k] = f[k].join(', '));
+    return f;
+  }
+
+  /* Abgeschlossene Tags (Cursor nicht darin) eines Feldes in ihre Kategorie verschieben, wenn die eindeutig ist.
+     Gibt die Zielfelder zurück. Unbekannte Tags („Sonstiges“) bleiben, wo sie getippt wurden. */
+  function autoMove(ta, { all = false } = {}) {
+    const grid = ta?.closest?.('.pgrid'), src = ta?.dataset?.k;
+    if (!grid || !src) return [];
+    const id = grid.id.replace(/-pgrid$/, ''), caret = all ? -1 : ta.selectionStart;
+    const triggers = triggersOf(id), moves = [];
+    spans(ta.value).forEach(sp => {
+      if (caret >= sp.start && caret <= sp.end) return;     // daran wird gerade getippt
+      if (repeatable(sp.text) || /^</.test(sp.text)) return; // BREAK, Wildcards, <lora:…>
+      const k = classify(sp.text, triggers);
+      if (k === 'sonstiges' || k === src) return;
+      const dst = grid.querySelector(`textarea[data-k="${k}"]`);
+      if (dst) moves.push({ sp, dst });
+    });
+    if (!moves.length) return [];
+    // Feld aus den verbleibenden Tags neu zusammensetzen; was hinter dem letzten Tag steht („,“ gerade getippt)
+    // bleibt, damit das nächste getippte Leerzeichen kein doppeltes ergibt
+    const old = ta.value, all_ = spans(old), gone = new Set(moves.map(m => m.sp.start));
+    const keep = all_.filter(sp => !gone.has(sp.start)), last = all_[all_.length - 1];
+    let tail = old.slice(last.end);
+    if (!keep.length) tail = tail.replace(/^\s*,\s*/, '');
+    let v = '', pos = null;
+    keep.forEach((sp, i) => {
+      if (i) v += ', ';
+      if (caret >= sp.start && caret <= sp.end) pos = v.length + (caret - sp.start);
+      v += sp.text;
+    });
+    if (pos === null) pos = v.length + Math.max(0, Math.min(tail.length, caret - last.end));
+    v += tail;
+    replace(ta, v);
+    if (document.activeElement === ta) ta.setSelectionRange(pos, pos);
+    const dsts = new Set();
+    moves.forEach(({ sp, dst }) => {
+      const have = new Set(split(dst.value).map(norm));
+      if (!have.has(norm(sp.text))) dst.value = (dst.value.trim() ? dst.value.trim().replace(/,$/, '') + ', ' : '') + sp.text;
+      dsts.add(dst);
+    });
+    dsts.forEach(dst => {
+      autoGrow(dst);
+      dst.dispatchEvent(new Event('input', { bubbles: true }));
+      const lab = dst.closest('.pfield');
+      if (lab) { lab.classList.remove('flash'); void lab.offsetWidth; lab.classList.add('flash'); }
+    });
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    return [...dsts];
+  }
+
   const join = (fields, keys = KEYS) => keys.map(k => (fields[k] || '').trim().replace(/^,|,$/g, '').trim()).filter(Boolean).join(', ');
 
   // ------------------------------------------------------------ Felder im DOM
@@ -171,7 +233,7 @@ const PromptUI = (() => {
         <button class="btn small ghost" id="${id}-pclear" title="Alle Prompt-Felder leeren">Leeren</button></div>
       ${fieldsHTML(id, KEYS)}
       <textarea id="${id}-prompt" rows="5" class="hidden" placeholder="1girl, solo, long silver hair, school uniform, cherry blossoms, smile"></textarea>
-      <div class="hint">Tippen zeigt passende Tags – auch auf Deutsch („rote Ha…“) · ↑↓ + Enter · Gewichtung: Cursor in einen Tag setzen → Leiste oben rechts oder Strg+↑/↓ · keine doppelten Tags · Wildcards {rot|blau}</div>`;
+      <div class="hint">Tippen zeigt passende Tags – auch auf Deutsch („rote Ha…“) · ↑↓ + Enter · Tags springen nach dem Komma in ihr Feld · Gewichtung: Cursor in einen Tag setzen → Leiste oben rechts oder Strg+↑/↓ · keine doppelten Tags · Wildcards {rot|blau}</div>`;
   }
   const mode = id => ($(`#${id}-pmode .active`)?.dataset.m) || 'struct';
   function setMode(id, m) {
@@ -186,9 +248,8 @@ const PromptUI = (() => {
     bindFields(id);
     $$(`#${id}-pmode button`).forEach(b => b.onclick = () => setMode(id, b.dataset.m));
     $(`#${id}-psort`).onclick = () => {
-      const text = get(id);
-      if (mode(id) === 'free') setMode(id, 'struct');
-      write(id, sort(text, { triggers: triggersOf(id) }));
+      if (mode(id) === 'free') { setMode(id, 'struct'); write(id, sort(join(read(id)), { triggers: triggersOf(id) })); }
+      else write(id, sortFields(read(id), { triggers: triggersOf(id), keys: fieldKeys(id) }));
       refine(id).then(n => toast('Prompt nach Kategorien sortiert' + (n ? ` (${n} über die Tag-Datenbank zugeordnet)` : ''), 'ok'));
     };
     $(`#${id}-pclear`).onclick = async () => { if (await ask('Prompt leeren?', { ok: 'Leeren', danger: true })) setText(id, ''); };
@@ -268,7 +329,7 @@ const PromptUI = (() => {
 
   // Figuren, die das Modell schon über ihren Danbooru-Tag kennt (z. B. "frieren")
   const knownChars = text => split(text || '').filter(t => CHARS.has(norm(t)));
-  return { CATS, KEYS, spans, split, edit, replace, norm, repeatable, classify, sort, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
+  return { CATS, KEYS, spans, split, edit, replace, norm, repeatable, classify, sort, sortFields, autoMove, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
     get, setText, setMode, mode, state, restore, addTags, removeTags, knownChars };
 })();
 window.PromptUI = PromptUI;
@@ -500,6 +561,7 @@ const TagTools = (() => {
         } else if (t === 'insertFromPaste' || t === 'insertFromDrop' || t === 'insertLineBreak' || (t === 'insertText' && e.data === ',')) {
           // Komma/Umbruch getippt, Einfügen, Drag&Drop → Tag ist abgeschlossen
           dedupe(ta, { typing: false, native: false });
+          PromptUI.autoMove(ta);
         }
       }
       if (document.activeElement === ta) show(ta);
@@ -507,6 +569,7 @@ const TagTools = (() => {
     document.addEventListener('focusout', e => {
       if (!inScope(e.target)) return;
       settle(e.target);
+      PromptUI.autoMove(e.target, { all: true });
       setTimeout(() => { if (!bar?.contains(document.activeElement) && !inScope(document.activeElement)) hide(); }, 120);
     });
     const upd = e => { if (inScope(e.target)) show(e.target); };
