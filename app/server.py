@@ -558,6 +558,12 @@ def tag_characters():
     return lora_info.character_tags()
 
 
+@app.post("/api/tags/categories")
+def tag_categories(body: dict):
+    names = [str(t) for t in (body.get("tags") or []) if str(t).strip()]
+    return tags.categories(names)
+
+
 @app.get("/api/tags/search")
 def tag_search(q: str = "", limit: int = 14):
     return tags.search(q, min(40, max(1, limit)))

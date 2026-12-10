@@ -74,6 +74,25 @@ _NSFW = re.compile(r"(^|_)(sex|cunnilingus|fellatio|paizuri|penis|pussy|vagina|c
                    r"fingering|cunt|breast_grab|breast_sucking|oral|rimjob|69|fisting|urethra|ass_grab)(_|$)")
 
 
+_cat_map: dict[str, int] | None = None
+
+
+def categories(names: list[str]) -> dict[str, str]:
+    """Danbooru-Kategorie je Tag (general/artist/copyright/character/meta) – fürs Sortieren unbekannter Tags."""
+    global _cat_map
+    if _cat_map is None:
+        _cat_map = {n.lower(): c for n, c, _cnt, _a in _load()}
+        for n, c, _cnt, alias in _load():  # Aliase ("hatsune_miku_(vocaloid)" ...) zeigen auf dieselbe Kategorie
+            for a in filter(None, alias.split(",")):
+                _cat_map.setdefault(a.strip(), c)
+    out = {}
+    for t in names[:300]:
+        key = re.sub(r"\\([()])", r"\1", str(t)).strip().lower().replace(" ", "_")
+        if key in _cat_map:
+            out[t] = CAT.get(_cat_map[key], "general")
+    return out
+
+
 def search(q: str, limit: int = 14) -> list[dict]:
     q = q.strip().lower().replace("\\(", "(").replace("\\)", ")")
     if len(q) < 2:

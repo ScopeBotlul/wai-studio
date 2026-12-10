@@ -41,7 +41,7 @@ Voraussetzung: NVIDIA-GPU mit ≥ 8 GB VRAM (mit Einstellung „Wenig VRAM“ ab
 
 ### Strukturierter Prompt
 In allen Studios lässt sich der Prompt nach Kategorien aufteilen: **Charakter, Aussehen, Kleidung & Gegenstände, Ausdruck, Pose & Aktion, Bildausschnitt & Blick, Ort & Hintergrund, Licht & Stimmung, Stil, Sonstiges**.
-- Umschalter **Felder / Freitext**. „⇅ Sortieren“ verteilt einen eingefügten Freitext-Prompt automatisch auf die Felder.
+- Umschalter **Felder / Freitext**. „⇅ Sortieren“ verteilt einen eingefügten Freitext-Prompt automatisch auf die Felder. Tags, die keine Regel kennt, werden in der Danbooru-Tagliste nachgeschlagen: Figuren und Serien kommen zu „Charakter“, Künstler und Meta-Tags (z. B. `highres`) zu „Stil“.
 - Alle zehn Felder sind immer sichtbar und wachsen mit dem Text mit.
 - **Strg+Z / Strg+Y** (bzw. Strg+Umschalt+Z) macht Änderungen in Prompt → Bild und Bild → Bild rückgängig bzw. wiederholt sie: Tippen, LoRA hinzufügen/entfernen (samt ihrer Tags), Gewichte, „Einstellungen übernehmen“, Sortieren, Leeren und alle Einstellungen (bis zu 100 Schritte).
 - Die Felder werden in fester Reihenfolge zu einem Prompt zusammengesetzt.

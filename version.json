@@ -1,7 +1,8 @@
 {
-  "version": "1.5.1",
+  "version": "1.5.2",
   "name": "WAI Studio",
   "changes": [
-    "Warnung bei zu großer Auflösung (über ca. 1,3 Megapixel): SDXL malt dann Figuren, Arme und Beine oft doppelt. Ein Klick stellt auf die passende Grundgröße mit Hires-Fix um – fast dieselbe Endgröße, aber sauber"
+    "Sortieren ordnet deutlich mehr Tags ein: viele neue Begriffe für Kleidung, Pose, Ausdruck, Ort und Stil (z. B. ascot, wariza, pillow, signature)",
+    "Unbekannte Tags werden in der Danbooru-Tagliste nachgeschlagen: Figuren und Serien ohne Klammer-Schreibweise landen bei „Charakter“, Künstler und Meta-Tags bei „Stil“"
   ]
 }
