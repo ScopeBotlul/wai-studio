@@ -151,6 +151,31 @@ const SIZES = [
   ['Quer 1152×896', 1152, 896], ['Hoch 768×1344', 768, 1344], ['Quer 1344×768', 1344, 768], ['Kino 1536×640', 1536, 640],
 ];
 
+// SDXL kennt nur ca. 1 Megapixel – darüber verdoppelt es Figuren, Arme und Beine. Hinweis + Umrechnung auf
+// Grundgröße mit Hires-Fix (gleiches Seitenverhältnis, fast dieselbe Endgröße).
+const SIZE_WARN_PX = 1.3e6;
+function sizeWarn(id) {
+  const el = $('#' + id + '-sizewarn'), hires = $('#' + id + '-hires');
+  if (!el || !hires) return;  // nur Text → Bild: bei Bild → Bild gibt das Eingabebild den Aufbau vor
+  const w = +$('#' + id + '-width').value, h = +$('#' + id + '-height').value;
+  if (!(w > 0 && h > 0) || w * h <= SIZE_WARN_PX) { el.hidden = true; return; }
+  const r = w / h, s64 = v => Math.max(512, Math.round(v / 64) * 64);
+  const bw = s64(Math.sqrt(1.05e6 * r)), bh = s64(bw / r);
+  const f = Math.min(2.5, Math.max(1.1, Math.round(Math.max(w / bw, h / bh) * 20) / 20));
+  el.hidden = false;
+  el.innerHTML = `⚠ ${w}×${h} ist zu groß für SDXL (${(w * h / 1e6).toFixed(1)} MP, trainiert auf ca. 1 MP) – ` +
+    `Figuren, Arme und Beine werden dabei oft doppelt gemalt. <button class="btn small" type="button">Auf ${bw}×${bh} + ` +
+    `Hires-Fix ×${f} umstellen</button><span class="hint">Ergebnis ca. ${Math.round(bw * f / 8) * 8}×${Math.round(bh * f / 8) * 8}</span>`;
+  el.querySelector('button').onclick = () => {
+    $('#' + id + '-width').value = bw; $('#' + id + '-height').value = bh;
+    hires.checked = true; hires.dispatchEvent(new Event('change', { bubbles: true }));
+    setNum(id + '-hscale', f); $('#' + id + '-hscale').dispatchEvent(new Event('input', { bubbles: true }));
+    const d = hires.closest('details'); if (d) d.open = true;
+    $('#' + id + '-width').oninput();
+    toast(`Grundgröße ${bw}×${bh}, Hires-Fix ×${f} aktiviert`, 'ok');
+  };
+}
+
 // ============================================================ Tabs
 function showTab(name) {
   if (!document.getElementById('tab-' + name)) return;
@@ -220,6 +245,7 @@ function genPanelHTML(id, i2i = false) {
       <button class="btn small" id="${id}-dice" title="Seed auf Zufall (-1) stellen">🎲 Zufall</button>
       <button class="btn small" id="${id}-recycle" title="Seed des letzten Bildes wiederverwenden">♻ Letzter</button>
     </div>
+    <div class="size-warn" id="${id}-sizewarn" hidden></div>
   </div>
   <details data-sum="sampler"><summary>Sampler & Schritte <span class="sum-state" id="${id}-sum-sampler"></span></summary>
     <label>Sampler <select id="${id}-sampler">${samplers}</select></label>
@@ -353,8 +379,11 @@ function initGenPanel(id, container, i2i = false) {
   bindSliders(container);
   PromptUI.bindPanel(id);
   $('#' + id + '-negative').value = OPTIONS.default_negative || '';
-  const markSize = () => $$('#' + id + '-sizes button').forEach(b =>
-    b.classList.toggle('active', +b.dataset.w === +$('#' + id + '-width').value && +b.dataset.h === +$('#' + id + '-height').value));
+  const markSize = () => {
+    $$('#' + id + '-sizes button').forEach(b =>
+      b.classList.toggle('active', +b.dataset.w === +$('#' + id + '-width').value && +b.dataset.h === +$('#' + id + '-height').value));
+    sizeWarn(id);
+  };
   $$('#' + id + '-sizes button').forEach(b => b.onclick = () => {
     $('#' + id + '-width').value = b.dataset.w; $('#' + id + '-height').value = b.dataset.h; markSize();
   });

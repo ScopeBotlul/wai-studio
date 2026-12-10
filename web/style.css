@@ -705,3 +705,7 @@ body.file-drag::before { content: "📦  LoRA- oder Checkpoint-Datei (.safetenso
   .split { grid-template-columns: minmax(0, 1fr); }
   .output { position: static; }
 }
+/* Warnung bei zu großer Auflösung (SDXL > ca. 1 MP) */
+.size-warn { margin-top: 6px; padding: 6px 8px; border-radius: 6px; font-size: 12px; line-height: 1.5;
+  background: color-mix(in srgb, var(--err) 12%, transparent); border: 1px solid color-mix(in srgb, var(--err) 35%, transparent); }
+.size-warn .btn { margin: 4px 6px 0 0; }

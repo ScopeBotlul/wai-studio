@@ -1,19 +1,7 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "name": "WAI Studio",
   "changes": [
-    "Großes Fehler-Aufräumen: rund 90 Fehler und Schwachstellen im ganzen Programm behoben",
-    "Start & Updates: Startfehler zeigen jetzt eine Meldung statt das Fenster still zu schließen; Programm-Updates werden geprüft und bei Fehlern automatisch zurückgerollt; keine Abstürze mehr durch volle Logdatei",
-    "Neustart fragt nach, wenn noch Aufträge, Downloads oder Updates laufen; hängende Pip-Prozesse werden beim Beenden mit aufgeräumt",
-    "Speicher: Einstellungen, Galerie und Charaktere werden absturzsicher geschrieben; kaputte Dateien werden als .bak gesichert statt überschrieben",
-    "Downloads: Doppelklick startet keinen zweiten Download mehr; gleichnamige LoRAs werden nicht mehr überschrieben; Abbrechen wirkt sofort",
-    "Galerie: Gelöschte Bilder landen im Windows-Papierkorb",
-    "Bilder: LoRAs mit japanischen oder Umlaut-Namen werden nicht mehr verwechselt; Bereichs-LoRAs wirken nur noch in ihrem Bereich (auch im Text-Encoder); defektes VAE fällt auf das eingebaute zurück",
-    "Arbeitsspeicher: ControlNet, Übersetzer und Tagger werden nach Gebrauch freigegeben; weniger LoRAs gleichzeitig im Grafikspeicher",
-    "Video: Abbrechen wirkt in jeder Phase; nach Speicherfehlern wird aufgeräumt; alte Video-LoRAs werden entladen; Prompts werden auf der Festplatte zwischengespeichert; Modell-Downloads lassen sich wirklich abbrechen",
-    "Training: Zwischenstände werden gespeichert, beim Abbrechen bleibt der bisherige Stand erhalten; VAE bleibt nach Fehlern intakt",
-    "Prompt: Emoticon-Tags wie >:( zerlegen den Prompt nicht mehr; Gewichtung bleibt bei Vorschlägen erhalten; Vorschläge zeigen, was schon im Prompt steht; Gewichts-Regler auch für <lora:…>",
-    "Oberfläche: Enter im Lösch-Dialog bestätigt nicht mehr, wenn Abbrechen markiert ist; Einstellungen übernehmen schaltet Hires-Fix korrekt aus; Fehler werden immer angezeigt; Anzeige hängt nach Neustart nicht mehr; Platz in der Warteschlange; kompaktes Layout für kleine Fenster",
-    "Sicherheit: Server nimmt nur noch Anfragen von WAI selbst an"
+    "Warnung bei zu großer Auflösung (über ca. 1,3 Megapixel): SDXL malt dann Figuren, Arme und Beine oft doppelt. Ein Klick stellt auf die passende Grundgröße mit Hires-Fix um – fast dieselbe Endgröße, aber sauber"
   ]
 }
