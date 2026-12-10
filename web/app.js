@@ -12,13 +12,34 @@ async function api(path, opts = {}) {
   const r = await fetch(path, opts);
   let data = null;
   try { data = await r.json(); } catch { /* leer */ }
-  if (!r.ok) throw new Error((data && data.detail) || `HTTP ${r.status}`);
+  if (!r.ok) {
+    let d = data && data.detail;
+    // FastAPI-Prüffehler (422): Liste von { loc, msg } → lesbarer Text
+    if (Array.isArray(d)) d = d.map(x => x && x.msg ? (Array.isArray(x.loc) && x.loc.length ? x.loc[x.loc.length - 1] + ': ' : '') + x.msg : String(x)).join(' · ');
+    else if (d && typeof d === 'object') d = d.message || d.msg || JSON.stringify(d);
+    const err = new Error(d || `HTTP ${r.status}`);
+    err.status = r.status;
+    throw err;
+  }
   return data;
 }
 const post = (p, body) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
 const del = p => api(p, { method: 'DELETE' });
+// Server neu starten; läuft noch etwas (409), vorher fragen und ggf. erzwingen. false = abgebrochen
+async function restartServer() {
+  try { await post('/api/restart', {}); } catch (e) {
+    if (e.status === 409) {
+      if (!await ask(e.message + '\n\nTrotzdem neu starten?', { ok: 'Neu starten', danger: true })) return false;
+      try { await post('/api/restart?force=1', {}); } catch { /* Server beendet sich */ }
+    } /* sonst: Server beendet sich gerade */
+  }
+  return true;
+}
 
 function toast(msg, type = '') {
+  msg = String(msg ?? '');
+  // dieselbe Fehlermeldung nicht doppelt stapeln
+  if (type === 'err' && $$('#toasts .toast.err').some(x => x.textContent === msg)) return;
   const t = document.createElement('div');
   t.className = 'toast ' + type;
   t.textContent = msg;
@@ -31,10 +52,31 @@ function modal(html) {
   $('#modal').classList.remove('hidden');
   return $('#modal-body');
 }
-function closeModal() { $('#modal').classList.add('hidden'); $('#modal-body').innerHTML = ''; }
+let MODAL_GEN = 0;  // zählt jedes Schließen – verspätete Antworten öffnen den Dialog dann nicht wieder
+function closeModal() { MODAL_GEN++; $('#modal').classList.add('hidden'); $('#modal-body').innerHTML = ''; }
+const modalOpen = () => !$('#modal').classList.contains('hidden');
+/* Felder in einem [data-guard]-Bereich geändert? Dann vor dem Schließen per Esc / Klick daneben nachfragen. */
+function modalDirty() {
+  return $$('#modal-body [data-guard] input, #modal-body [data-guard] textarea, #modal-body input[data-guard], #modal-body textarea[data-guard]')
+    .some(el => el.type !== 'checkbox' && el.type !== 'file' && el.value !== el.defaultValue);
+}
+async function softCloseModal() {
+  if (!modalOpen()) return;
+  if (modalDirty() && !await ask('Änderungen verwerfen?', { ok: 'Verwerfen', danger: true })) return;
+  closeModal();
+}
 $('#modal-x').onclick = closeModal;
-$('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+$('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') softCloseModal(); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (modalOpen()) softCloseModal(); else MODAL_GEN++;  // auch ein gerade erst ladender Dialog soll nicht mehr aufgehen
+});
+// Nicht abgefangene Fehler (z. B. Server-Antwort in einem Klick-Handler) sichtbar machen statt still zu schlucken
+window.addEventListener('unhandledrejection', e => {
+  const r = e.reason;
+  if (!r || r.name === 'AbortError') return;
+  toast(r.message || String(r), 'err');
+});
 
 /* Eigene Rückfrage statt Browser-confirm()/prompt() (die zeigen „127.0.0.1 meldet …“).
    ask('Bild löschen?', { ok: 'Löschen', danger: true }) → Promise<boolean>
@@ -57,7 +99,11 @@ function ask(text, { title = '', ok = 'OK', cancel = 'Abbrechen', danger = false
     };
     const key = e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
-      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(true); }
+      else if (e.key === 'Enter') {  // Enter folgt dem fokussierten Knopf („Abbrechen“ bricht ab), sonst OK
+        e.preventDefault(); e.stopPropagation();
+        const a = document.activeElement;
+        done(a && box.contains(a) && a.dataset.r != null ? a.dataset.r === '1' : true);
+      }
       else if (e.target !== inp) e.stopPropagation();  // nichts anderes auslösen, solange die Frage offen ist
     };
     window.addEventListener('keydown', key, true);
@@ -116,7 +162,11 @@ function showTab(name) {
   if (name === 'browser' && !BR.loaded) BR.search(true);
   if (name === 'comic') window.Comic && Comic.render();
 }
-$$('#nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+$$('#nav button').forEach(b => {
+  b.onclick = () => showTab(b.dataset.tab);
+  // Tooltip mit dem Namen – im schmalen Fenster zeigt die Leiste nur die Symbole
+  if (!b.title) b.title = [...b.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+});
 window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (t && t !== activeTab()) showTab(t); });
 const activeTab = () => $('.tab.active').id.replace('tab-', '');
 
@@ -558,7 +608,7 @@ async function editActivation(name, onSaved) {
   const draw = a => {
     const body = modal(`<h3>Aktivierungs-Prompt · ${esc(r.title)}</h3>
       <div class="hint">Ermittelt aus: ${esc((a.sources || []).join(' · ') || 'keine Quelle gefunden')}${a.edited ? ' · <b>manuell bearbeitet</b>' : ''}</div><br>
-      <div class="act-edit">
+      <div class="act-edit" data-guard>
         <label>Trigger-Wort(e) – aktivieren die LoRA <textarea id="ae-trig" rows="2">${esc(a.trigger.join(', '))}</textarea></label>
         <label>Typisches Aussehen / Outfit <textarea id="ae-core" rows="4">${esc((a.core || []).join(', '))}</textarea></label>
         ${a.variants?.length ? `<h4>Varianten (Outfits)</h4>${a.variants.map(v => `<div class="folder"><span class="chip act">${esc(v.name)}</span><b>${esc(v.trigger.join(', '))}</b><span class="hint">${esc(v.tags.join(', '))}</span></div>`).join('')}` : ''}
@@ -566,7 +616,9 @@ async function editActivation(name, onSaved) {
       </div><br>
       <div class="row"><button class="btn primary" id="ae-save">Speichern</button><button class="btn" id="ae-refresh">⟳ Neu ermitteln</button></div>`);
     $('#ae-save', body).onclick = async () => {
-      const res = await post('/api/loras/activation', { name, trigger: PromptUI.split($('#ae-trig').value), core: PromptUI.split($('#ae-core').value) });
+      let res;
+      try { res = await post('/api/loras/activation', { name, trigger: PromptUI.split($('#ae-trig').value), core: PromptUI.split($('#ae-core').value) }); }
+      catch (e) { return toast(e.message, 'err'); }
       closeModal(); toast('Aktivierung gespeichert', 'ok'); onSaved && onSaved(res.activation);
     };
     $('#ae-refresh', body).onclick = async () => {
@@ -675,8 +727,11 @@ function importA1111(a, raw) {
     ${(a.missing_loras || []).map(n => `<button class="btn small" data-find="${esc(n)}" title="Fehlende LoRA auf Civitai suchen">🔍 ${esc(n)} suchen</button>`).join('')}</div>`);
   $$('[data-find]', b).forEach(x => x.onclick = () => { closeModal(); BR.findOnline(x.dataset.find); });
   $('#pi-t2i', b).onclick = async () => {
-    if (ck && $('#pi-ck', b).checked) { await post('/api/checkpoints/select', { name: ck }); await MODELS.refresh(); MODELS.changed(); }
-    await applyParams('t2i', P); closeModal(); showTab('txt2img'); toast('Einstellungen übernommen', 'ok');
+    try {
+      if (ck && $('#pi-ck', b).checked) { await post('/api/checkpoints/select', { name: ck }); await MODELS.refresh(); MODELS.changed(); }
+      await applyParams('t2i', P);
+    } catch (e) { return toast(e.message, 'err'); }
+    closeModal(); showTab('txt2img'); toast('Einstellungen übernommen', 'ok');
   };
 }
 
@@ -713,7 +768,17 @@ async function applyParams(id, p, { size = true, seed = true } = {}) {
   if (p.hires && $('#' + id + '-hires')) {
     $('#' + id + '-hires').checked = true;
     setNum(id + '-hscale', p.hires.scale); setNum(id + '-hden', p.hires.denoise); setNum(id + '-hsteps', p.hires.steps);
-  } else if ('hires' in p && $('#' + id + '-hires')) $('#' + id + '-hires').checked = false;
+  } else if ($('#' + id + '-hires')) $('#' + id + '-hires').checked = false;  // Bild ohne Hires → nicht vom vorigen übrig lassen
+  const ct = $('#' + id + '-cn-type');
+  if (ct) {  // ControlNet nur mit gespeichertem Steuerbild wiederherstellen, sonst aus
+    const c = p.controlnet;
+    if (c?.type && c.image) {
+      ct.value = c.type; GEN[id].cn = c.image; GEN[id].pose = null;
+      if (c.preprocess) $('#' + id + '-cn-pre').value = c.preprocess;
+      ['scale', 'start', 'end'].forEach(k => { if (c[k] != null) setNum(`${id}-cn-${k}`, c[k]); });
+    } else ct.value = '';
+    renderCN(id);
+  }
   if ($('#' + id + '-face')) {
     const f = p.facefix || {};
     $('#' + id + '-face').checked = !!f.on;
@@ -752,6 +817,7 @@ function initOutput(id, container, collect) {
   $('#' + id + '-go').onclick = () => generate(id);
   $('#' + id + '-stop').onclick = () => {
     $('#' + id + '-loop').checked = false;
+    OUT[id].cancelReq = true;  // greift auch, wenn der Auftrag gerade erst abgeschickt wird
     OUT[id].jobs.forEach(j => post(`/api/jobs/${j}/cancel`));
     $('#' + id + '-msg').textContent = 'Wird abgebrochen …';
   };
@@ -765,27 +831,42 @@ function setBusy(id, busy) {
   if (stop) stop.disabled = !busy;
 }
 
+/* Fragt den Auftrag ab, bis er fertig ist. Kennt der Server ihn nicht mehr (404, z. B. nach einem Neustart)
+   oder ist er ~10× hintereinander nicht erreichbar, endet die Abfrage als Fehler statt ewig weiterzulaufen. */
 async function pollJob(jobId, onUpdate) {
+  let fails = 0;
   for (;;) {
     await sleep(450);
     let j;
-    try { j = await api('/api/jobs/' + jobId); } catch { continue; }
+    try { j = await api('/api/jobs/' + jobId); fails = 0; }
+    catch (e) {
+      if (e.status === 404 || ++fails >= 10)
+        return { id: jobId, status: 'fehler', error: 'Auftrag nicht mehr vorhanden (Server neu gestartet?)', images: [], message: '', step: 0, total: 1 };
+      continue;
+    }
     onUpdate && onUpdate(j);
     if (['fertig', 'fehler', 'abgebrochen'].includes(j.status)) return j;
   }
 }
 
 async function generate(id, again = false, override = null) {
-  if (OUT[id].busy && !again) return;  // läuft schon
+  const o = OUT[id];
+  if (o.busy && !again) return;  // läuft schon
+  if (!again) o.cancelReq = false;
   setBusy(id, true);
+  const stopped = () => { setBusy(id, false); $('#' + id + '-msg').textContent = 'Abgebrochen'; };
   let params;
-  try { params = override || await OUT[id].collect(); } catch (e) { setBusy(id, false); return toast(e.message, 'err'); }
+  try { params = override || await o.collect(); } catch (e) { setBusy(id, false); return toast(e.message, 'err'); }
+  if (o.cancelReq) return stopped();
   let jobId;
   try { jobId = (await post('/api/generate', params)).job_id; } catch (e) { setBusy(id, false); return toast(e.message, 'err'); }
-  OUT[id].jobs.add(jobId);
+  o.jobs.add(jobId);
+  if (o.cancelReq) post(`/api/jobs/${jobId}/cancel`).catch(() => {});  // „Abbrechen“ kam, bevor die Auftragsnummer da war
   const j = await pollJob(jobId, j => {
     $('#' + id + '-bar').style.width = (100 * j.step / Math.max(1, j.total)) + '%';
-    $('#' + id + '-msg').textContent = j.message || '';
+    // Warteschlangen-Platz / Restzeit, falls der Server sie mitschickt
+    const qp = j.queue_pos ?? j.position, eta = j.eta;
+    $('#' + id + '-msg').textContent = (j.message || '') + (j.status === 'wartet' && qp ? ` · Platz ${qp}` : '') + (eta > 0 ? ` · noch ~${Math.round(eta)} s` : '');
     if (j.preview) $('#' + id + '-main').innerHTML = `<img src="${j.preview}" style="image-rendering:auto;filter:blur(1px)">`;
   });
   OUT[id].jobs.delete(jobId);
@@ -793,13 +874,16 @@ async function generate(id, again = false, override = null) {
   if (j.status === 'fehler') { toast(j.error, 'err'); $('#' + id + '-msg').textContent = 'Fehler'; }
   j.images.forEach(im => addResult(id, im, params));
   if (j.images.length) { GEN[id] && (GEN[id].lastSeed = j.images[0].seed); showResult(id, OUT[id].history[0]); }
-  if (j.status === 'fertig' && $('#' + id + '-loop').checked) return generate(id, true);
+  // Endlos nur für normale Läufe – „✨ Mehr davon“ (override) läuft einmal
+  if (j.status === 'fertig' && !override && !o.cancelReq && $('#' + id + '-loop').checked) return generate(id, true);
   setBusy(id, false);
   if (j.status === 'abgebrochen') $('#' + id + '-msg').textContent = 'Abgebrochen';
 }
 
 function addResult(id, im, params) {
-  OUT[id].history.unshift({ ...im, params: { ...params, seed: im.seed } });
+  // Eingabebild/Maske (je mehrere MB) nicht im Verlauf behalten – „Einstellungen übernehmen“ braucht sie nicht
+  const { init_image, mask, ...keep } = params || {};
+  OUT[id].history.unshift({ ...im, params: { ...keep, seed: im.seed } });
   OUT[id].history = OUT[id].history.slice(0, 60);
   renderThumbs(id);
 }
@@ -873,6 +957,7 @@ async function resultAction(id, r, a) {
 
 // Strg+Enter
 document.addEventListener('keydown', e => {
+  if (e.defaultPrevented || modalOpen() || $('.ask')) return;  // offene Dialoge haben eigene Tasten (z. B. Deutsch → Tags)
   if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
     const t = activeTab(), id = t === 'txt2img' ? 't2i' : t === 'img2img' ? 'i2i' : null;
     if (id && OUT[id]?.sel) { e.preventDefault(); saveResult(id, OUT[id].sel); }
@@ -941,7 +1026,8 @@ const I2I = {
     this.fitSize();
   },
   async fromURL(url, mode, params) {
-    await this.setImage(await urlToDataURL(url));
+    try { await this.setImage(await urlToDataURL(url)); }
+    catch (e) { return toast('Bild konnte nicht geladen werden' + (e?.message ? ': ' + e.message : ''), 'err'); }
     if (mode) this.setMode(mode);
     if (params) await applyParams('i2i', params, { size: false, seed: false });
     this.fitSize();
@@ -1142,9 +1228,11 @@ const BR = {
     if (!on && this.src === 'marks') this.search(true);
   },
   async marks() {
+    const req = this.req;
     const list = this.marksAll().filter(x => !!x._video === !!this.video);
     let ids = null;
     try { ids = await api('/api/civitai/installed_ids'); } catch { /* Stand von damals anzeigen */ }
+    if (req !== this.req || this.src !== 'marks') return;  // inzwischen andere Ansicht angefordert
     if (ids) {
       const inst = new Set(this.video ? ids.video : ids.image);
       list.forEach(m => m.versions.forEach(v => v.installed = inst.has(v.id)));
@@ -1252,7 +1340,9 @@ const BR = {
     this.setVideo(model || 'all');
   },
   async localVideo() {
+    const req = this.req;
     const list = await api('/api/video/loras').catch(() => []);
+    if (req !== this.req || this.src !== 'local' || !this.video) return;
     const f = $('#br-query').value.toLowerCase();
     const items = list.filter(l => !f || (l.title + ' ' + l.name + ' ' + l.trainedWords.join(' ')).toLowerCase().includes(f));
     $('#br-info').textContent = `${items.length} installierte Video-LoRAs (models/video_loras)`;
@@ -1274,7 +1364,8 @@ const BR = {
       $('[data-a=del]', el).onclick = async e => {
         e.stopPropagation();
         if (!await ask(`Video-LoRA „${l.title}“ löschen?`, { ok: 'Löschen', danger: true })) return;
-        await del('/api/video/loras/' + encodeURIComponent(l.name)); this.localVideo();
+        try { await del('/api/video/loras/' + encodeURIComponent(l.name)); } catch (er) { return toast(er.message, 'err'); }
+        this.localVideo();
       };
       $('#br-grid').appendChild(el);
     });
@@ -1315,8 +1406,8 @@ const BR = {
   media(img, cls = '') {
     const blur = this.blur && img.nsfwLevel > 1;
     const m = img.type === 'video'
-      ? `<video src="${img.url}" muted loop autoplay playsinline class="${blur ? 'blur' : ''} ${cls}"></video>`
-      : `<img src="${img.url}" loading="lazy" class="${blur ? 'blur' : ''} ${cls}">`;
+      ? `<video src="${esc(img.url)}" muted loop autoplay playsinline class="${blur ? 'blur' : ''} ${cls}"></video>`
+      : `<img src="${esc(img.url)}" loading="lazy" class="${blur ? 'blur' : ''} ${cls}">`;
     return m + (blur ? '<div class="nsfw-cover">NSFW</div>' : '');
   },
   card(m) {
@@ -1350,7 +1441,7 @@ const BR = {
       <div class="detail">
         <div>
           <div class="ring-host big" data-files="${esc(JSON.stringify([v.file.name]))}">
-          ${v.images[0] ? (v.images[0].type === 'video' ? `<video class="detail-big" id="ld-big" src="${v.images[0].full}" controls autoplay muted loop></video>` : `<img class="detail-big" id="ld-big" src="${v.images[0].full}">`) : '<div class="detail-big" style="height:300px"></div>'}
+          ${v.images[0] ? (v.images[0].type === 'video' ? `<video class="detail-big" id="ld-big" src="${esc(v.images[0].full)}" controls autoplay muted loop></video>` : `<img class="detail-big" id="ld-big" src="${esc(v.images[0].full)}">`) : '<div class="detail-big" style="height:300px"></div>'}
           </div>
           <div class="detail-imgs">${v.images.map((im, i) => `<div style="position:relative" data-i="${i}">${this.media(im)}</div>`).join('')}</div>
         </div>
@@ -1419,16 +1510,25 @@ const BR = {
       $('#ld-dl-btn').onclick = () => this.download(m, v);
     }
   },
+  /* Doppelklick darf keinen zweiten Download starten: Version bis zur Antwort des Servers sperren. */
   async download(m, v) {
+    this.dlPending = this.dlPending || new Set();
+    if (this.dlPending.has(v.id)) return;
+    this.dlPending.add(v.id);
+    const btn = $('#ld-dl-btn'); if (btn) { btn.disabled = true; btn.textContent = '⬇ Starte …'; }
+    try { await this._download(m, v); } finally { this.dlPending.delete(v.id); this.renderActions(m, v); }
+  },
+  async _download(m, v) {
     const sfw = v.images.find(i => i.nsfwLevel <= 1 && i.type !== 'video') || v.images.find(i => i.type !== 'video');
     if (this.video) {  // Video-LoRA: alle Dateien der Version (High + Low Noise) nach models/video_loras
       const files = v.files || [v.file];
       try {
         for (const f of files) {
+          if (DL.active(f.name)) continue;
           const r = await post('/api/download', { url: f.downloadUrl, filename: f.name, kind: 'video_lora',
             meta: { modelId: m.id, modelName: m.name, versionId: v.id, versionName: v.name, baseModel: v.baseModel,
                     trainedWords: v.trainedWords, preview: (sfw || v.images[0])?.url, creator: m.creator } });
-          DL.list.push({ id: r.id, name: f.name, kind: 'video_lora', status: 'startet', done: 0, total: 0, speed: 0 });
+          DL.track({ id: r.id, name: f.name, kind: 'video_lora', status: 'startet', done: 0, total: 0, speed: 0 });
           DL.watch(r.id, d => {
             if (d.status === 'fertig' && files.every(x => !DL.active(x.name) || x.name === f.name)) {
               v.installed = true; this.renderActions(m, v); toast(`Video-LoRA installiert: ${m.name}`, 'ok');
@@ -1448,7 +1548,7 @@ const BR = {
                 trainedWords: v.trainedWords, preview: sfw?.url, creator: m.creator },
       });
       toast(`Download gestartet: ${v.file.name}`);
-      DL.list.push({ id: r.id, name: v.file.name, kind: 'lora', status: 'startet', done: 0, total: 0, speed: 0 });
+      DL.track({ id: r.id, name: v.file.name, kind: 'lora', status: 'startet', done: 0, total: 0, speed: 0 });
       this.renderActions(m, v); DL.paint(); DL.poll();
       DL.watch(r.id, d => {
         if (d.status === 'fertig') {
@@ -1460,10 +1560,13 @@ const BR = {
       });
     } catch (e) { toast(e.message, 'err'); }
   },
+  /* „Installiert“ neu zeichnen – im Video-Modus die Video-LoRAs (alle Aufrufer landen hier). */
   async local() {
+    if (this.video) return this.localVideo();
+    const req = this.req;
     try {
       const list = await api('/api/loras');
-      if (this.src !== 'local') return;
+      if (this.src !== 'local' || this.video || req !== this.req) return;
       const f = $('#br-query').value.toLowerCase();
       const ff = this.famFilter || '';
       const famOk = l => !ff || (ff === 'passend' ? loraCompat(l).cls !== 'bad'
@@ -1495,7 +1598,7 @@ const BR = {
       const have = new Set(list.map(l => l.name.split('/').pop()));
       const loading = DL.list.filter(d => d.kind === 'lora' && !['fertig', 'fehler', 'abgebrochen'].includes(d.status) && !have.has(d.name));
       $('#br-grid').innerHTML = loading.map(d => `
-        <div class="lcard dl-card"><div class="thumb ring-host" data-files="${esc(JSON.stringify([d.name]))}">${d.preview ? `<img src="${d.preview}">` : ''}<span class="tagb">wird geladen</span></div>
+        <div class="lcard dl-card"><div class="thumb ring-host" data-files="${esc(JSON.stringify([d.name]))}">${d.preview ? `<img src="${esc(d.preview)}">` : ''}<span class="tagb">wird geladen</span></div>
           <div class="meta"><div class="title">${esc(d.title || d.name)}</div><div class="sub">${esc(d.name)}</div></div></div>`).join('')
         + (items.map(l => `
         <div class="lcard" data-n="${esc(l.name)}">
@@ -1531,22 +1634,29 @@ const BR = {
           if (b.dataset.a === 'act') { b.textContent = 'Ermittle …'; await editActivation(l.name, () => this.local()); b.textContent = '✎ Aktivierung'; }
           if (b.dataset.a === 'info') { try { this.blur = CONFIG.blur_nsfw; this.detail(await api('/api/civitai/model/' + l.modelId)); } catch (er) { toast(er.message, 'err'); } }
           if (b.dataset.a === 'prev' && (!l.preview || await ask('Ein neues Testbild als Vorschau erzeugen? Das bisherige Vorschaubild wird ersetzt.', { ok: 'Vorschau erzeugen' }))) LPREV.make(l.name);
-          if (b.dataset.a === 'upd') UPD.updateLora(l);
-          if (b.dataset.a === 'del' && await ask(`LoRA „${l.title}“ löschen?`, { ok: 'Löschen', danger: true })) { await del('/api/loras/' + encodeURIComponent(l.name)); this.local(); }
+          if (b.dataset.a === 'upd') { b.disabled = true; await UPD.updateLora(l); b.disabled = false; }
+          if (b.dataset.a === 'del' && await ask(`LoRA „${l.title}“ löschen?`, { ok: 'Löschen', danger: true })) {
+            try { await del('/api/loras/' + encodeURIComponent(l.name)); } catch (er) { return toast(er.message, 'err'); }
+            this.local();
+          }
         });
       });
       DL.paint();
     } finally { this.busy = false; }
   },
   async analyzeAll() {
-    await post('/api/loras/analyze_all');
-    for (;;) {
-      const s = await api('/api/loras/analyze_all');
-      $('#br-info').textContent = s.running ? `Ermittle Aktivierung … ${s.done}/${s.total} · ${s.current || ''}` : 'Fertig';
-      if (!s.running) break;
-      await sleep(800);
-    }
-    toast('Aktivierung für alle LoRAs ermittelt', 'ok');
+    try {
+      await post('/api/loras/analyze_all');
+      for (let fails = 0; ;) {
+        let s;
+        try { s = await api('/api/loras/analyze_all'); fails = 0; }
+        catch (e) { if (++fails >= 5) throw e; await sleep(1500); continue; }
+        if (this.src === 'local' && !this.video) $('#br-info').textContent = s.running ? `Ermittle Aktivierung … ${s.done}/${s.total} · ${s.current || ''}` : 'Fertig';
+        if (!s.running) break;
+        await sleep(800);
+      }
+      toast('Aktivierung für alle LoRAs ermittelt', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
     this.local();
   },
 };
@@ -1556,6 +1666,8 @@ const DONE = ['fertig', 'fehler', 'abgebrochen'];
 const DL = {
   watchers: {}, list: [], doneAt: {}, timer: null, first: true,
   watch(id, cb) { this.watchers[id] = cb; },
+  // Server liefert bei einem schon laufenden Download dieselbe ID zurück → nicht doppelt eintragen
+  track(d) { if (!this.list.some(x => x.id === d.id)) this.list.push(d); },
   active(name) { return this.list.some(d => d.name === name && !DONE.includes(d.status)); },
   async poll() {
     clearTimeout(this.timer);
@@ -1567,7 +1679,7 @@ const DL = {
       if (cb) { cb(d); if (DONE.includes(d.status)) delete this.watchers[d.id]; }
       if (DONE.includes(d.status) && !(d.id in this.doneAt)) {
         this.doneAt[d.id] = this.first ? 0 : Date.now();
-        if (!this.first && d.kind === 'lora' && d.status === 'fertig') this.loraDone(d);
+        if (!this.first && (d.kind === 'lora' || d.kind === 'video_lora') && d.status === 'fertig') this.loraDone(d);
       }
     });
     this.first = false;
@@ -1585,7 +1697,7 @@ const DL = {
     el.innerHTML = (running.length ? running.map(dlHTML).join('') : '<span class="hint">Keine aktiven Downloads.</span>')
       + (done.length ? `<div class="hint" style="margin-top:8px">Zuletzt fertig:</div>${done.slice(0, 3).map(dlHTML).join('')}` : '')
       + (done.length > 3 ? `<details class="older" ${wasOpen ? 'open' : ''}><summary>${done.length - 3} weitere erledigte</summary>${done.slice(3).map(dlHTML).join('')}</details>` : '');
-    $$('[data-c]', el).forEach(b => b.onclick = () => post(`/api/downloads/${b.dataset.c}/cancel`));
+    $$('[data-c]', el).forEach(b => b.onclick = () => post(`/api/downloads/${b.dataset.c}/cancel`).catch(e => toast(e.message, 'err')));
   },
   /* Ladekreis mit Fortschritt auf allen Vorschauen, deren Datei gerade geladen wird */
   paint() {
@@ -1682,24 +1794,26 @@ const GAL = {
     $('#gal-sel-col').onclick = async () => {
       const name = await this.pickCollection(`${this.sel.size} Bild(er) zum Album hinzufügen`);
       if (!name) return;
-      await post('/api/gallery/collection', { name, add: [...this.sel] });
+      try { await post('/api/gallery/collection', { name, add: [...this.sel] }); } catch (e) { return toast(e.message, 'err'); }
       toast(`${this.sel.size} Bild(er) in „${name}“`, 'ok'); this.setSelecting(false); this.load(true);
     };
     $('#gal-sel-uncol').onclick = async () => {
-      await post('/api/gallery/collection', { name: this.colName(), remove: [...this.sel] });
+      try { await post('/api/gallery/collection', { name: this.colName(), remove: [...this.sel] }); } catch (e) { return toast(e.message, 'err'); }
       this.setSelecting(false); this.load(true);
     };
     $('#gal-sel-cmp').onclick = () => { const [a, b] = [...this.sel].map(p => this.items.find(i => i.path === p)); this.compare(a, b); };
     $('#gal-sel-del').onclick = async () => {
       if (!await ask(`${this.sel.size} Bild${this.sel.size > 1 ? 'er' : ''} endgültig löschen?`, { ok: 'Löschen', danger: true })) return;
-      const n = this.sel.size;
+      let n = 0, bad = 0, err = '';
       for (const p of [...this.sel]) {
-        await del('/api/gallery?path=' + encodeURIComponent(p));
+        try { await del('/api/gallery?path=' + encodeURIComponent(p)); n++; }
+        catch (e) { bad++; err = e.message; continue; }  // weitermachen, am Ende zusammengefasst melden
         const it = this.items.find(i => i.path === p);
         if (it) this.drop(it);  // an Ort und Stelle entfernen – Scroll-Position bleibt
       }
       this.setSelecting(false); this.refreshAlbums();
-      toast(`${n} Bild${n > 1 ? 'er' : ''} gelöscht`, 'ok');
+      if (n) toast(`${n} Bild${n > 1 ? 'er' : ''} gelöscht`, 'ok');
+      if (bad) toast(`${bad} Bild${bad > 1 ? 'er' : ''} nicht gelöscht: ${err}`, 'err');
     };
     $('#gal-sel-x').onclick = () => this.setSelecting(false);
     document.addEventListener('keydown', e => {
@@ -1840,7 +1954,7 @@ const GAL = {
           e.preventDefault(); el.classList.remove('drop');
           const paths = this.dragPaths(e); if (!paths.length) return;
           if (v === '__fav') return this.favorite(paths, true);
-          await post('/api/gallery/collection', { name: v.slice(2), add: paths });
+          try { await post('/api/gallery/collection', { name: v.slice(2), add: paths }); } catch (er) { return toast(er.message, 'err'); }
           toast(`${paths.length} Bild${paths.length > 1 ? 'er' : ''} → „${v.slice(2)}“`, 'ok');
           this.items.filter(i => paths.includes(i.path)).forEach(i => { if (!i.cols.includes(v.slice(2))) i.cols.push(v.slice(2)); });
           this.refreshAlbums();
@@ -1865,7 +1979,7 @@ const GAL = {
   async newAlbum(paths = []) {
     const name = await new Promise(res => {
       const body = modal(`<h3>Neues Album</h3>
-        <div class="row"><input id="na-name" placeholder="Name, z. B. „Frieren beste“ oder „Wallpaper“" style="flex:1"><button class="btn primary" id="na-ok">Anlegen</button></div>
+        <div class="row"><input id="na-name" data-guard placeholder="Name, z. B. „Frieren beste“ oder „Wallpaper“" style="flex:1"><button class="btn primary" id="na-ok">Anlegen</button></div>
         ${paths.length ? `<div class="hint" style="margin-top:8px">${paths.length} Bild${paths.length > 1 ? 'er kommen' : ' kommt'} gleich hinein.</div>` : '<div class="hint" style="margin-top:8px">Bilder kommen per Drag & Drop auf das Album oder über „▣ Zum Album“ hinein. Ein Bild kann in mehreren Alben sein.</div>'}`);
       const ok = () => { const v = $('#na-name').value.trim(); if (v) { closeModal(); res(v); } };
       $('#na-ok', body).onclick = ok;
@@ -1873,7 +1987,7 @@ const GAL = {
       $('#na-name', body).focus();
     });
     if (this.collections.includes(name)) toast(`Album „${name}“ gibt es schon – Bilder werden ergänzt.`);
-    await post('/api/gallery/collection', { name, add: paths });
+    try { await post('/api/gallery/collection', { name, add: paths }); } catch (e) { return toast(e.message, 'err'); }
     if (paths.length) { toast(`Album „${name}“ mit ${paths.length} Bild${paths.length > 1 ? 'ern' : ''} angelegt`, 'ok'); this.setSelecting(false); }
     $('#gal-col').value = 'c:' + name;
     await this.refreshAlbums(); $('#gal-col').value = 'c:' + name; this.load(true);
@@ -1904,7 +2018,7 @@ const GAL = {
     return d;
   },
   async favorite(paths, on) {
-    await post('/api/gallery/favorite', { paths, on });
+    try { await post('/api/gallery/favorite', { paths, on }); } catch (e) { toast(e.message, 'err'); return false; }
     this.items.filter(i => paths.includes(i.path)).forEach(i => { i.fav = on; $('.gstar', i._el)?.classList.toggle('on', on); });
     if ($('#gal-col').value === '__fav' && !on) this.load(true);
     else if (paths.length > 1) toast(`${paths.length} Bilder als Favorit markiert`, 'ok');
@@ -1953,7 +2067,7 @@ const GAL = {
   manageCollection() {
     const name = this.colName();
     const body = modal(`<h3>Album „${esc(name)}“</h3>
-      <div class="row"><input id="gc-rename" value="${esc(name)}" style="flex:1"><button class="btn" id="gc-rn">Umbenennen</button></div><br>
+      <div class="row"><input id="gc-rename" data-guard value="${esc(name)}" style="flex:1"><button class="btn" id="gc-rn">Umbenennen</button></div><br>
       <div class="hint">Titelbild: In der Detailansicht eines Bildes „🖼 Als Titelbild“ wählen. <button class="btn small ghost" id="gc-cov0">Automatisch (neuestes Bild)</button></div><br>
       <button class="btn danger" id="gc-delcol">Album löschen</button> <span class="hint">Die Bilder selbst bleiben erhalten.</span>`);
     $('#gc-rn', body).onclick = async () => {
@@ -1961,10 +2075,14 @@ const GAL = {
       try { await post('/api/gallery/collection', { name, rename: nn }); } catch (e) { return toast(e.message, 'err'); }
       closeModal(); await this.refreshAlbums(); $('#gal-col').value = 'c:' + nn; this.load(true);
     };
-    $('#gc-cov0', body).onclick = async () => { await post('/api/gallery/collection', { name, cover: '' }); closeModal(); this.refreshAlbums(); };
+    $('#gc-cov0', body).onclick = async () => {
+      try { await post('/api/gallery/collection', { name, cover: '' }); } catch (e) { return toast(e.message, 'err'); }
+      closeModal(); this.refreshAlbums();
+    };
     $('#gc-delcol', body).onclick = async () => {
       if (!await ask(`Album „${name}“ löschen? Die Bilder bleiben erhalten.`, { ok: 'Album löschen', danger: true })) return;
-      await post('/api/gallery/collection', { name, delete: true }); closeModal(); $('#gal-col').value = ''; this.load(true);
+      try { await post('/api/gallery/collection', { name, delete: true }); } catch (e) { return toast(e.message, 'err'); }
+      closeModal(); $('#gal-col').value = ''; this.load(true);
     };
   },
   step(d) {
@@ -1977,8 +2095,12 @@ const GAL = {
     this.view(this.items[i]);
   },
   async view(it) {
-    this.cur = this.items.indexOf(it);
+    // Nur die zuletzt angeforderte Ansicht zeichnen (Pfeiltaste gedrückt halten) und nicht wieder öffnen,
+    // wenn der Dialog inzwischen geschlossen wurde (Esc während des Ladens)
+    const tok = this._vt = (this._vt || 0) + 1, gen = MODAL_GEN;
     const info = await api('/api/gallery/info?path=' + encodeURIComponent(it.path)).catch(() => ({}));
+    if (tok !== this._vt || gen !== MODAL_GEN || !this.items.includes(it)) return;
+    this.cur = this.items.indexOf(it);
     const p = info.params, P = p || info.a1111?.params || null;
     const name = s => String(s || '').split('/').pop().replace(/\.safetensors$/, '');
     const MODE = { txt2img: 'Prompt → Bild', img2img: 'Variation', inpaint: 'Inpainting', outpaint: 'Outpainting', upscale: 'Hochskaliert' };
@@ -2030,19 +2152,21 @@ const GAL = {
       if (a === 'prev' || a === 'next') return this.step(a === 'next' ? 1 : -1);
       if (a === 'full') return this.full();
       if (a === 'fav') { await this.favorite([it.path], !it.fav); b.classList.toggle('on', it.fav); return; }
-      if (a === 'ref') return RefCrop.open(it.url, 'cm');
+      if (a === 'ref') return RefCrop.open(it.url, 't2i');
       if (a === 'reveal') return post('/api/gallery/reveal', { path: it.path }).catch(e => toast(e.message, 'err'));
       if (a === 'cover') {
-        await post('/api/gallery/collection', { name: this.colName(), cover: it.path });
+        try { await post('/api/gallery/collection', { name: this.colName(), cover: it.path }); } catch (e) { return toast(e.message, 'err'); }
         toast(`Titelbild von „${this.colName()}“ gesetzt`, 'ok'); return this.refreshAlbums();
       }
       const out = a === 'uncol';
       if (a === 'del' || out) {  // löschen bzw. aus dem Album nehmen – und gleich das nächste Bild zeigen
-        if (out) await post('/api/gallery/collection', { name: this.colName(), remove: [it.path] });
-        else {
-          if (!await ask('Bild löschen?', { ok: 'Löschen', danger: true })) return;
-          await del('/api/gallery?path=' + encodeURIComponent(it.path));
-        }
+        try {
+          if (out) await post('/api/gallery/collection', { name: this.colName(), remove: [it.path] });
+          else {
+            if (!await ask('Bild löschen?', { ok: 'Löschen', danger: true })) return;
+            await del('/api/gallery?path=' + encodeURIComponent(it.path));
+          }
+        } catch (e) { return toast(e.message, 'err'); }
         const i = this.items.indexOf(it);
         this.drop(it); this.refreshAlbums();
         const next = this.items[i] || this.items[i - 1];
@@ -2055,7 +2179,8 @@ const GAL = {
       else if (a === 'col') {
         const name = await this.pickCollection('Zum Album hinzufügen');
         if (name) {
-          await post('/api/gallery/collection', { name, add: [it.path] }); toast(`Im Album „${name}“`, 'ok');
+          try { await post('/api/gallery/collection', { name, add: [it.path] }); } catch (e) { return toast(e.message, 'err'); }
+          toast(`Im Album „${name}“`, 'ok');
           if (!it.cols.includes(name)) it.cols.push(name);
           this.refreshAlbums();
         }
@@ -2098,13 +2223,21 @@ const GAL = {
 
 // ============================================================ Update-Center
 const UPD = {
-  flags: { ckpt: false, noob: false, lora: 0 }, loraState: null, lorasLoaded: false, checking: false,
+  flags: { ckpt: false, noob: false, lora: 0, app: false }, loraState: null, lorasLoaded: false, checking: false, updPending: new Set(),
   init() {
-    $('#upd-clear').onclick = async () => { await post('/api/downloads/clear'); DL.poll(); };
-    $('#upd-unload').onclick = async () => { await post('/api/unload'); toast('Modell wird entladen'); };
+    $('#upd-clear').onclick = async () => { try { await post('/api/downloads/clear'); } catch (e) { return toast(e.message, 'err'); } DL.poll(); };
+    $('#upd-unload').onclick = async () => { try { await post('/api/unload'); toast('Modell wird entladen'); } catch (e) { toast(e.message, 'err'); } };
     $('#upd-pkg-check').onclick = () => this.packages();
     $('#upd-lora-check').onclick = () => this.checkLoras(true);
-    $('#upd-lora-all').onclick = () => (this.loraState?.updates || []).filter(l => !DL.active(l.update.file)).forEach(l => this.updateLora(l));
+    $('#upd-lora-all').onclick = async () => {
+      const b = $('#upd-lora-all'); b.disabled = true;  // Doppelklick: nicht alles zweimal starten
+      try { await Promise.all((this.loraState?.updates || []).filter(l => !DL.active(l.update.file)).map(l => this.updateLora(l))); }
+      finally { b.disabled = false; }
+    };
+  },
+  /* Beim Start einmal leise nach einem Programm-Update fragen – damit das Badge auch ohne Öffnen des Update-Centers stimmt */
+  async checkApp() {
+    try { const r = await api('/api/updates/app'); this.flags.app = !!r.update_available; this.badge(); } catch { /* egal */ }
   },
   async refresh() { this.checkpoint(); this.local(); this.app(); this.renderLoras(); this.python(); },
   /* Python-Version + fehlende/zu alte Pakete (aus requirements.txt) – mit einem Knopf alles reparieren */
@@ -2153,14 +2286,14 @@ const UPD = {
       this.pySwitch(true);
     });
     $('#upd-pysw-go') && ($('#upd-pysw-go').onclick = async () => {
-      if (!confirm('WAI Studio jetzt beenden und auf das neue Python umstellen? Das Programm startet danach von selbst wieder.')) return;
+      if (!await ask('WAI Studio jetzt beenden und auf das neue Python umstellen? Das Programm startet danach von selbst wieder.', { ok: 'Umstellen' })) return;
       try { await post('/api/pyswitch/switch', {}); } catch (e) { return toast(e.message, 'err'); }
       document.body.innerHTML = '<div style="padding:40px;font:16px sans-serif;color:#ccc">Python wird umgestellt – WAI Studio startet gleich in einem neuen Fenster.</div>';
     });
     if (s.running && !this._pyswT) this._pyswT = setTimeout(() => { this._pyswT = null; this.pySwitch(true); }, 1500);
   },
   badge() {
-    const n = (this.flags.ckpt ? 1 : 0) + (this.flags.noob ? 1 : 0) + this.flags.lora;
+    const n = (this.flags.ckpt ? 1 : 0) + (this.flags.noob ? 1 : 0) + (this.flags.app ? 1 : 0) + this.flags.lora;
     $('#upd-badge').textContent = n > 1 ? n : '!';
     $('#upd-badge').classList.toggle('hidden', !n);
   },
@@ -2193,26 +2326,29 @@ const UPD = {
     const last = s.last ? new Date(s.last * 1000).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'noch nie';
     $('#upd-lora-all').classList.toggle('hidden', s.updates.length < 2);
     el.innerHTML = (s.updates.length ? s.updates.map(l => `<div class="ver">
-        <div class="ring-host mini" data-files="${esc(JSON.stringify([l.update.file]))}">${l.update.preview || l.preview ? `<img src="${l.update.preview || l.preview}">` : '<img>'}</div>
+        <div class="ring-host mini" data-files="${esc(JSON.stringify([l.update.file]))}">${l.update.preview || l.preview ? `<img src="${esc(l.update.preview || l.preview)}">` : '<img>'}</div>
         <div><div class="t">${esc(l.title)}</div>
           <div class="hint">installiert: ${esc(l.version || '?')} → <b style="color:var(--text)">${esc(l.update.versionName)}</b> · ${esc(l.update.baseModel || '')} · ${(l.update.sizeKB / 1024).toFixed(0)} MB${l.update.published ? ' · ' + new Date(l.update.published).toLocaleDateString('de-DE') : ''}</div></div>
         <div>${DL.active(l.update.file) ? '<span class="chip">lädt …</span>' : `<button class="btn small primary" data-u="${esc(l.name)}">⬆ Laden</button>`}</div></div>`).join('')
       : '<div class="hint">✓ Alle LoRAs mit Civitai-Herkunft sind aktuell.</div>')
       + `<div class="hint" style="margin-top:6px">Zuletzt geprüft: ${last} · automatisch einmal täglich. Die alte Version bleibt erhalten.</div>`;
-    $$('[data-u]', el).forEach(b => b.onclick = () => this.updateLora(s.updates.find(l => l.name === b.dataset.u)));
+    $$('[data-u]', el).forEach(b => b.onclick = () => { b.disabled = true; this.updateLora(s.updates.find(l => l.name === b.dataset.u)); });
     DL.paint();
   },
   async updateLora(l) {
+    if (!l || this.updPending.has(l.name)) return;  // Doppelklick / „Alle aktualisieren“ während es schon startet
+    this.updPending.add(l.name);
     try {
       const r = await post('/api/loras/update', { name: l.name });
-      DL.list.push({ id: r.id, name: r.file, kind: 'lora', status: 'startet', done: 0, total: 0, speed: 0 });
+      DL.track({ id: r.id, name: r.file, kind: 'lora', status: 'startet', done: 0, total: 0, speed: 0 });
       toast(`Update wird geladen: ${l.title} ${l.update.versionName}`);
       this.renderLoras(false); DL.poll();
       DL.watch(r.id, d => {
         if (d.status === 'fertig') { toast(`Update installiert: ${l.title} ${l.update.versionName}`, 'ok'); this.renderLoras(); }
         if (d.status === 'fehler') toast(d.error, 'err');
       });
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) { toast(e.message, 'err'); this.renderLoras(false); }
+    finally { this.updPending.delete(l.name); }
   },
   async checkpoint() { return Promise.all([this.family('wai'), this.family('noobai')]); },
   async family(fam) {
@@ -2233,7 +2369,7 @@ const UPD = {
       const key = v => newest.has(v.id) || v.installed || (r.updates || []).includes(v.id);
       const main = r.versions.filter(key), older = r.versions.filter(v => !key(v));
       const verHTML = v => `<div class="ver">
-          ${v.image ? `<img src="${v.image}">` : '<img>'}
+          ${v.image ? `<img src="${esc(v.image)}">` : '<img>'}
           <div><div class="t">${esc(v.name.replace(/-Version$| Version$/, ''))} ${BR_NAME[v.branch] ? `<span class="chip">${BR_NAME[v.branch]}</span>` : ''}${newest.has(v.id) ? '<span class="chip new">Neueste</span>' : ''}${v.installed ? '<span class="chip ok">Installiert</span>' : ''}${v.active ? '<span class="chip act">Aktiv</span>' : ''}</div>
           <div class="hint">${esc(v.local_name || v.file)} · ${(v.sizeKB / 1024 / 1024).toFixed(1)} GB · ${v.published ? new Date(v.published).toLocaleDateString('de-DE') : ''}</div></div>
           <div>${v.installed ? (v.active ? '' : `<button class="btn small" data-act="${esc(v.local_name)}">Aktivieren</button>`)
@@ -2243,10 +2379,10 @@ const UPD = {
       $$('[data-dl]', el).forEach(b => b.onclick = async () => {
         const v = r.versions.find(x => x.id === +b.dataset.dl);
         if (!await ask(`${v.name} herunterladen (${(v.sizeKB / 1024 / 1024).toFixed(1)} GB)?`, { ok: 'Herunterladen' })) return;
+        b.disabled = true;  // vor dem Abschicken sperren – kein zweiter Download per Doppelklick
         try {
           const d = await post('/api/updates/checkpoint/download', { versionId: v.id, family: fam });
           toast(`Checkpoint-Download gestartet (~${(v.sizeKB / 1024 / 1024).toFixed(1)} GB)`);
-          b.disabled = true;
           DL.watch(d.id, s => {
             if (s.status === 'fertig') {
               toast('Checkpoint heruntergeladen', 'ok');
@@ -2257,10 +2393,11 @@ const UPD = {
             }
             if (s.status === 'fehler') toast(s.error, 'err');
           });
-        } catch (e) { toast(e.message, 'err'); }
+        } catch (e) { b.disabled = false; toast(e.message, 'err'); }
       });
       $$('[data-act]', el).forEach(b => b.onclick = async () => {
-        await post('/api/checkpoints/select', { name: b.dataset.act }); toast('Aktiviert – wird beim nächsten Generieren geladen', 'ok');
+        try { await post('/api/checkpoints/select', { name: b.dataset.act }); } catch (e) { return toast(e.message, 'err'); }
+        toast('Aktiviert – wird beim nächsten Generieren geladen', 'ok');
         this.refresh(); MODELS.refresh().then(() => MODELS.changed());
       });
       return r;
@@ -2297,7 +2434,7 @@ const UPD = {
       <pre class="upd-log hidden" id="upd-app-log"></pre>`;
     $('#upd-app-check').onclick = () => this.app();
     if ($('#upd-app-go')) $('#upd-app-go').onclick = () => this.appInstall(r);
-    if (r.update_available) { $('#upd-badge').classList.remove('hidden'); }
+    this.flags.app = !!r.update_available; this.badge();
   },
   async appInstall(r) {
     if (!await ask(`WAI Studio auf Version ${r.latest} aktualisieren?\n\nDeine Einstellungen, Modelle, LoRAs und Bilder bleiben erhalten; der alte Stand wird unter backup/ gesichert.`, { title: 'Programm-Update', ok: 'Aktualisieren' })) return;
@@ -2312,7 +2449,7 @@ const UPD = {
         if (s.error) { toast('Update fehlgeschlagen: ' + s.error, 'err'); $('#upd-app-go').disabled = false; return; }
         log.insertAdjacentHTML('afterend', '<button class="btn primary" id="upd-restart">⟳ Jetzt neu starten</button>');
         $('#upd-restart').onclick = async () => {
-          try { await post('/api/restart', {}); } catch { /* Server beendet sich */ }
+          if (!await restartServer()) return;
           document.body.innerHTML = '<div style="padding:40px;font:16px sans-serif;color:#ccc">WAI Studio startet neu … diese Seite lädt gleich von selbst.</div>';
           for (let i = 0; i < 60; i++) { await sleep(1000); try { await fetch('/api/updates/app'); location.reload(); return; } catch { /* noch nicht da */ } }
         };
@@ -2349,7 +2486,7 @@ const UPD = {
     this.python();
   },
   async restart() {
-    try { await post('/api/restart', {}); } catch { /* Server beendet sich */ }
+    if (!await restartServer()) return;
     document.body.innerHTML = '<div style="padding:40px;font:16px sans-serif;color:#ccc">WAI Studio startet neu … diese Seite lädt gleich von selbst.</div>';
     for (let i = 0; i < 60; i++) { await sleep(1000); try { await fetch('/api/updates/app'); location.reload(); return; } catch { /* noch nicht da */ } }
   },
@@ -2364,7 +2501,8 @@ const SET = {
     ['set-nsfw', 'set-blur', 'set-noobai', 'set-lowvram'].forEach(i => $('#' + i).onchange = () => this.save(true));
     $('#set-vae').onchange = async () => {
       const v = $('#set-vae').value;
-      CONFIG = await post('/api/config', { vae: v, vae_fp16_fix: v === 'fp16fix' });
+      try { CONFIG = await post('/api/config', { vae: v, vae_fp16_fix: v === 'fp16fix' }); }
+      catch (e) { toast(e.message, 'err'); return this.vaes(); }  // Auswahl auf den gespeicherten Stand zurück
       toast(`VAE: ${$('#set-vae').selectedOptions[0].textContent} – gilt ab dem nächsten Bild`, 'ok');
       this.vaes();
     };
@@ -2452,11 +2590,17 @@ const SET = {
     } catch (e) { toast(e.message, 'err'); }
   },
   async save(quiet) {
-    CONFIG = await post('/api/config', {
-      show_nsfw: $('#set-nsfw').checked, blur_nsfw: $('#set-blur').checked, include_noobai: $('#set-noobai').checked,
-      low_vram: $('#set-lowvram').checked,
-      default_positive: $('#set-pos').value, default_negative: $('#set-neg').value, app_update_url: $('#set-appurl').value.trim(), github_repo: $('#set-repo').value.trim(),
-    });
+    try {
+      CONFIG = await post('/api/config', {
+        show_nsfw: $('#set-nsfw').checked, blur_nsfw: $('#set-blur').checked, include_noobai: $('#set-noobai').checked,
+        low_vram: $('#set-lowvram').checked,
+        default_positive: $('#set-pos').value, default_negative: $('#set-neg').value,
+      });
+      // Update-Quelle hat einen eigenen, geprüften Endpunkt
+      const repo = $('#set-repo').value.trim(), url = $('#set-appurl').value.trim();
+      if (repo !== (CONFIG.github_repo || '') || url !== (CONFIG.app_update_url || ''))
+        CONFIG = { ...CONFIG, ...(await post('/api/config/update-source', { github_repo: repo, app_update_url: url })) };
+    } catch (e) { return toast('Nicht gespeichert: ' + e.message, 'err'); }
     OPTIONS.default_positive = CONFIG.default_positive; OPTIONS.default_negative = CONFIG.default_negative;
     BR.loaded = false;
     if (!quiet) toast('Gespeichert', 'ok');
@@ -2477,7 +2621,8 @@ const MODELS = {
       + usable.map(c => `<option value="${esc(c.name)}" ${c.active ? 'selected' : ''}>${esc(c.name.split('/').pop().replace('.safetensors', ''))}${famTag(c)}${c.external ? ' ↗' : ''}</option>`).join('');
     sel.onchange = async () => {
       if (!sel.value) return;
-      await post('/api/checkpoints/select', { name: sel.value });
+      try { await post('/api/checkpoints/select', { name: sel.value }); }
+      catch (e) { toast(e.message, 'err'); return this.refresh(); }  // Auswahl zurück auf das aktive Modell
       toast('Modell gewechselt – wird beim nächsten Generieren geladen', 'ok');
       UPD.local(); await this.refresh(); this.changed();
     };
@@ -2552,6 +2697,7 @@ const STATUS = {
   $('#st-ram').onclick = () => STATUS.memDialog();
   DL.poll();
   UPD.checkLoras(false);
+  setTimeout(() => UPD.checkApp(), 4000);  // Programm-Update fürs Badge, nach dem Start
   const local = await MODELS.refresh();
   UPD.local();
   const hashTab = location.hash.slice(1);

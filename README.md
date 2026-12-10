@@ -85,6 +85,7 @@ Unter jedem Bild (Prompt → Bild): erzeugt 4 Varianten mit gleicher Komposition
 ControlNet → **„🕺 Pose-Editor“**: Strichmännchen (OpenPose) direkt zusammenstellen statt ein passendes Foto zu suchen. Vorlagen (Stehen, Winken, Hände an der Hüfte, Arme verschränkt, Arme hoch, Gehen, Rennen, Sitzen, Knien, Seitenansicht), Gelenke ziehen, Figur verschieben, Mausrad = Größe, mehrere Figuren (gleich groß nebeneinander), Spiegeln, Gelenke per Doppelklick ausblenden (z. B. Beine beim Brustbild), Foto als Vorlage zum Nachzeichnen. „Als Pose übernehmen“ stellt ControlNet auf „Pose“. Klick auf das Steuerbild öffnet die Pose wieder zum Bearbeiten.
 
 ### 🎓 LoRA trainieren
+Zwischenstände werden bei langen Trainings automatisch als `<Name>_step<N>` gespeichert, beim Abbrechen (ab 100 Schritten) als `<Name>_abgebrochen`. Eine gleichnamige fremde LoRA wird nicht überschrieben (Endung `_2`).
 Eigener Bereich in der Seitenleiste: Datensatz anlegen, 15–40 Bilder hinzufügen (Dateien, Drag & Drop oder aus der Galerie), Tags werden automatisch erkannt und sind pro Bild bearbeitbar, Trigger-Wort und Art (Figur, Stil, Outfit, Konzept) festlegen, Training starten. Trainiert wird auf dem aktiven Modell (WAI oder NoobAI, auch V-Pred) mit Rang 8/16/32, Min-SNR-Gewichtung, Gradient Checkpointing und fp16 (~11–13 GB Grafikspeicher, RTX 4080: ~1 Schritt/s). Ergebnis: `models/loras/<Name>.safetensors` im Kohya-Format (läuft auch in ComfyUI/Forge) mit automatisch erkanntem Trigger und Aussehen plus Vorschaubild. Datensätze liegen in `models/training`.
 
 ### Charakter-Bibliothek
@@ -114,7 +115,9 @@ Ein PNG mit Metadaten (eigene WAI-Bilder, A1111/Forge) auf „Prompt → Bild“
 „Parameter aus Bild lesen“ (Bild → Bild) und „Einstellungen übernehmen“ (Galerie) verstehen auch Bilder aus A1111/Forge: Prompt und Negativ, `<lora:Name:Gewicht>` (wird der installierten LoRA zugeordnet), Sampler inkl. „Schedule type: Karras“, Schritte, CFG, Seed, Größe, Hires-Fix und ADetailer (→ Gesichts-Fix). Ist das Modell installiert, kann es gleich aktiviert werden; fehlende LoRAs lassen sich per Klick auf Civitai suchen. Wichtig: Bilder als **Originaldatei** weitergeben (z. B. Discord-Anhang über `cdn.discordapp.com` herunterladen) – Vorschaubilder, WebP-Konvertierung oder Upscaler wie Upscayl entfernen die Daten.
 
 ### Programm-Updates (GitHub)
-Update-Center → **Programm**: prüft das in den Einstellungen eingetragene GitHub-Repository (neuestes Release, sonst `version.json` im Hauptzweig), zeigt die Neuerungen und installiert per Klick. Vorher wird der alte Stand unter `backup/` gesichert (die letzten 3); `config.json`, `models/`, `outputs/` und `.venv/` werden nie angefasst. Geänderte Python-Pakete werden nachinstalliert, danach „⟳ Jetzt neu starten“.
+Update-Center → **Programm**: prüft das in den Einstellungen eingetragene GitHub-Repository (neuestes Release, sonst `version.json` im Hauptzweig), zeigt die Neuerungen und installiert per Klick. Das Update wird erst vollständig entpackt und geprüft, dann übernommen; schlägt etwas fehl (auch die Paket-Installation), wird der alte Stand aus `backup/` automatisch wiederhergestellt (die letzten 3 bleiben). `config.json`, `models/`, `outputs/` und `.venv/` werden nie angefasst. Danach „⟳ Jetzt neu starten“ – laufen noch Aufträge oder Downloads, fragt WAI vorher nach. In einem Git-Ordner (Entwicklerkopie) ist das Selbst-Update gesperrt, dort `git pull` verwenden.
+
+Startet WAI nach einem Update nicht mehr, erscheint eine Meldung mit den letzten Log-Zeilen und dem Angebot, den vorherigen Stand wiederherzustellen.
 
 **Neue Version veröffentlichen:** in `version.json` die Versionsnummer erhöhen und unter `changes` die Neuerungen eintragen, dann `git commit` + `git push` (optional zusätzlich ein GitHub-Release mit Tag `v1.2.0` – dessen Text erscheint dann als Änderungsnotiz).
 
@@ -124,12 +127,13 @@ Update-Center → **Programm**: prüft das in den Einstellungen eingetragene Git
 - Comic-Panels speichern ihre Bilder in `outputs/comics/_panels` (gehören zum Comic, erscheinen nicht in der Galerie).
 
 ### Galerie
-Suche nach Prompt-Tags, Seed oder Dateiname, Filter nach LoRA und Zeitraum, Favoriten (★), Sammlungen, Mehrfachauswahl (Strg/Shift+Klick), Blättern mit ← →, **Vergleich** zweier Bilder mit Schieberegler (unterschiedliche Tags werden markiert). Ein Index (`outputs/.gallery_index.json`) hält die Suche auch bei vielen Bildern schnell.
+Suche nach Prompt-Tags, Seed oder Dateiname, Filter nach LoRA und Zeitraum, Favoriten (★), Sammlungen, Mehrfachauswahl (Strg/Shift+Klick), Blättern mit ← →, **Vergleich** zweier Bilder mit Schieberegler (unterschiedliche Tags werden markiert). Gelöschte Bilder landen im **Windows-Papierkorb**. Ein Index (`outputs/.gallery_index.json`) hält die Suche auch bei vielen Bildern schnell.
 
 ### LoRA-Updates & Vorschau
 - Installierte LoRAs werden einmal täglich (oder per „Jetzt prüfen“) auf neuere WAI-kompatible Versionen geprüft – Anzeige im Update-Center und im LoRA-Browser, Download mit einem Klick. Die alte Version bleibt erhalten.
 - LoRAs ohne Vorschaubild: „🖼 Vorschau erzeugen“ generiert ein Testbild mit dem ermittelten Aktivierungs-Prompt (auch für alle auf einmal).
 - Während eines Downloads oder einer Vorschau-Erzeugung zeigt die Vorschau einen Ladekreis mit Fortschritt in Prozent.
+- Hat eine andere LoRA schon denselben Dateinamen, wird die neue als `name_v<Version>` gespeichert statt sie zu überschreiben. Abgebrochene Downloads setzen beim nächsten Mal fort.
 
 ### WAI & NoobAI
 - Beide Modelle basieren auf Illustrious – LoRAs funktionieren meist in beide Richtungen, am besten aber auf dem Modell, für das sie trainiert wurden.

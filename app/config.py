@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
+import time
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,16 +63,60 @@ DEFAULTS = {
     ],
 }
 
-_lock = threading.Lock()
+_lock = threading.RLock()
+
+
+def write_text_atomic(path: Path, text: str):
+    """Erst in eine Temp-Datei schreiben, dann ersetzen – ein Absturz hinterlässt nie eine halbe Datei."""
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    for _ in range(20):  # Windows: liest gerade jemand die Datei, schlägt das Ersetzen kurz fehl
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+    try:
+        path.write_text(text, encoding="utf-8")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def write_json(path: Path, data, **kw):
+    write_text_atomic(path, json.dumps(data, ensure_ascii=False, **kw))
+
+
+def read_json(path: Path, default=None, backup: bool = True):
+    """JSON lesen. Ist die Datei kaputt, wird sie als …<Zeit>.bak beiseitegelegt (statt beim nächsten Speichern
+    mit Standardwerten überschrieben zu werden)."""
+    for i in range(5):
+        try:
+            text = path.read_text(encoding="utf-8")
+            break
+        except FileNotFoundError:
+            return default
+        except OSError:
+            if i == 4:
+                return default
+            time.sleep(0.02)
+    try:
+        return json.loads(text)
+    except ValueError:
+        if backup:
+            bak = path.with_name(f"{path.name}.{time.strftime('%Y%m%d-%H%M%S')}.bak")
+            try:
+                os.replace(path, bak)
+                print(f"Kaputte Datei gesichert: {bak.name}")
+            except OSError:
+                pass
+        return default
 
 
 def load_config() -> dict:
     cfg = dict(DEFAULTS)
-    if CONFIG_FILE.exists():
-        try:
-            cfg.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
-        except Exception:
-            pass
+    data = read_json(CONFIG_FILE, {})
+    if isinstance(data, dict):
+        cfg.update(data)
     return cfg
 
 
@@ -77,7 +124,16 @@ def save_config(updates: dict) -> dict:
     with _lock:
         cfg = load_config()
         cfg.update({k: v for k, v in updates.items() if k in DEFAULTS})
-        CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+        write_json(CONFIG_FILE, cfg, indent=2)
+        return cfg
+
+
+def update(fn) -> dict:
+    """Lesen, ändern, speichern unter einer Sperre: fn(cfg) ändert cfg direkt (keine verlorenen Änderungen)."""
+    with _lock:
+        cfg = load_config()
+        fn(cfg)
+        write_json(CONFIG_FILE, cfg, indent=2)
         return cfg
 
 

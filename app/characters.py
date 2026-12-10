@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 
-from .config import MODELS_DIR, OUTPUT_DIR
+from .config import MODELS_DIR, OUTPUT_DIR, read_json, write_json
 
 CHAR_DIR = MODELS_DIR / "characters"
 CHAR_DIR.mkdir(parents=True, exist_ok=True)
@@ -24,6 +24,7 @@ def list_all() -> list[dict]:
     for f in CHAR_DIR.glob("*.json"):
         try:
             c = json.loads(f.read_text(encoding="utf-8"))
+            c["id"]
         except Exception:
             continue
         c["thumb"] = f"/char-thumb/{c['id']}?v={int(c.get('updated', 0))}" if (CHAR_DIR / f"{c['id']}.jpg").exists() else None
@@ -43,7 +44,7 @@ def get(cid: str) -> dict:
 def save(data: dict) -> dict:
     cid = data.get("id") or uuid.uuid4().hex[:12]
     f = _file(cid)
-    old = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    old = read_json(f, {}) if f.exists() else {}
     c = {**old, **{k: data[k] for k in ("name", "fields", "loras", "ip", "ipVariant", "ipScale", "seed", "notes",
                                           "negative") if k in data}}
     c["id"], c["updated"] = cid, time.time()
@@ -52,7 +53,7 @@ def save(data: dict) -> dict:
     thumb = data.get("thumb_image")
     if thumb:
         _write_thumb(cid, thumb)
-    f.write_text(json.dumps(c, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(f, c, indent=1)
     return get(cid)
 
 

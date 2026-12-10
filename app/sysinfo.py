@@ -39,7 +39,7 @@ def top_processes(n: int = 12) -> list[dict]:
           "@{n='PrivateMemorySize64';e={$_.PrivatePageCount}}, CommandLine | ConvertTo-Json -Compress")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                             timeout=30, creationflags=NOWIN).stdout
+                             errors="replace", timeout=30, creationflags=NOWIN).stdout
         rows = json.loads(out or "[]")
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return []

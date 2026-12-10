@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import gc
 import threading
 
 from PIL import Image
@@ -12,6 +13,8 @@ REPO = "SmilingWolf/wd-vit-tagger-v3"
 _session = None
 _tags: list[tuple[str, int]] = []
 _lock = threading.Lock()
+_timer: threading.Timer | None = None
+IDLE_RELEASE = 120  # s ohne Nutzung → Modell aus dem Speicher
 
 
 def _load():
@@ -22,8 +25,9 @@ def _load():
     from huggingface_hub import hf_hub_download
     model = hf_hub_download(REPO, "model.onnx", local_dir=TAGGER_DIR)
     tags = hf_hub_download(REPO, "selected_tags.csv", local_dir=TAGGER_DIR)
-    providers = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
-    _session = ort.InferenceSession(model, providers=providers)
+    # Nur CPU: läuft oft parallel zur Generierung (18+-Prüfung der Galerie, Trainings-Beschriftung) und soll der
+    # Grafikkarte keinen Speicher wegnehmen
+    _session = ort.InferenceSession(model, providers=["CPUExecutionProvider"])
     with open(tags, encoding="utf-8") as f:
         _tags = [(r["name"], int(r["category"])) for r in csv.DictReader(f)]
 
@@ -40,6 +44,7 @@ def tag_image(img: Image.Image, general_threshold=0.35, character_threshold=0.85
         canvas = canvas.resize((size, size), Image.BICUBIC)
         arr = np.asarray(canvas, dtype=np.float32)[:, :, ::-1]  # RGB -> BGR
         probs = _session.run(None, {_session.get_inputs()[0].name: np.expand_dims(arr, 0)})[0][0]
+        _schedule_release()
 
     general, characters, rating = [], [], {}
     for (name, cat), p in zip(_tags, probs):
@@ -60,3 +65,25 @@ def tag_image(img: Image.Image, general_threshold=0.35, character_threshold=0.85
     prompt = ", ".join(fmt(t) for t, _ in characters + general)
     return {"prompt": prompt, "general": general[:60], "characters": characters,
             "rating": max(rating, key=rating.get) if rating else None}
+
+
+def _schedule_release():
+    global _timer
+    if _timer:
+        _timer.cancel()
+    _timer = threading.Timer(IDLE_RELEASE, release)
+    _timer.daemon = True
+    _timer.start()
+
+
+def release():
+    """ONNX-Sitzung freigeben (wird beim nächsten tag_image neu geladen)."""
+    global _session, _timer
+    with _lock:
+        if _timer:
+            _timer.cancel()
+            _timer = None
+        if _session is None:
+            return
+        _session = None
+    gc.collect()

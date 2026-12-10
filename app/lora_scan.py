@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from . import models
+from . import config as _config
 from .config import CHECKPOINT_DIR, LORA_DIR, load_config, save_config
 
 SKIP_NAMES = {
@@ -23,7 +24,7 @@ SKIP_NAMES = {
     "site-packages", ".venv", "venv", "temp", "tmp", "cache", ".cache", "inetcache", "packages", "winsxs",
     "steamapps", "windowsapps", "onedrivetemp",
 }
-LORA_KEYS = ("lora_", "lora.", ".lora_down", ".lora_up", "lora_a", "lora_b", "hada_", "lokr_", ".oft_", "loha")
+LORA_KEYS = models.LORA_KEY_MARKS
 MIN_SIZE, MAX_SIZE = 1_000_000, 2_500_000_000
 CKPT_MIN, CKPT_MAX = 3_000_000_000, 16_000_000_000   # SDXL-Checkpoints: ~6,5 GB (fp16) bis ~13 GB (fp32)
 
@@ -46,12 +47,8 @@ def _drives() -> list[Path]:
 
 
 def _check(p: Path, size: int) -> dict | None:
-    try:
-        keys, meta = models.header(p)
-    except Exception:
-        return None
-    low = [k.lower() for k in keys[:4000]]
-    if not any(any(m in k for m in LORA_KEYS) for k in low):
+    # nur die kleine, zwischengespeicherte Header-Auswertung – nicht die vollen Metadaten
+    if not models.header_summary(p)["lora_like"]:
         return None  # Checkpoint, VAE, Embedding, ControlNet …
     arch = models.lora_arch(p)
     if arch not in ("SDXL", "unbekannt"):
@@ -239,7 +236,7 @@ def add(folders: list[str], mode: str = "link", kind: str = "lora") -> dict:
         if _inside(p, have + [Path(x) for x in new] + [own.resolve()]):
             continue
         new.append(str(p))
-    save_config({key: [*cfg.get(key, []), *new]})
+    _config.update(lambda c: c.__setitem__(key, [*c.get(key, []), *[n for n in new if n not in c.get(key, [])]]))
     for f in chosen:  # aus der Trefferliste nehmen
         _state["folders"] = [x for x in _state.get("folders", []) if not (x["folder"] == f and x.get("kind", "lora") == kind)]
     return {"linked": new}

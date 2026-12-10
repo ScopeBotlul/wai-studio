@@ -664,7 +664,8 @@ const Comic = (() => {
     if (p._busy) return;
     if (!p.prompt.trim() && !P.settings.character.trim()) { toast(`Panel ${i + 1}: bitte einen Prompt eingeben.`, 'err'); return; }
     let jobId;
-    try { jobId = (await post('/api/generate', buildParams(i))).job_id; } catch (e) { toast(e.message, 'err'); return; }
+    p._busy = true;  // schon vor dem Absenden – sonst startet ein Doppelklick zwei Aufträge
+    try { jobId = (await post('/api/generate', buildParams(i))).job_id; } catch (e) { p._busy = false; toast(e.message, 'err'); return; }
     Object.assign(p, { _busy: true, _job: jobId, _progress: 0, _msg: 'In Warteschlange', _preview: null });
     render();
     const j = await pollJob(jobId, j => {
@@ -770,6 +771,19 @@ const Comic = (() => {
   }
 
   // ------------------------------------------------------------ Export & Projekt
+  /* Vor dem Export warten, bis alle Panel-Bilder geladen sind – sonst fehlen nicht angesehene Seiten im PNG. */
+  function imgReady(url) {
+    if (!url) return Promise.resolve();
+    getImg(url);
+    const im = imgCache.get(url);
+    if (im.complete) return Promise.resolve();
+    return new Promise(res => {
+      im.addEventListener('load', res, { once: true });
+      im.addEventListener('error', res, { once: true });
+      setTimeout(res, 20000);
+    });
+  }
+  const pagesReady = pages => Promise.all(pages.flatMap(pg => pg.panels.map(p => imgReady(p.url))));
   function pageDataURL(pg) {
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     drawPage(c.getContext('2d'), pg);
@@ -782,6 +796,7 @@ const Comic = (() => {
   async function save(withPages) {
     P.name = $('#cm-name').value.trim() || 'Mein Comic';
     try {
+      if (withPages) await pagesReady(P.pages);
       const r = await post('/api/comic/save', { name: P.name, project: serialize(), pages: withPages ? P.pages.map(pageDataURL) : [] });
       toast(withPages ? `Gespeichert (${r.pages.length} Seiten in outputs/comics)` : 'Projekt gespeichert', 'ok');
       loadProjectList();
@@ -810,7 +825,11 @@ const Comic = (() => {
     $$('[data-bubble]').forEach(b => b.onclick = () => addBubble(b.dataset.bubble));
     document.addEventListener('prompt-changed', e => { if (e.detail === 'cm' && syncSettings) syncSettings(); });
     $('#cm-add-page').onclick = () => { P.pages.push(newPage(page().layout)); pageIdx = P.pages.length - 1; sel = { type: 'panel', i: 0 }; refreshAll(); };
-    $('#cm-export').onclick = () => download(pageDataURL(page()), `${$('#cm-name').value || 'comic'}_seite${pageIdx + 1}.png`);
+    $('#cm-export').onclick = async () => {
+      const pg = page(), n = pageIdx + 1;
+      await pagesReady([pg]);
+      download(pageDataURL(pg), `${$('#cm-name').value || 'comic'}_seite${n}.png`);
+    };
     $('#cm-export-all').onclick = async () => {
       const r = await save(true);
       if (r) r.pages.forEach((u, i) => download(u, `${P.name}_seite${i + 1}.png`));

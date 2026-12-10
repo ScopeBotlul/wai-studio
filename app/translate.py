@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 
 from .config import TAGGER_DIR
 
@@ -134,6 +135,10 @@ _ART = r"^(ein|eine|einen|einem|einer|eines|der|die|das|den|dem|des|mit|im|am)\s
 _state = {"phase": "", "done": 0, "total": 0, "error": None, "running": False}
 _lock = threading.Lock()
 _models: dict = {}
+_busy = 0             # laufende Übersetzungen (Modelle dann nicht freigeben)
+_last_use = 0.0
+_timer: threading.Timer | None = None
+IDLE_FREE = 300       # Übersetzungsmodelle (je ~300 MB) nach 5 Minuten ohne Nutzung freigeben
 _dict: dict | None = None
 _rev: dict | None = None
 _phr: dict | None = None
@@ -159,18 +164,67 @@ def _model(name: str):
 
 
 def _mt(texts: list[str], name: str, beams: int = 2, batch: int = 32, progress=None) -> list[str]:
+    global _busy, _last_use
     import torch
-    tok, mdl = _model(name)
-    out = []
-    for i in range(0, len(texts), batch):
-        chunk = texts[i:i + batch]
-        with torch.no_grad():
-            enc = tok(chunk, return_tensors="pt", padding=True, truncation=True, max_length=128)
-            gen = mdl.generate(**enc, num_beams=beams, max_new_tokens=96)
-        out += tok.batch_decode(gen, skip_special_tokens=True)
-        if progress:
-            progress(len(out))
-    return out
+    with _lock:
+        _busy += 1
+    try:
+        tok, mdl = _model(name)
+        out = []
+        for i in range(0, len(texts), batch):
+            chunk = texts[i:i + batch]
+            with torch.no_grad():
+                enc = tok(chunk, return_tensors="pt", padding=True, truncation=True, max_length=128)
+                gen = mdl.generate(**enc, num_beams=beams, max_new_tokens=96)
+            out += tok.batch_decode(gen, skip_special_tokens=True)
+            if progress:
+                progress(len(out))
+        return out
+    finally:
+        with _lock:
+            _busy -= 1
+            _last_use = time.time()
+        _schedule_free()
+
+
+def _schedule_free(delay: float = IDLE_FREE + 1):
+    global _timer
+    with _lock:
+        if _timer is not None or not _models:
+            return
+        _timer = threading.Timer(delay, _idle_check)
+        _timer.daemon = True
+        _timer.start()
+
+
+def _idle_check():
+    global _timer
+    with _lock:
+        _timer = None
+        idle = time.time() - _last_use
+        if _busy or idle < IDLE_FREE:
+            wait = max(5.0, IDLE_FREE - idle + 1)
+        else:
+            wait = None
+    if wait is not None:
+        _schedule_free(wait)
+    else:
+        unload()
+
+
+def unload() -> bool:
+    """Übersetzungsmodelle aus dem Arbeitsspeicher entfernen (nach Leerlauf oder beim Entladen)."""
+    if not _lock.acquire(timeout=2):  # lädt gerade ein Modell -> später
+        return False
+    try:
+        if _busy or not _models:
+            return False
+        _models.clear()
+    finally:
+        _lock.release()
+    import gc
+    gc.collect()
+    return True
 
 
 # ------------------------------------------------------------------ Wörterbuch

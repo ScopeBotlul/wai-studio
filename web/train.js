@@ -72,7 +72,7 @@ const TRAIN = (() => {
     $('#tr-trig').onchange = $('#tr-kind').onchange = saveInfo;
     $('#tr-kind').addEventListener('change', () => { $('#tr-flip').checked = $('#tr-kind').value === 'stil'; });
     $('#tr-go').onclick = start;
-    $('#tr-stop').onclick = () => job && post(`/api/jobs/${job}/cancel`);
+    $('#tr-stop').onclick = () => job && post(`/api/jobs/${job}/cancel`).catch(e => toast(e.message, 'err'));
     const drop = $('#tab-train');
     drop.addEventListener('dragover', e => { if (cur) { e.preventDefault(); drop.classList.add('drag'); } });
     drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
@@ -83,6 +83,7 @@ const TRAIN = (() => {
       await addFiles([...e.dataTransfer.files].filter(f => f.type.startsWith('image/')));
     });
     await refreshSets();
+    recover();
   }
 
   async function refreshSets(select) {
@@ -177,7 +178,7 @@ const TRAIN = (() => {
   async function refreshList() {
     const sets = await api('/api/train/sets');
     $('#tr-set').innerHTML = sets.map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ${s.images} Bilder${s.trained ? ' · ✓ trainiert' : ''}</option>`).join('');
-    $('#tr-set').value = cur.name;
+    if (cur) $('#tr-set').value = cur.name;
   }
 
   async function fromGallery() {
@@ -210,19 +211,66 @@ const TRAIN = (() => {
       resolution: +$('#tr-res').value, flip: $('#tr-flip').checked };
     await post('/api/train/set', { name: cur.name, trigger: $('#tr-trig').value.trim(), kind: $('#tr-kind').value, settings });
     if (!await ask(`Training „${cur.name}“ starten? ${settings.steps} Schritte – die Grafikkarte ist so lange belegt (Generieren wartet in der Warteschlange).`, { ok: 'Training starten' })) return;
-    try { job = (await post('/api/train/start', { name: cur.name, trigger: $('#tr-trig').value.trim(), ...settings })).job_id; }
-    catch (e) { return toast(e.message, 'err'); }
+    if (job) return;
+    $('#tr-go').disabled = true;
+    let id;
+    try { id = (await post('/api/train/start', { name: cur.name, trigger: $('#tr-trig').value.trim(), ...settings })).job_id; }
+    catch (e) { flow(); return toast(e.message, 'err'); }
+    mem.set({ id, name: cur.name });
+    await follow(id);
+  }
+
+  /* Auftragsnummer merken: nach dem Neuladen der Seite läuft die Anzeige weiter. */
+  const mem = {
+    get() { try { return JSON.parse(localStorage.getItem('wai.job.train') || 'null'); } catch { return null; } },
+    set(v) { try { v ? localStorage.setItem('wai.job.train', JSON.stringify(v)) : localStorage.removeItem('wai.job.train'); } catch { /* privat */ } },
+  };
+
+  async function recover() {
+    let m = null;
+    try {  // Server-Liste offener Aufträge (falls vorhanden), sonst die gemerkte Nummer
+      const r = await api('/api/jobs?active=1');
+      const t = (Array.isArray(r) ? r : r?.jobs || []).find(x => x.mode === 'train' && ['wartet', 'läuft'].includes(x.status));
+      if (t) m = { id: t.id, name: t.name };
+    } catch { /* gibt es (noch) nicht */ }
+    m = m || mem.get();
+    if (!m?.id || job) return;
+    let r; try { r = await fetch('/api/jobs/' + m.id); } catch { return; }
+    if (r.status === 404) return mem.set(null);  // Server wurde neu gestartet – Auftrag gibt es nicht mehr
+    if (!r.ok) return;
+    if (m.name && m.name !== cur?.name && [...$('#tr-set').options].some(o => o.value === m.name)) {
+      $('#tr-set').value = m.name; await open(m.name);
+    }
+    follow(m.id);
+  }
+
+  async function follow(id) {
+    job = id;
     $('#tr-go').disabled = true; $('#tr-stop').disabled = false; $('#tr-done').innerHTML = '';
-    const j = await pollJob(job, s => {
-      $('#tr-bar').style.width = (100 * s.step / Math.max(1, s.total)) + '%';
-      busyMsg(s.message || '');
-    });
-    job = null;
+    let j;
+    try {
+      j = await pollJob(job, s => {
+        $('#tr-bar').style.width = (100 * (s.step || 0) / Math.max(1, s.total || 1)) + '%';
+        busyMsg(s.message || '');
+      });
+    } catch (e) { j = { status: 'fehler', error: e.message }; }
+    job = null; mem.set(null);
     $('#tr-stop').disabled = true; $('#tr-bar').style.width = '0%'; flow();
-    if (j.status === 'fehler') { busyMsg('Fehler: ' + j.error); return toast(j.error, 'err'); }
-    if (j.status === 'abgebrochen') return busyMsg('Abgebrochen – es wurde keine LoRA gespeichert.');
-    const lora = (j.images.find(x => x.lora) || {}).lora;
+    if (!j || j.status === 'fehler') {
+      const err = j?.error || 'Auftrag nicht mehr vorhanden (Server neu gestartet?)';
+      busyMsg('Fehler: ' + err); return toast(err, 'err');
+    }
+    const loras = (j.images || []).filter(x => x.lora);
+    if (j.status === 'abgebrochen') {
+      const part = loras.find(x => x.partial);
+      if (part) refreshList();
+      return busyMsg(part ? `Abgebrochen – Zwischenstand nach ${part.steps} Schritten gespeichert als „${part.lora}“.`
+        : 'Abgebrochen – es wurde keine LoRA gespeichert.');
+    }
+    const lora = (loras.find(x => !x.partial) || {}).lora;
+    if (!lora) { busyMsg(''); return toast('Training beendet, aber es wurde keine LoRA gemeldet.', 'err'); }
     busyMsg('');
+    if (j.warning) toast(j.warning, 'err');
     toast(`🎓 LoRA „${lora}“ fertig trainiert`, 'ok');
     $('#tr-done').innerHTML = `<div class="tr-result"><img src="/lora-preview/${encodeURIComponent(lora)}?t=${Date.now()}" onerror="this.remove()">
       <div><b>${esc(lora)}</b><div class="hint">liegt in models/loras · Trigger: ${esc($('#tr-trig').value)}</div>

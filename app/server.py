@@ -2,15 +2,22 @@
 from __future__ import annotations
 
 import base64
+import glob
+import hashlib
 import json
+import os
 import re
+import sys
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from urllib.parse import quote
 
@@ -18,11 +25,78 @@ from . import (characters, civitai, downloads, gallery, lora_info, lora_scan, mo
                translate, updates)
 from . import pyswitch
 from . import video as video_mod
+from . import config as config_mod
 from .config import (CHECKPOINT_DIR, COMIC_DIR, LORA_DIR, OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, WEB_DIR, app_version,
-                     load_config, save_config)
+                     load_config, read_json, save_config, write_json)
 from .engine import CONTROLNETS, ENGINE, IP_ADAPTERS, SAMPLERS, decode_image, read_png_info, to_data_url
 
 app = FastAPI(title="WAI Studio")
+
+
+# ------------------------------------------------------------------ Schutz vor fremden Webseiten
+def _bind_host() -> str:
+    """Adresse, an die der Server gebunden ist (run.py --host; WAI_BIND_HOST hat Vorrang)."""
+    h = os.environ.get("WAI_BIND_HOST", "")
+    for i, a in enumerate(sys.argv):
+        if not h and a == "--host" and i + 1 < len(sys.argv):
+            h = sys.argv[i + 1]
+        elif not h and a.startswith("--host="):
+            h = a.split("=", 1)[1]
+    return (h or "127.0.0.1").strip("[]").lower()
+
+
+_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+class _SameOrigin:
+    """Ändernde Anfragen (POST/DELETE …) nur von der eigenen Seite: kommt ein Origin-Header mit, muss er zum
+    Host passen. Sonst könnte jede geöffnete Webseite die lokale API ansprechen."""
+
+    def __init__(self, app_):
+        self.app = app_
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
+            hdr = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]
+                   if k in (b"origin", b"host")}
+            origin = hdr.get("origin")
+            if origin is not None and origin.split("://", 1)[-1].rstrip("/").lower() != hdr.get("host", "").lower():
+                await JSONResponse({"detail": "Anfrage von fremder Seite abgelehnt."}, status_code=403)(
+                    scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(_SameOrigin)
+if _bind_host() in _LOOPBACK:  # DNS-Rebinding: nur Aufrufe über 127.0.0.1/localhost (bei --host 0.0.0.0 o. ä. aus)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "::1", "[::1]"])
+
+
+# ------------------------------------------------------------------ Fehler als lesbare Meldung
+
+def _open_detached(cmd: list):
+    """Externes Programm starten, das WAI-Neustarts überlebt (nicht im Job-Objekt des Servers)."""
+    import subprocess
+    for flags in (0x08000000 | 0x01000000, 0x08000000):  # CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB
+        try:
+            subprocess.Popen(cmd, creationflags=flags, close_fds=True)
+            return
+        except OSError:
+            continue
+    raise RuntimeError("Programm konnte nicht gestartet werden.")
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, exc: RequestValidationError):
+    parts = []
+    for e in exc.errors():
+        loc = ".".join(str(x) for x in e.get("loc", ()) if x not in ("body", "query", "path"))
+        parts.append(f"{loc}: {e.get('msg')}" if loc else str(e.get("msg")))
+    return JSONResponse({"detail": "Ungültige Anfrage – " + ("; ".join(parts) or "Daten fehlen")}, status_code=422)
+
+
+@app.exception_handler(Exception)
+async def _any_error(request: Request, exc: Exception):
+    return JSONResponse({"detail": str(exc) or type(exc).__name__}, status_code=500)
 
 
 def _clean_unsaved(days: float = 3):
@@ -45,9 +119,40 @@ def _clean_unsaved(days: float = 3):
 
 _clean_unsaved()
 
+IMPORT_TMP = LORA_DIR.parent / ".import"
+for _p in IMPORT_TMP.glob("*.part"):  # Reste abgebrochener Drag-&-Drop-Importe (beim Start läuft keiner)
+    try:
+        _p.unlink()
+    except OSError:
+        pass
+
 
 def _err(e: Exception, code=400):
     raise HTTPException(code, str(e))
+
+
+def _busy(skip_selfupdate: bool = False) -> str | None:
+    """Was gerade läuft und durch Neustart/Umbau abgebrochen würde (None = nichts)."""
+    with ENGINE._lock:
+        jobs = [j for j in ENGINE.jobs.values()
+                if j.get("status") == "läuft" or (j.get("status") == "wartet" and not j.get("cancel"))]
+    if jobs:
+        modes = {(j.get("params") or {}).get("mode") for j in jobs}
+        return ("Ein LoRA-Training läuft noch." if "train" in modes else
+                "Ein Video wird noch erzeugt." if "video" in modes else "Es werden noch Bilder erzeugt.")
+    if updates.pip_state().get("running") or video_mod._fix.get("running"):
+        return "Eine Paket-Installation läuft noch."
+    if not skip_selfupdate and selfupdate.state().get("running"):
+        return "Das Programm-Update läuft noch."
+    if downloads.active() or any(d.get("status") in ("startet", "lädt") for d in list(video_mod._dl.values())):
+        return "Es laufen noch Downloads."
+    return None
+
+
+def _refuse_if_busy(skip_selfupdate: bool = False):
+    msg = _busy(skip_selfupdate)
+    if msg:
+        raise HTTPException(409, f"{msg} Bitte warten oder abbrechen.")
 
 
 def _inside(base: Path, rel: str) -> Path:
@@ -92,9 +197,15 @@ def get_config():
     return cfg
 
 
+# Was die Einstellungen frei ändern dürfen. Civitai-Login, Update-Quelle, Ordner, Favoriten, Checkpoint haben
+# eigene Endpunkte (mit Prüfung).
+_CONFIG_KEYS = {"show_nsfw", "blur_nsfw", "include_noobai", "low_vram", "default_positive", "default_negative",
+                "vae", "vae_fp16_fix", "show_console", "theme", "styles"}
+
+
 @app.post("/api/config")
 def set_config(body: dict):
-    body.pop("civitai_api_key", None)  # nur über Login setzen
+    body = {k: v for k, v in body.items() if k in _CONFIG_KEYS}  # Rest (z. B. github_repo) wird ignoriert
     if "show_console" in body:  # Konsole sofort ein-/ausblenden
         from . import console
         try:
@@ -102,6 +213,25 @@ def set_config(body: dict):
         except Exception as e:  # noqa: BLE001
             print("Konsole:", e)
     cfg = save_config(body)
+    cfg.pop("civitai_api_key", None)
+    return cfg
+
+
+@app.post("/api/config/update-source")
+def set_update_source(body: dict):
+    """Quelle für Programm-Updates: GitHub-Repo „besitzer/name“ und/oder eigene version.json-URL (https)."""
+    upd = {}
+    if "github_repo" in body:
+        repo = str(body.get("github_repo") or "").strip().strip("/")
+        if repo and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+            raise HTTPException(400, "GitHub-Repo bitte als „besitzer/name“ angeben.")
+        upd["github_repo"] = repo
+    if "app_update_url" in body:
+        url = str(body.get("app_update_url") or "").strip()
+        if url and not url.lower().startswith("https://"):
+            raise HTTPException(400, "Update-URL muss mit https:// beginnen.")
+        upd["app_update_url"] = url
+    cfg = save_config(upd)
     cfg.pop("civitai_api_key", None)
     return cfg
 
@@ -120,7 +250,7 @@ def console_openlog():
     if not console._LOG or not console._LOG.exists():
         raise HTTPException(404, "Noch keine Log-Datei vorhanden.")
     if hasattr(os, "startfile"):
-        os.startfile(str(console._LOG))  # noqa: S606
+        _open_detached(["cmd", "/c", "start", "", str(console._LOG)])
     return {"ok": True}
 
 
@@ -229,13 +359,14 @@ def creator_fav_set(body: dict):
     name = str(body.get("name") or "").strip()
     if not name:
         raise HTTPException(400, "Kein Ersteller angegeben")
-    favs = [f for f in load_config().get("fav_creators", []) if f.get("name", "").lower() != name.lower()]
-    if body.get("on", True):
-        favs.append({"name": name, "added": datetime.now().strftime("%Y-%m-%d"),
-                     "avatar": body.get("avatar") or ""})
-    favs.sort(key=lambda f: f["name"].lower())
-    save_config({"fav_creators": favs})
-    return favs
+    def change(cfg):
+        favs = [f for f in cfg.get("fav_creators", []) if f.get("name", "").lower() != name.lower()]
+        if body.get("on", True):
+            favs.append({"name": name, "added": datetime.now().strftime("%Y-%m-%d"),
+                         "avatar": body.get("avatar") or ""})
+        favs.sort(key=lambda f: f["name"].lower())
+        cfg["fav_creators"] = favs
+    return config_mod.update(change)["fav_creators"]
 
 
 @app.get("/api/civitai/installed_ids")
@@ -269,7 +400,8 @@ def download(body: dict):
         raise HTTPException(400, "kind muss lora, checkpoint oder video_lora sein")
     if not body.get("url") or not body.get("filename"):
         raise HTTPException(400, "url und filename benötigt")
-    return {"id": downloads.start(body["url"], body["filename"], body["kind"], body.get("meta"))}
+    dl_id = downloads.start(body["url"], body["filename"], body["kind"], body.get("meta"))
+    return {"id": dl_id, "file": (downloads.get(dl_id) or {}).get("name")}
 
 
 @app.get("/api/downloads")
@@ -360,8 +492,8 @@ def lora_update_download(body: dict):
             "versionId": u["versionId"], "versionName": u.get("versionName"), "baseModel": u.get("baseModel"),
             "modelTags": u.get("modelTags"), "trainedWords": u.get("trainedWords"), "preview": u.get("preview"),
             "creator": u.get("creator")}
-    fname = _update_filename(u)
-    return {"id": downloads.start(u["downloadUrl"], fname, "lora", meta), "file": fname}
+    dl_id = downloads.start(u["downloadUrl"], _update_filename(u), "lora", meta)
+    return {"id": dl_id, "file": (downloads.get(dl_id) or {}).get("name")}
 
 
 _PREVIEW_SCENE = {
@@ -662,34 +794,38 @@ def folders_add(body: dict):
     kind = body.get("kind", "auto")
     if not path.is_dir():
         raise HTTPException(400, f"Ordner nicht gefunden: {path}")
-    cfg = load_config()
-    ck, lo = list(cfg.get("extra_checkpoint_dirs", [])), list(cfg.get("extra_lora_dirs", []))
-    added = []
+    new_ck, new_lo = [], []
     if kind == "auto":
-        hits = _detect_from(path)
-        for h in hits:
-            if h["checkpoints"] and h["checkpoints"] not in ck:
-                ck.append(h["checkpoints"]); added.append(h["checkpoints"])
-            if h["loras"] and h["loras"] not in lo:
-                lo.append(h["loras"]); added.append(h["loras"])
+        hits = _detect_from(path)  # dauert evtl. – vor dem Sperren der Einstellungen
         if not hits:
             raise HTTPException(400, "Keine ComfyUI-/Forge-/A1111-Struktur erkannt. Wähle 'Checkpoints' oder 'LoRAs' als Typ.")
+        new_ck = [h["checkpoints"] for h in hits if h["checkpoints"]]
+        new_lo = [h["loras"] for h in hits if h["loras"]]
     elif kind == "checkpoints":
-        if str(path) not in ck:
-            ck.append(str(path)); added.append(str(path))
+        new_ck = [str(path)]
     elif kind == "loras":
-        if str(path) not in lo:
-            lo.append(str(path)); added.append(str(path))
-    save_config({"extra_checkpoint_dirs": ck, "extra_lora_dirs": lo})
+        new_lo = [str(path)]
+    added = []
+
+    def change(cfg):
+        for key, new in (("extra_checkpoint_dirs", new_ck), ("extra_lora_dirs", new_lo)):
+            cur = list(cfg.get(key, []))
+            for d in new:
+                if d not in cur:
+                    cur.append(d); added.append(d)
+            cfg[key] = cur
+    config_mod.update(change)
     return {"added": added}
 
 
 @app.post("/api/folders/remove")
 def folders_remove(body: dict):
-    cfg = load_config()
     p = body.get("path")
-    save_config({"extra_checkpoint_dirs": [x for x in cfg.get("extra_checkpoint_dirs", []) if x != p],
-                 "extra_lora_dirs": [x for x in cfg.get("extra_lora_dirs", []) if x != p]})
+
+    def change(cfg):
+        for key in ("extra_checkpoint_dirs", "extra_lora_dirs"):
+            cfg[key] = [x for x in cfg.get(key, []) if x != p]
+    config_mod.update(change)
     return {"ok": True}
 
 
@@ -714,6 +850,21 @@ def folders_detect():
 @app.post("/api/generate")
 def generate(body: dict):
     return {"job_id": ENGINE.submit(body)}
+
+
+@app.get("/api/jobs")
+def jobs_list(active: bool = False):
+    """Aufträge (active=1: nur wartende und laufende) – z. B. für Warnungen vor Neustart/Update."""
+    with ENGINE._lock:
+        jobs = list(ENGINE.jobs.values())
+    out = []
+    for j in jobs:
+        if active and j.get("status") not in ("wartet", "läuft"):
+            continue
+        pp = j.get("params") or {}
+        out.append({"id": j.get("id"), "status": j.get("status"), "mode": pp.get("mode", "txt2img"),
+                    "name": pp.get("name"), "created": j.get("created")})
+    return out
 
 
 @app.get("/api/jobs/{job_id}")
@@ -750,6 +901,7 @@ def keep_image(body: dict):
         dst = dst_dir / f"{src.stem}_{n}.png"
         n += 1
     (shutil.copy2 if to == "comic" else shutil.move)(src, dst)
+    gallery.invalidate()
     return {"url": "/outputs/" + dst.relative_to(OUTPUT_DIR).as_posix(), "saved": to != "comic"}
 
 
@@ -768,6 +920,8 @@ def cancel_all():
 @app.post("/api/unload")
 def unload():
     ENGINE.unload()
+    from . import tagger
+    tagger.release()
     return {"ok": True}
 
 
@@ -835,21 +989,48 @@ def gallery_collection(body: dict):
     return {k: len(v) for k, v in st["collections"].items()}
 
 
+THUMB_DIR = OUTPUT_DIR / ".thumbs"
+_IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
+_MEDIA_EXT = _IMAGE_EXT | {".gif", ".mp4", ".webm"}
+
+
+def _rel_out(p: Path) -> str:
+    return p.relative_to(OUTPUT_DIR.resolve()).as_posix()
+
+
+def _thumb_paths(rel: str) -> tuple[Path, list[Path]]:
+    """Vorschau-Datei (Hash des relativen Pfads – eindeutig, auch bei „a/b_c“ vs. „a_b/c“) + alte Namen."""
+    dst = THUMB_DIR / (hashlib.sha1(rel.encode("utf-8")).hexdigest()[:24] + ".jpg")
+    legacy = THUMB_DIR / rel.replace("/", "_").rsplit(".", 1)[0]
+    return dst, [legacy.with_name(legacy.name + "_s.jpg"), legacy.with_name(legacy.name + ".jpg")]
+
+
 @app.get("/thumb/{path:path}")
 def thumb(path: str):
     """Verkleinerte, zwischengespeicherte Vorschau (JPEG) für die Galerie."""
-    from PIL import Image
+    from PIL import Image, UnidentifiedImageError
     src = _inside(OUTPUT_DIR, path)
-    if not src.exists():
+    if not src.is_file() or src.suffix.lower() not in _IMAGE_EXT:
         raise HTTPException(404)
-    dst = OUTPUT_DIR / ".thumbs" / (path.replace("/", "_").rsplit(".", 1)[0] + "_s.jpg")
+    dst, legacy = _thumb_paths(_rel_out(src))
     if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
-        dst.parent.mkdir(exist_ok=True)
-        old = dst.with_name(dst.name.replace("_s.jpg", ".jpg"))  # alte, kleinere Vorschau (bis 1.0.9)
-        old.unlink(missing_ok=True)
-        im = Image.open(src).convert("RGB")
-        im.thumbnail((560, 560))
-        im.save(dst, quality=85)
+        THUMB_DIR.mkdir(exist_ok=True)
+        for old in legacy:  # Vorschauen alter Versionen (Name aus dem Pfad)
+            old.unlink(missing_ok=True)
+        try:
+            with Image.open(src) as im:
+                im = im.convert("RGB")
+                im.thumbnail((560, 560))
+        except (UnidentifiedImageError, OSError):
+            raise HTTPException(404, "Kein lesbares Bild")
+        tmp = dst.with_name(f"{dst.stem}.{uuid.uuid4().hex[:8]}.tmp")
+        im.save(tmp, "JPEG", quality=85)
+        try:
+            os.replace(tmp, dst)
+        except OSError:  # wird gerade von einer anderen Anfrage ausgeliefert/ersetzt
+            tmp.unlink(missing_ok=True)
+            if not dst.exists():
+                raise
     return FileResponse(dst, headers={"Cache-Control": "max-age=86400"})
 
 
@@ -876,7 +1057,7 @@ def gallery_reveal(body: dict):
     if not p.exists():
         raise HTTPException(404, "Datei nicht gefunden")
     if sys.platform == "win32":
-        subprocess.Popen(["explorer", "/select,", str(p)])
+        _open_detached(["explorer", "/select,", str(p)])
     elif sys.platform == "darwin":
         subprocess.Popen(["open", "-R", str(p)])
     else:
@@ -884,10 +1065,43 @@ def gallery_reveal(body: dict):
     return {"ok": True}
 
 
+def _to_recycle_bin(p: Path) -> bool:
+    """Datei in den Windows-Papierkorb verschieben (True bei Erfolg)."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+    FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 0x4, 0x10, 0x40, 0x400
+    op = SHFILEOPSTRUCTW(None, FO_DELETE, str(p) + "\0", None,
+                         FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI, False, None, None)
+    try:
+        rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    except Exception:  # noqa: BLE001
+        return False
+    return rc == 0 and not op.fAnyOperationsAborted and not p.exists()
+
+
 @app.delete("/api/gallery")
 def gallery_delete(path: str):
-    _inside(OUTPUT_DIR, path).unlink(missing_ok=True)
-    gallery.forget(path)
+    """Bild/Video aus der Galerie löschen – landet im Papierkorb."""
+    if not path.strip():
+        raise HTTPException(400, "Kein Pfad angegeben")
+    p = _inside(OUTPUT_DIR, path)
+    rel = _rel_out(p)
+    if p.suffix.lower() not in _MEDIA_EXT or any(x.startswith((".", "_")) for x in rel.split("/")[:-1]) \
+            or p.name.startswith("."):
+        raise HTTPException(400, "Nur Bilder und Videos der Galerie können gelöscht werden.")
+    if p.is_file() and not _to_recycle_bin(p):
+        p.unlink(missing_ok=True)
+    dst, legacy = _thumb_paths(rel)
+    for t in (dst, *legacy):
+        t.unlink(missing_ok=True)
+    gallery.forget(rel)
     return {"ok": True}
 
 
@@ -898,17 +1112,36 @@ def _slug(name: str) -> str:
 
 @app.post("/api/comic/save")
 def comic_save(body: dict):
-    name = _slug(body.get("name"))
-    if body.get("project") is not None:
-        (COMIC_DIR / f"{name}.comic.json").write_text(json.dumps(body["project"], ensure_ascii=False),
-                                                      encoding="utf-8")
+    name = base = _slug(body.get("name"))
+    project = body.get("project")
+    if project is not None:
+        # Comics werden über ihren Namen erkannt: gleicher Dateiname, aber anderer Comic (z. B. „A?“ und „A!“)
+        # → eigener Name statt Überschreiben
+        title = project.get("name") if isinstance(project, dict) else None
+        n = 2
+        while (COMIC_DIR / f"{name}.comic.json").exists():
+            old = read_json(COMIC_DIR / f"{name}.comic.json", None, backup=False)
+            if not isinstance(old, dict) or title is None or old.get("name") in (None, title):
+                break
+            name, n = f"{base}_{n}", n + 1
+        write_json(COMIC_DIR / f"{name}.comic.json", project)
+    pages = body.get("pages") or []
     urls = []
-    for i, img in enumerate(body.get("pages") or []):
+    for i, img in enumerate(pages):
         data = img.split(",", 1)[1] if "," in img[:100] else img
         p = COMIC_DIR / f"{name}_seite{i + 1}.png"
-        p.write_bytes(base64.b64decode(data))
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_bytes(base64.b64decode(data))
+        os.replace(tmp, p)
         urls.append("/outputs/" + p.relative_to(OUTPUT_DIR).as_posix())
-    return {"ok": True, "pages": urls}
+    if pages:  # Seiten, die es im Comic nicht mehr gibt, wegräumen
+        for old in COMIC_DIR.glob(f"{glob.escape(name)}_seite*.png"):
+            m = re.fullmatch(re.escape(name) + r"_seite(\d+)\.png", old.name)
+            if m and int(m.group(1)) > len(pages):
+                old.unlink(missing_ok=True)
+                gallery.forget(_rel_out(old.resolve()))
+        gallery.invalidate()
+    return {"ok": True, "pages": urls, "project": name}
 
 
 @app.get("/api/comic/projects")
@@ -989,6 +1222,7 @@ def pyswitch_start():
 
 @app.post("/api/pyswitch/switch")
 def pyswitch_switch():
+    _refuse_if_busy()
     try:
         pyswitch.switch()
     except RuntimeError as e:
@@ -1013,6 +1247,7 @@ def upd_app_install():
     if pyswitch.state()["running"]:
         raise HTTPException(400, "Der Python-Wechsel läuft gerade – bitte erst danach updaten "
                                  "(ein Neustart würde die Installation abbrechen).")
+    _refuse_if_busy(skip_selfupdate=True)  # läuft das Update schon, liefert install() nur den Stand
     try:
         return selfupdate.install()
     except RuntimeError as e:
@@ -1025,7 +1260,9 @@ def upd_app_state():
 
 
 @app.post("/api/restart")
-def restart_app():
+def restart_app(force: bool = False):
+    if not force:  # ?force=1: trotzdem neu starten (laufende Aufträge/Downloads gehen verloren)
+        _refuse_if_busy()
     pyswitch.stop()  # sonst läuft pip verwaist weiter und sperrt Dateien in .venv-new
     selfupdate.restart()
     return {"ok": True}
@@ -1057,8 +1294,17 @@ def video_model_cancel(mid: str):
 def video_model_delete(mid: str):
     if mid not in video_mod.MODELS:
         raise HTTPException(404)
+    with ENGINE._lock:
+        busy = any((j.get("params") or {}).get("mode") == "video" and
+                   (j.get("status") == "läuft" or (j.get("status") == "wartet" and not j.get("cancel")))
+                   for j in ENGINE.jobs.values())
+    if busy or video_mod.is_busy():
+        raise HTTPException(409, "Gerade läuft ein Video-Auftrag – bitte warten oder abbrechen.")
     ENGINE.unload()
-    video_mod.delete(mid)
+    try:
+        video_mod.delete(mid)
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
     return {"ok": True}
 
 
@@ -1113,6 +1359,34 @@ def _video_lora_meta(dest: Path):
     downloads._write_lora_meta(dest, meta, analyze=False)
 
 
+def _import_place(tmp: Path, fname: str, size: int) -> dict:
+    """Importierte Datei prüfen und in den passenden Ordner legen (läuft im Thread-Pool, nicht im Event-Loop)."""
+    keys, _ = models.header(tmp)
+    if not keys:
+        raise HTTPException(400, f"„{fname}“ ist keine gültige safetensors-Datei.")
+    if _is_video_lora(keys):
+        kind, dest_dir = "video_lora", video_mod.VIDEO_LORA_DIR
+    elif models.checkpoint_arch(tmp) == "SDXL" or size > 3_000_000_000:
+        if models.checkpoint_arch(tmp) != "SDXL":
+            raise HTTPException(400, f"„{fname}“ ist ein Checkpoint, aber kein SDXL-Modell – passt nicht zu WAI.")
+        kind, dest_dir = "checkpoint", CHECKPOINT_DIR
+    else:
+        arch = models.lora_arch(tmp)
+        if arch != "SDXL":
+            raise HTTPException(400, f"„{fname}“ passt nicht zu WAI (Architektur: {arch}). "
+                                     "Nur SDXL/Illustrious-LoRAs und Wan-2.2-Video-LoRAs werden unterstützt.")
+        kind, dest_dir = "lora", LORA_DIR
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / fname
+    if dest.exists():
+        if dest.stat().st_size == size:
+            tmp.unlink(missing_ok=True)
+            return {"kind": kind, "name": fname, "existed": True, "dest": dest}
+        dest = dest_dir / f"{dest.stem}_{int(time.time())}.safetensors"
+    tmp.replace(dest)
+    return {"kind": kind, "name": dest.name, "existed": False, "dest": dest}
+
+
 @app.post("/api/import/model")
 async def import_model(request: Request, name: str):
     """Eine .safetensors-Datei aus dem Explorer: erkennt Bild-LoRA (SDXL), Video-LoRA (Wan) oder SDXL-Checkpoint
@@ -1121,54 +1395,44 @@ async def import_model(request: Request, name: str):
     fname = Path(name).name
     if not fname.lower().endswith(".safetensors"):
         raise HTTPException(400, "Nur .safetensors-Dateien (LoRAs oder Checkpoints).")
-    tmp_dir = LORA_DIR.parent / ".import"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    tmp = tmp_dir / (fname + ".part")
+    IMPORT_TMP.mkdir(parents=True, exist_ok=True)
+    tmp = IMPORT_TMP / f"{uuid.uuid4().hex}.part"  # eindeutig: zwei gleichnamige Importe stören sich nicht
     size = 0
     try:
-        with open(tmp, "wb") as f:
-            async for chunk in request.stream():
-                f.write(chunk)
+        f = await run_in_threadpool(open, tmp, "wb")
+        try:
+            buf, n = [], 0
+            async for chunk in request.stream():  # in ~8-MB-Blöcken im Thread schreiben, Event-Loop bleibt frei
+                buf.append(chunk)
                 size += len(chunk)
-        keys, _ = models.header(tmp)
-        if not keys:
-            raise HTTPException(400, f"„{fname}“ ist keine gültige safetensors-Datei.")
-        if _is_video_lora(keys):
-            kind, dest_dir = "video_lora", video_mod.VIDEO_LORA_DIR
-        elif models.checkpoint_arch(tmp) == "SDXL" or size > 3_000_000_000:
-            if models.checkpoint_arch(tmp) != "SDXL":
-                raise HTTPException(400, f"„{fname}“ ist ein Checkpoint, aber kein SDXL-Modell – passt nicht zu WAI.")
-            kind, dest_dir = "checkpoint", CHECKPOINT_DIR
-        else:
-            arch = models.lora_arch(tmp)
-            if arch != "SDXL":
-                raise HTTPException(400, f"„{fname}“ passt nicht zu WAI (Architektur: {arch}). "
-                                         "Nur SDXL/Illustrious-LoRAs und Wan-2.2-Video-LoRAs werden unterstützt.")
-            kind, dest_dir = "lora", LORA_DIR
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / fname
-        if dest.exists():
-            if dest.stat().st_size == size:
-                tmp.unlink(missing_ok=True)
-                return {"kind": kind, "name": fname, "existed": True}
-            dest = dest_dir / f"{dest.stem}_{int(time.time())}.safetensors"
-        tmp.replace(dest)
+                n += len(chunk)
+                if n >= 8 << 20:
+                    await run_in_threadpool(f.write, b"".join(buf))
+                    buf, n = [], 0
+            if buf:
+                await run_in_threadpool(f.write, b"".join(buf))
+        finally:
+            await run_in_threadpool(f.close)
+        res = await run_in_threadpool(_import_place, tmp, fname, size)
     except HTTPException:
         tmp.unlink(missing_ok=True)
         raise
     except Exception as e:  # noqa: BLE001
         tmp.unlink(missing_ok=True)
         _err(e)
+    dest = res.pop("dest")
+    if res["existed"]:
+        return res
     # Infos von Civitai (Name, Vorschau, Aktivierungswörter) – wie bei einem Download über den Browser
     try:
-        if kind == "lora":
+        if res["kind"] == "lora":
             from . import lora_info
             await run_in_threadpool(lora_info.analyze, dest, True)
-        elif kind == "video_lora":
+        elif res["kind"] == "video_lora":
             await run_in_threadpool(_video_lora_meta, dest)
     except Exception as e:  # noqa: BLE001
         print("Analyse nach Import fehlgeschlagen:", e)
-    return {"kind": kind, "name": dest.name, "existed": False}
+    return res
 
 
 @app.post("/api/video/deps/fix")

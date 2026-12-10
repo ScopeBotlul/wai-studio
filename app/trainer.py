@@ -213,7 +213,7 @@ def run(engine, job: dict, p: dict):
     lr = float(p.get("lr", 1e-4))
     res = int(p.get("resolution", 1024))
     flip = bool(p.get("flip", ds.get("kind") == "stil"))
-    out_name = slug(p.get("output") or ds["name"])
+    out_name = _free_name(slug(p.get("output") or ds["name"]), ds["name"])
 
     pipe = engine.pipe
     unet = pipe.unet
@@ -224,7 +224,7 @@ def run(engine, job: dict, p: dict):
     if engine.ip_variant:
         pipe.unload_ip_adapter()
         engine.ip_variant = None
-    engine.controlnets.clear()
+    engine._release_controlnet()
     if engine.loaded_loras:
         pipe.delete_adapters(list(engine.loaded_loras))
         engine.loaded_loras.clear()
@@ -235,30 +235,31 @@ def run(engine, job: dict, p: dict):
     items = []
     vae = pipe.vae
     vae_dtype = next(vae.parameters()).dtype
-    # Normale SDXL-VAEs laufen in fp16 über (NaN) – zum Kodieren kurz auf fp32
+    # Normale SDXL-VAEs laufen in fp16 über (NaN) – zum Kodieren kurz auf fp32 (danach immer zurück, auch bei Fehlern)
     orig_vae_dtype = vae_dtype
-    if getattr(vae.config, "force_upcast", False) and vae_dtype == torch.float16:
-        vae.to(torch.float32); vae_dtype = torch.float32
-    sf = vae.config.scaling_factor
-    for k, im in enumerate(ds["images"]):
-        if job["cancel"]:
-            vae.to(orig_vae_dtype)
-            return
-        job["message"] = f"Bilder vorbereiten {k + 1}/{len(ds['images'])}"
-        img = Image.open(d / im["file"]).convert("RGB")
-        size = _bucket(img.width, img.height, res)
-        img = _prep(img, size)
-        variants = [img] + ([ImageOps.mirror(img)] if flip else [])
-        lats = []
-        for v in variants:
-            x = torch.from_numpy(__import__("numpy").asarray(v, dtype="float32") / 127.5 - 1).permute(2, 0, 1)[None]
-            with torch.no_grad():
-                lat = vae.encode(x.to(dev, vae_dtype)).latent_dist.sample() * sf
-            lats.append(lat.to(dt))
-        tags = _tags(im["caption"])
-        tags = [t for t in tags if t.lower() != trigger.lower()]
-        items.append({"lat": lats, "tags": tags, "size": size})
-    vae.to(orig_vae_dtype)
+    try:
+        if getattr(vae.config, "force_upcast", False) and vae_dtype == torch.float16:
+            vae.to(torch.float32); vae_dtype = torch.float32
+        sf = vae.config.scaling_factor
+        for k, im in enumerate(ds["images"]):
+            if job["cancel"]:
+                return
+            job["message"] = f"Bilder vorbereiten {k + 1}/{len(ds['images'])}"
+            img = Image.open(d / im["file"]).convert("RGB")
+            size = _bucket(img.width, img.height, res)
+            img = _prep(img, size)
+            variants = [img] + ([ImageOps.mirror(img)] if flip else [])
+            lats = []
+            for v in variants:
+                x = torch.from_numpy(__import__("numpy").asarray(v, dtype="float32") / 127.5 - 1).permute(2, 0, 1)[None]
+                with torch.no_grad():
+                    lat = vae.encode(x.to(dev, vae_dtype)).latent_dist.sample() * sf
+                lats.append(lat.to(dt))
+            tags = _tags(im["caption"])
+            tags = [t for t in tags if t.lower() != trigger.lower()]
+            items.append({"lat": lats, "tags": tags, "size": size})
+    finally:
+        vae.to(orig_vae_dtype)
     tag_freq = Counter(t for it in items for t in it["tags"])
 
     def encode(tags: list[str]):
@@ -277,28 +278,44 @@ def run(engine, job: dict, p: dict):
     ac = sched.alphas_cumprod.to(dev)
     snr = ac / (1 - ac).clamp(min=1e-8)
 
-    # ---- LoRA anlegen
-    unet.requires_grad_(False)
-    cfg = LoraConfig(r=rank, lora_alpha=alpha, init_lora_weights="gaussian", target_modules=TARGETS)
-    unet.add_adapter(cfg, adapter_name=ADAPTER)
-    unet.set_adapter(ADAPTER) if hasattr(unet, "set_adapter") else None
-    params = [q for q in unet.parameters() if q.requires_grad]
-    for q in params:
-        q.data = q.data.float()
-    n_params = sum(q.numel() for q in params)
-    opt = torch.optim.AdamW(params, lr=lr, betas=(0.9, 0.999), weight_decay=1e-2)
-    warm = max(1, int(steps * 0.05))
-    lr_at = lambda s: lr * (s / warm if s < warm else 0.5 * (1 + math.cos(math.pi * (s - warm) / max(1, steps - warm))))  # noqa: E731
-    scaler = torch.amp.GradScaler("cuda")
-    unet.enable_gradient_checkpointing()
-    unet.train()
-
     job["total"] = steps
     job["step"] = 0
-    t0 = time.time()
     ema = None
-    ok = False
+    # Zwischenstände: alle 25 % der Schritte (mindestens 500 Schritte Abstand) als <name>_step<N>
+    every = max(500, steps // 4)
+    model_base = "Illustrious" if engine.family != "noobai" else "NoobAI"
+
+    def save_as(name: str, done: int, note: str) -> Path:
+        sd = get_peft_model_state_dict(unet, adapter_name=ADAPTER)
+        path = _save_kohya(sd, name, rank, alpha, trigger, tag_freq, len(items), engine.ckpt_name, done, res)
+        try:  # kleine Kennzeichnung, damit die Datei als eigenes Training dieses Datensatzes erkannt wird
+            from . import lora_info
+            lora_info.save_meta(path, {"modelName": name, "baseModel": model_base, "activation": {
+                "trigger": [trigger] if trigger else [], "kind": ds.get("kind", "charakter"), "sources": ["Eigenes Training"]},
+                "own_training": {"dataset": ds["name"], "steps": done, "of": steps, "note": note, "rank": rank,
+                                 "images": len(items), "checkpoint": engine.ckpt_name,
+                                 "date": time.strftime("%Y-%m-%d %H:%M")}})
+        except Exception as e:  # noqa: BLE001
+            print("Training: Infos zum Zwischenstand nicht gespeichert:", e)
+        return path
+
     try:
+        # ---- LoRA anlegen (im try, damit der Adapter bei jedem Fehler wieder entfernt wird)
+        unet.requires_grad_(False)
+        cfg = LoraConfig(r=rank, lora_alpha=alpha, init_lora_weights="gaussian", target_modules=TARGETS)
+        unet.add_adapter(cfg, adapter_name=ADAPTER)
+        unet.set_adapter(ADAPTER) if hasattr(unet, "set_adapter") else None
+        params = [q for q in unet.parameters() if q.requires_grad]
+        for q in params:
+            q.data = q.data.float()
+        n_params = sum(q.numel() for q in params)
+        opt = torch.optim.AdamW(params, lr=lr, betas=(0.9, 0.999), weight_decay=1e-2)
+        warm = max(1, int(steps * 0.05))
+        lr_at = lambda s: lr * (s / warm if s < warm else 0.5 * (1 + math.cos(math.pi * (s - warm) / max(1, steps - warm))))  # noqa: E731
+        scaler = torch.amp.GradScaler("cuda")
+        unet.enable_gradient_checkpointing()
+        unet.train()
+        t0 = time.time()
         for step in range(steps):
             if job["cancel"]:
                 break
@@ -337,8 +354,21 @@ def run(engine, job: dict, p: dict):
                 job["message"] = (f"Training {step + 1}/{steps} · Loss {ema:.4f} · noch ~{int(left // 60)}:{int(left % 60):02d} min"
                                   f" · {n_params / 1e6:.0f} Mio. Parameter")
                 job["loss"] = round(ema, 5)
-        ok = not job["cancel"]
-        if not ok:
+            if (step + 1) % every == 0 and step + 1 < steps:
+                try:
+                    save_as(f"{out_name}_step{step + 1}", step + 1, "Zwischenstand")
+                except Exception as e:  # noqa: BLE001 – Training läuft weiter
+                    print("Training: Zwischenstand nicht gespeichert:", e)
+                    job["warning"] = f"Zwischenstand nach {step + 1} Schritten nicht gespeichert: {e}"
+        if job["cancel"]:
+            # Abgebrochen: bisherigen Stand behalten statt verwerfen (lohnt erst nach ein paar Schritten)
+            if job["step"] >= min(100, steps):
+                job["message"] = "Abgebrochen – speichere Zwischenstand …"
+                try:
+                    path = save_as(f"{out_name}_abgebrochen", job["step"], "abgebrochen")
+                    job["images"].append({"lora": path.name, "partial": True, "steps": job["step"]})
+                except Exception as e:  # noqa: BLE001
+                    print("Training: Zwischenstand beim Abbruch nicht gespeichert:", e)
             return
         # ---- Speichern (Kohya-Format)
         job["message"] = "Speichere LoRA …"
@@ -364,26 +394,58 @@ def run(engine, job: dict, p: dict):
             q.requires_grad_(False)
         torch.cuda.empty_cache()
 
-    # ---- Aktivierung (Trigger, Aussehen) + Vorschaubild
-    from . import lora_info
-    meta = lora_info.analyze(path, refresh=True, online=False)
-    act = meta.get("activation") or {}
-    if trigger and trigger not in act.get("trigger", []):
-        act["trigger"] = [trigger] + [t for t in act.get("trigger", []) if t != trigger]
-    act["kind"] = ds.get("kind", "charakter")
-    act["sources"] = ["Eigenes Training"]
-    meta["activation"] = act
-    meta.update(modelName=out_name, baseModel="Illustrious" if engine.family != "noobai" else "NoobAI",
-                own_training={"dataset": ds["name"], "steps": steps, "rank": rank, "images": len(items),
-                              "checkpoint": engine.ckpt_name, "date": time.strftime("%Y-%m-%d %H:%M")})
-    lora_info.save_meta(path, meta)
+    # ---- Aktivierung (Trigger, Aussehen) + Vorschaubild – die LoRA ist gespeichert, Fehler hier nur als Hinweis
     job["images"].append({"lora": path.name})
+    act = {}
+    try:
+        from . import lora_info
+        meta = lora_info.analyze(path, refresh=True, online=False)
+        act = meta.get("activation") or {}
+        if trigger and trigger not in act.get("trigger", []):
+            act["trigger"] = [trigger] + [t for t in act.get("trigger", []) if t != trigger]
+        act["kind"] = ds.get("kind", "charakter")
+        act["sources"] = ["Eigenes Training"]
+        meta["activation"] = act
+        meta.update(modelName=out_name, baseModel=model_base,
+                    own_training={"dataset": ds["name"], "steps": steps, "rank": rank, "images": len(items),
+                                  "checkpoint": engine.ckpt_name, "date": time.strftime("%Y-%m-%d %H:%M")})
+        lora_info.save_meta(path, meta)
+    except Exception as e:  # noqa: BLE001
+        print("Analyse nach Training fehlgeschlagen:", e)
+        job["warning"] = f"LoRA gespeichert, aber Trigger/Aussehen konnten nicht ausgewertet werden: {e}"
+        act = {"trigger": [trigger] if trigger else [], "kind": ds.get("kind", "charakter"), "sources": ["Eigenes Training"]}
+        try:
+            from . import lora_info
+            lora_info.save_meta(path, {"modelName": out_name, "baseModel": model_base, "activation": act,
+                                       "own_training": {"dataset": ds["name"], "steps": steps, "rank": rank,
+                                                        "images": len(items), "checkpoint": engine.ckpt_name,
+                                                        "date": time.strftime("%Y-%m-%d %H:%M")}})
+        except Exception:  # noqa: BLE001
+            pass
     try:
         job["message"] = "Erzeuge Vorschaubild …"
         _preview(engine, job, path, trigger, act.get("core", [])[:12])
     except Exception as e:  # noqa: BLE001
         print("Vorschau nach Training fehlgeschlagen:", e)
     job["message"] = f"Fertig: {path.name}"
+
+
+def _free_name(name: str, dataset: str) -> str:
+    """Gibt es schon eine LoRA mit diesem Namen, die nicht aus diesem Datensatz stammt, eine Nummer anhängen
+    (statt sie still zu überschreiben). Ein erneutes Training desselben Datensatzes ersetzt seine LoRA."""
+    def foreign(n: str) -> bool:
+        p = LORA_DIR / f"{n}.safetensors"
+        if not p.exists():
+            return False
+        try:
+            from . import lora_info
+            return (lora_info.load_meta(p).get("own_training") or {}).get("dataset") != dataset
+        except Exception:  # noqa: BLE001
+            return True
+    out, n = name, 2
+    while foreign(out):
+        out, n = f"{name}_{n}", n + 1
+    return out
 
 
 def _save_kohya(sd: dict, name: str, rank: int, alpha: float, trigger: str, freq: Counter, n_img: int,

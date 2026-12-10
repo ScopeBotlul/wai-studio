@@ -26,6 +26,11 @@ from .config import OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, load_config
 from .models import find_checkpoint, find_lora, list_checkpoints
 
 MAX_SEED = 2**32 - 1
+MAX_PIXELS = 4_200_000        # Basis-Durchgang (Oberfläche: bis 2048×2048)
+MAX_PIXELS_HIRES = 6_600_000  # Hires-Fix / Hochskalieren (Oberfläche: bis ×2,5 von 832×1216)
+MAX_STEPS = 150
+LORA_POOL = 4                 # so viele LoRAs bleiben höchstens im Speicher
+CN_IDLE_JOBS = 3              # ControlNet nach so vielen Aufträgen ohne ControlNet freigeben
 
 SAMPLERS = ["Euler a", "Euler", "DPM++ 2M", "DPM++ 2M Karras", "DPM++ 2M SDE Karras",
             "DPM++ SDE Karras", "UniPC", "DDIM", "Heun", "LMS Karras"]
@@ -57,6 +62,8 @@ def decode_image(data: str | None) -> Image.Image | None:
         data = data.split(",", 1)[1]
     img = Image.open(io.BytesIO(base64.b64decode(data)))
     img = ImageOps.exif_transpose(img)
+    if img.mode in ("P", "LA", "PA") or (img.mode != "RGBA" and "transparency" in img.info):
+        img = img.convert("RGBA")  # Transparenz auf Weiß, nicht auf Schwarz
     if img.mode == "RGBA":
         bg = Image.new("RGB", img.size, (255, 255, 255))
         bg.paste(img, mask=img.split()[3])
@@ -94,6 +101,27 @@ def a1111_to_compel(prompt: str) -> str:
         p = new
     p = p.replace("\x03", "(").replace("\x04", ")").replace("\x01", "\\(").replace("\x02", "\\)")
     return p
+
+
+def strip_compel(prompt: str) -> str:
+    """Letzte Rettung, wenn Compel einen Prompt nicht versteht: Syntaxzeichen entfernen (z. B. Tags wie „+_+“)."""
+    p = re.sub(r"\.(and|blend|swap)\(", " (", prompt)
+    p = re.sub(r"[()\[\]{}+\-\\\"]", " ", p)
+    p = re.sub(r":\s*-?\d+(\.\d+)?", " ", p)
+    return re.sub(r"\s+", " ", p).strip()
+
+
+def adapter_name(fname: str, path: Path) -> str:
+    """Eindeutiger PEFT-Adaptername: lesbarer ASCII-Teil + kurzer Hash aus Pfad, Größe und Änderungszeit
+    (nicht-lateinische Namen wie „初音ミク“ / „鏡音リン“ kollidieren so nicht; eine geänderte Datei wird neu geladen)."""
+    import hashlib
+    try:
+        st = path.stat()
+        key = f"{path.resolve()}|{st.st_size}|{st.st_mtime_ns}"
+    except OSError:
+        key = str(path)
+    stem = re.sub(r"[^a-zA-Z0-9_]", "_", Path(fname).stem)[-40:].strip("_")
+    return f"l_{stem}_{hashlib.sha1(key.encode('utf-8', 'surrogatepass')).hexdigest()[:10]}"
 
 
 def resolve_wildcards(text: str, rng: random.Random) -> str:
@@ -305,6 +333,12 @@ class Engine:
         self.q: queue.Queue = queue.Queue()
         self.state = "bereit"
         self._lock = threading.Lock()
+        # Grafikkarte: Worker (Generierung, Entladen) und Steuerbild-Vorschau (Tiefe) nie gleichzeitig
+        self._gpu = threading.RLock()
+        self._empty_cond: dict = {}
+        self._lora_state: tuple = ((), (), {})  # (Adapter, Gewichte, Adapter -> Bereich)
+        self._te_key = None                     # welcher Bereich gerade in den Text-Encodern aktiv ist
+        self._cn_idle = 0
         threading.Thread(target=self._worker, daemon=True).start()
 
     # ---------------------------------------------------- Status
@@ -312,7 +346,7 @@ class Engine:
         import importlib.util
         d = {"loaded": self.pipe is not None, "checkpoint": self.ckpt_name, "state": self.state,
              "vpred": self.vpred, "family": self.family,
-             "device": self.device, "loras_in_memory": list(self.loaded_loras.values()),
+             "device": self.device, "loras_in_memory": list(dict(self.loaded_loras).values()),
              "ip_adapter": self.ip_variant, "queue": self.q.qsize(), "gpu": None}
         if importlib.util.find_spec("torch"):
             import torch
@@ -329,28 +363,41 @@ class Engine:
         job_id = uuid.uuid4().hex[:12]
         job = {"id": job_id, "status": "wartet", "step": 0, "total": 1, "preview": None,
                "images": [], "error": None, "message": "In Warteschlange", "params": params,
-               "created": time.time(), "cancel": False, "current": 0, "count": int(params.get("batch", 1))}
+               "created": time.time(), "cancel": False, "current": 0, "count": int(params.get("batch", 1)),
+               "control_preview": None, "faces": None, "warnings": []}  # Schlüssel vorab: Abfragen laufen parallel
         with self._lock:
             self.jobs[job_id] = job
             self.order.append(job_id)
-            # alte Jobs aufräumen
-            while len(self.order) > 200:
-                self.jobs.pop(self.order.pop(0), None)
+            # alte Jobs aufräumen – nur erledigte, nie wartende oder laufende
+            if len(self.order) > 200:
+                drop = [j for j in self.order if self.jobs.get(j, {}).get("status") not in ("wartet", "läuft")]
+                for j in drop[:len(self.order) - 200]:
+                    self.jobs.pop(j, None)
+                    self.order.remove(j)
         self.q.put(job_id)
         return job_id
 
     def get_job(self, job_id: str) -> dict | None:
-        job = self.jobs.get(job_id)
-        if not job:
-            return None
-        return {k: v for k, v in job.items() if k not in ("params", "cancel")}
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                return None
+            snap = dict(job)  # Kopie in einem Schritt – der Worker kann währenddessen Schlüssel ergänzen
+            if snap.get("status") == "wartet":  # Platz in der Warteschlange (1 = als Nächstes)
+                waiting = [j for j in self.jobs.values() if j.get("status") == "wartet" and not j.get("cancel")]
+                snap["queue_pos"] = next((i + 1 for i, j in enumerate(waiting) if j is job), None)
+        return {k: v for k, v in snap.items() if k not in ("params", "cancel")}
 
     def cancel(self, job_id: str):
-        if job_id in self.jobs:
-            self.jobs[job_id]["cancel"] = True
+        with self._lock:
+            job = self.jobs.get(job_id)
+        if job:
+            job["cancel"] = True
 
     def cancel_all(self):
-        for j in self.jobs.values():
+        with self._lock:
+            jobs = list(self.jobs.values())
+        for j in jobs:
             if j["status"] in ("wartet", "läuft"):
                 j["cancel"] = True
 
@@ -361,11 +408,13 @@ class Engine:
         while True:
             job_id = self.q.get()
             if job_id == "__unload__":
-                self._free()
-                from . import video
-                video.unload()
+                with self._gpu:
+                    self._free()
+                    from . import video
+                    video.unload()
                 continue
-            job = self.jobs.get(job_id)
+            with self._lock:
+                job = self.jobs.get(job_id)
             if not job or job["cancel"]:
                 if job:
                     job["status"], job["message"] = "abgebrochen", "Abgebrochen"
@@ -373,10 +422,13 @@ class Engine:
             job["status"] = "läuft"
             self.state = "generiert"
             try:
-                self._run_job(job)
+                with self._gpu:
+                    self._run_job(job)
                 if job["status"] == "läuft":
                     job["status"] = "abgebrochen" if job["cancel"] else "fertig"
                     job["message"] = "Abgebrochen" if job["cancel"] else "Fertig"
+                    if job.get("warnings"):
+                        job["message"] += " · " + " · ".join(job["warnings"])
             except Exception as e:
                 traceback.print_exc()
                 job["status"], job["error"], job["message"] = "fehler", str(e), f"Fehler: {e}"
@@ -404,12 +456,21 @@ class Engine:
         self.pipe = self.compel = None
         self.builtin_vae = None
         self.vae_choice = None
-        self._empty_cond = None
+        self._empty_cond = {}
+        self._lora_state = ((), (), {})
+        self._te_key = None
         self.ckpt_name = None
         self.loaded_loras.clear()
         self.ip_variant = None
-        self.controlnets.clear()
+        self.controlnets = {}
         self.depth_estimator = None
+        self.face_det = None
+        self._cn_idle = 0
+        try:
+            from . import translate
+            translate.unload()  # Übersetzungsmodelle (je ~300 MB)
+        except Exception:
+            pass
         gc.collect()
         try:
             import torch
@@ -434,7 +495,7 @@ class Engine:
         if self.pipe is not None and self.ckpt_name == name and self.low_vram == low_vram:
             if self._vae_choice(cfg) != getattr(self, "vae_choice", None):
                 job["message"] = "Wechsle VAE …"
-                self._set_vae(self.pipe, cfg)  # nur den VAE tauschen, Modell bleibt geladen
+                self._set_vae(self.pipe, cfg, job=job)  # nur den VAE tauschen, Modell bleibt geladen
             return
         job["message"] = f"Lade Modell {name} … (beim ersten Mal dauert das etwas)"
         self.state = "lädt Modell"
@@ -474,7 +535,7 @@ class Engine:
             if t.device.type == "cpu":
                 t.data = t.data.clone()
         self.builtin_vae = pipe.vae
-        self._set_vae(pipe, cfg, place=False)
+        self._set_vae(pipe, cfg, place=False, job=job)
         if self.low_vram:
             pipe.enable_model_cpu_offload()
         else:
@@ -506,33 +567,48 @@ class Engine:
         v = cfg.get("vae") or ""
         return v if v else ("fp16fix" if cfg.get("vae_fp16_fix") else "builtin")
 
-    def _set_vae(self, pipe, cfg: dict, place: bool = True):
+    def _set_vae(self, pipe, cfg: dict, place: bool = True, job: dict | None = None):
         """VAE setzen: im Modell enthalten, SDXL fp16-fix oder eine Datei aus models/vae.
-        Normale SDXL-VAEs laufen in fp16 über (schwarze Bilder) – sie dekodieren daher in fp32 (force_upcast)."""
+        Normale SDXL-VAEs laufen in fp16 über (schwarze Bilder) – sie dekodieren daher in fp32 (force_upcast).
+        Lässt sich ein VAE nicht laden, bleibt der VAE aus dem Modell – mit Hinweis statt Fehler (sonst würde
+        das gerade geladene Modell bei jedem Auftrag verworfen und neu geladen)."""
         import torch
         from diffusers import AutoencoderKL
         from .models import find_vae
         choice = self._vae_choice(cfg)
         fp16 = self.dtype == torch.float16
-        vae, label = None, choice
+        vae, label, warn = None, choice, None
         if choice == "fp16fix" and fp16:
-            vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=self.dtype)
-            vae.config.force_upcast = False
-            label = "SDXL fp16-fix"
+            try:
+                vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=self.dtype)
+                vae.config.force_upcast = False
+                label = "SDXL fp16-fix"
+            except Exception as e:
+                traceback.print_exc()
+                vae, warn = None, f"VAE „SDXL fp16-fix“ nicht ladbar ({str(e)[:120]}) – nutze den VAE aus dem Modell"
         elif choice not in ("builtin", "fp16fix"):
             path = find_vae(choice)
             if path is None:
-                print(f"VAE '{choice}' nicht gefunden – nehme den VAE aus dem Modell")
+                warn = f"VAE „{choice}“ nicht gefunden – nutze den VAE aus dem Modell"
             else:
                 try:
-                    # Konfiguration vom (ohnehin zwischengespeicherten) SDXL-VAE, Gewichte aus der Datei
-                    vae = AutoencoderKL.from_single_file(str(path), config="madebyollin/sdxl-vae-fp16-fix",
-                                                         torch_dtype=self.dtype)
-                except Exception:
-                    vae = AutoencoderKL.from_single_file(str(path), torch_dtype=self.dtype)
-                # fp16-fix-Varianten dürfen in fp16 bleiben, alle anderen dekodieren sicher in fp32
-                vae.config.force_upcast = fp16 and "fp16" not in path.name.lower()
-                label = path.name
+                    try:
+                        # Konfiguration vom (ohnehin zwischengespeicherten) SDXL-VAE, Gewichte aus der Datei
+                        vae = AutoencoderKL.from_single_file(str(path), config="madebyollin/sdxl-vae-fp16-fix",
+                                                             torch_dtype=self.dtype)
+                    except Exception:
+                        vae = AutoencoderKL.from_single_file(str(path), torch_dtype=self.dtype)
+                    # fp16-fix-Varianten dürfen in fp16 bleiben, alle anderen dekodieren sicher in fp32
+                    vae.config.force_upcast = fp16 and "fp16" not in path.name.lower()
+                    label = path.name
+                except Exception as e:
+                    traceback.print_exc()
+                    vae, warn = None, f"VAE „{path.name}“ ist defekt oder passt nicht ({str(e)[:120]}) – nutze den VAE aus dem Modell"
+        if warn:
+            print(warn)
+            if job is not None:
+                job.setdefault("warnings", []).append(warn)
+                job["message"] = warn
         if vae is None:
             vae = getattr(self, "builtin_vae", None) or pipe.vae
             label = "im Modell enthalten"
@@ -570,35 +646,87 @@ class Engine:
         cls, kw = table.get(name, table["Euler a"])
         return cls.from_config(c, **kw)
 
-    def _apply_loras(self, loras: list[dict]) -> dict:
-        names, weights, amap = [], [], {}
+    def _apply_loras(self, loras: list[dict], n_regions: int = 0) -> dict:
+        """Lädt/aktiviert die LoRAs. Bereichs-LoRAs (gültiger „region“-Index) wirken in den Text-Encodern nur
+        beim Text ihres eigenen Bereichs (siehe _te_region), im UNet per Maske (_regional_lora_hooks)."""
+        names, weights, amap, region, loaded_new = [], [], {}, {}, False
         for l in loras or []:
             fname = l.get("name")
             lpath = find_lora(fname) if fname else None
             if lpath is None:
                 raise RuntimeError(f"LoRA nicht gefunden: {fname}")
-            adapter = "l_" + re.sub(r"[^a-zA-Z0-9_]", "_", Path(fname).with_suffix("").as_posix())[-60:]
+            adapter = adapter_name(fname, lpath)
             if adapter not in self.loaded_loras:
                 try:
                     self.pipe.load_lora_weights(str(lpath.parent), weight_name=lpath.name, adapter_name=adapter)
                 except Exception as e:
+                    try:
+                        self.pipe.delete_adapters(adapter)  # halb registrierten Adapter wieder entfernen
+                    except Exception:
+                        pass
                     raise RuntimeError(f"LoRA '{fname}' konnte nicht geladen werden (inkompatibel?): {e}") from e
                 self.loaded_loras[adapter] = fname
+                loaded_new = True
+            else:
+                self.loaded_loras[adapter] = self.loaded_loras.pop(adapter)  # zuletzt benutzt -> ans Ende
             amap[fname] = adapter
+            r = l.get("region")
+            r = int(r) if r is not None and str(r).lstrip("-").isdigit() and 0 <= int(r) < n_regions else None
             if adapter not in names:
                 names.append(adapter)
                 weights.append(float(l.get("weight", 1.0)))
+                region[adapter] = r
+            elif r is None:
+                region[adapter] = None  # einmal global gewählt -> wirkt global
+        state = (tuple(names), tuple(weights), region)
+        if state != self._lora_state or loaded_new:
+            self._empty_cond = {}  # Leer-Embedding hängt von den aktiven LoRAs ab
+            self._te_key = None
+        self._lora_state = state
         if names:
             self.pipe.enable_lora()
-            self.pipe.set_adapters(names, adapter_weights=weights)
+            self._te_region(-1)
         elif self.loaded_loras:
             self.pipe.disable_lora()
+            self._te_key = None
+        # Speicher: höchstens LORA_POOL LoRAs behalten, die am längsten unbenutzten zuerst entfernen
         unused = [a for a in self.loaded_loras if a not in names]
-        if len(self.loaded_loras) > 8 and unused:
-            self.pipe.delete_adapters(unused)
-            for a in unused:
+        drop = unused[:max(0, len(self.loaded_loras) - max(LORA_POOL, len(names)))]
+        # geänderte Dateien (neuer Hash, gleicher Name) sofort entfernen
+        drop += [a for a in unused if a not in drop and self.loaded_loras[a] in amap]
+        if drop:
+            try:
+                self.pipe.delete_adapters(drop)
+            except Exception as e:
+                print("LoRA-Adapter nicht entfernt:", e)
+            for a in drop:
                 self.loaded_loras.pop(a, None)
+            import gc
+            gc.collect()
         return amap
+
+    def _te_region(self, ridx: int):
+        """Adapter-Gewichte setzen: UNet immer mit allen aktiven LoRAs; in den Text-Encodern wirken globale
+        LoRAs immer, Bereichs-LoRAs nur für ihren Bereich ridx (-1 = Hauptprompt/Negativ -> keine)."""
+        names, weights, region = self._lora_state
+        if not names:
+            return
+        key = ridx if any(region.get(a) == ridx for a in names) else -1  # -1: alle Bereichs-LoRAs aus
+        if key == self._te_key:
+            return
+        parts = self.pipe.get_list_adapters()
+        ws = []
+        for a, w in zip(names, weights):
+            r = region.get(a)
+            if r is None:
+                ws.append(w)
+                continue
+            # nur Teile angeben, die die LoRA wirklich hat (sonst Warnungen von diffusers)
+            d = {c: (w if c == "unet" or r == ridx else 0.0)
+                 for c in ("unet", "text_encoder", "text_encoder_2") if a in parts.get(c, ())}
+            ws.append(d or w)
+        self.pipe.set_adapters(list(names), adapter_weights=ws)
+        self._te_key = key
 
     def _setup_ip_adapter(self, ip: dict | None, job: dict):
         wanted = ip.get("variant", "plus-face") if ip and ip.get("images") else None
@@ -620,15 +748,32 @@ class Engine:
             self.pipe.set_ip_adapter_scale(float(ip.get("scale", 0.35)))
 
     def _controlnet(self, kind: str, job: dict):
+        self._cn_idle = 0
         if kind not in self.controlnets:
             from diffusers import ControlNetModel
+            self._release_controlnet()  # nur ein ControlNet im Speicher – altes zuerst freigeben
             job["message"] = f"Lade ControlNet '{CONTROLNETS[kind][0]}' … (erster Start lädt mehrere GB)"
             cn = ControlNetModel.from_pretrained(CONTROLNETS[kind][1], torch_dtype=self.dtype)
             if not self.low_vram:
                 cn.to(self.device)
-            # nur ein ControlNet im Speicher halten
             self.controlnets = {kind: cn}
         return self.controlnets[kind]
+
+    def _release_controlnet(self, depth: bool = False):
+        """ControlNet (und auf Wunsch den Tiefenschätzer) aus Grafik- und Arbeitsspeicher entfernen."""
+        if not self.controlnets and not (depth and self.depth_estimator is not None):
+            return
+        self.controlnets = {}
+        if depth:
+            self.depth_estimator = None
+        import gc
+        gc.collect()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
     def preprocess_control(self, img: Image.Image, mode: str) -> Image.Image:
         if mode == "canny":
@@ -642,32 +787,48 @@ class Engine:
         if mode == "invert":
             return ImageOps.invert(img.convert("RGB"))
         if mode == "depth":
-            if self.depth_estimator is None:
-                from transformers import pipeline as hf_pipeline
-                self.depth_estimator = hf_pipeline("depth-estimation", model="depth-anything/Depth-Anything-V2-Small-hf",
-                                                   device=0 if self.device == "cuda" else -1)
-            return self.depth_estimator(img)["depth"].convert("RGB")
+            # Vorschau (Server-Thread) und Generierung (Worker) teilen sich die Grafikkarte – nacheinander
+            if not self._gpu.acquire(timeout=120):
+                raise RuntimeError("Die Grafikkarte ist gerade belegt – Tiefen-Vorschau bitte gleich noch einmal versuchen.")
+            try:
+                if self.depth_estimator is None:
+                    import torch
+                    from transformers import pipeline as hf_pipeline
+                    self.depth_estimator = hf_pipeline("depth-estimation", model="depth-anything/Depth-Anything-V2-Small-hf",
+                                                       device=0 if torch.cuda.is_available() else -1)
+                return self.depth_estimator(img)["depth"].convert("RGB")
+            finally:
+                self._gpu.release()
         return img
 
     def _embed(self, prompt: str, negative: str) -> dict:
         if self.compel is None:
             return {"prompt": prompt, "negative_prompt": negative}
-        try:
-            cond, pooled = self.compel(a1111_to_compel(prompt))
-            ncond, npooled = self.compel(a1111_to_compel(negative))
-        except Exception as e:
-            print("Compel-Parsing fehlgeschlagen, nutze Rohtext:", e)
-            cond, pooled = self.compel(prompt.replace("(", "").replace(")", ""))
-            ncond, npooled = self.compel(negative.replace("(", "").replace(")", ""))
+        cond, pooled = self._compel(prompt)
+        ncond, npooled = self._compel(negative)
         if cond.shape != ncond.shape:
             # compel 2.5 kennt bei SDXL (zwei Text-Encoder) kein eigenes Leer-Embedding ("empty_z") –
-            # lange Prompts (> 77 Token) würden sonst abstürzen. Leer-Prompt selbst als Auffüllung berechnen.
-            if getattr(self, "_empty_cond", None) is None or self._empty_cond.device != cond.device:
-                self._empty_cond, _ = self.compel("")
+            # lange Prompts (> 77 Token) würden sonst abstürzen. Leer-Prompt selbst als Auffüllung berechnen
+            # (je LoRA-Zustand der Text-Encoder; _apply_loras leert den Zwischenspeicher bei Änderungen).
+            key = (self._te_key, str(cond.device))
+            if key not in self._empty_cond:
+                self._empty_cond[key], _ = self.compel("")
             cond, ncond = self.compel.pad_conditioning_tensors_to_same_length(
-                [cond, ncond], precomputed_padding=self._empty_cond.to(cond.dtype))
+                [cond, ncond], precomputed_padding=self._empty_cond[key].to(cond.dtype))
         return {"prompt_embeds": cond, "pooled_prompt_embeds": pooled,
                 "negative_prompt_embeds": ncond, "negative_pooled_prompt_embeds": npooled}
+
+    def _compel(self, prompt: str):
+        """Compel mit Rückfallstufen: A1111-Syntax -> ohne Klammern -> ohne jede Syntax (Tags wie „+_+“)."""
+        try:
+            return self.compel(a1111_to_compel(prompt))
+        except Exception as e:
+            print("Compel-Parsing fehlgeschlagen, nutze Rohtext:", e)
+        try:
+            return self.compel(prompt.replace("(", "").replace(")", ""))
+        except Exception as e:
+            print("Compel-Parsing auch ohne Klammern fehlgeschlagen, entferne Syntaxzeichen:", e)
+        return self.compel(strip_compel(prompt))
 
     def _latent_preview(self, latents) -> str | None:
         try:
@@ -697,6 +858,19 @@ class Engine:
         run_pipe.set_progress_bar_config(disable=True)
         return run_pipe
 
+    @staticmethod
+    def _check_size(w: int, h: int, budget: int):
+        if w * h > budget:
+            mp = f"{budget / 1e6:.1f}".replace(".", ",")
+            raise RuntimeError(f"Bildgröße {w}×{h} ist zu groß für den Grafikspeicher (höchstens ca. {mp} Megapixel, "
+                               f"z. B. 2048×2048). Für größere Bilder Hires-Fix oder Hochskalieren nutzen.")
+
+    @staticmethod
+    def _fit(w: float, h: float, budget: int) -> tuple[int, int]:
+        """Größte Größe (Vielfache von 64) mit gleichem Seitenverhältnis innerhalb des Pixel-Budgets."""
+        k = min(1.0, math.sqrt(budget / max(1.0, w * h)))
+        return max(64, int(w * k) // 64 * 64), max(64, int(h * k) // 64 * 64)
+
     # ---------------------------------------------------- Hauptablauf
     def _run_job(self, job: dict):
         import torch
@@ -715,14 +889,28 @@ class Engine:
             return trainer.run(self, job, p)
         job["message"] = "Vorbereitung …"
 
-        amap = self._apply_loras(p.get("loras"))
+        steps = int(p.get("steps", 28))
+        if not 1 <= steps <= MAX_STEPS:
+            raise RuntimeError(f"Schritte müssen zwischen 1 und {MAX_STEPS} liegen (angefragt: {steps}).")
+        cfg_scale = float(p.get("cfg", 6.0))
+        width, height = snap(p.get("width", 1024)), snap(p.get("height", 1024))
+        if mode in ("txt2img", "img2img", "inpaint"):
+            self._check_size(width, height, MAX_PIXELS)
+
+        # ControlNet nach einigen Aufträgen ohne ControlNet freigeben (belegt sonst dauerhaft ~2,5 GB)
+        cn_cfg = p.get("controlnet") or None
+        uses_cn = mode == "txt2img" and bool(cn_cfg and cn_cfg.get("image") and cn_cfg.get("type") in CONTROLNETS)
+        if not uses_cn and (self.controlnets or self.depth_estimator is not None):
+            self._cn_idle += 1
+            if self._cn_idle >= CN_IDLE_JOBS:
+                self._release_controlnet(depth=True)
+
+        regions = [r for r in (p.get("regions") or []) if str(r.get("prompt", "")).strip()] if mode == "txt2img" else []
+        amap = self._apply_loras(p.get("loras"), n_regions=len(regions))
         ip = p.get("ip") or None
         self._setup_ip_adapter(ip, job)
         ip_images = [decode_image(i) for i in (ip or {}).get("images", [])] if self.ip_variant else []
 
-        steps = int(p.get("steps", 28))
-        cfg_scale = float(p.get("cfg", 6.0))
-        width, height = snap(p.get("width", 1024)), snap(p.get("height", 1024))
         batch = max(1, min(int(p.get("batch", 1)), 16))
         base_seed = int(p.get("seed", -1))
         if base_seed < 0:
@@ -735,8 +923,7 @@ class Engine:
         # ---- Pipeline wählen
         extra: dict = {}
         if mode == "txt2img":
-            cn_cfg = p.get("controlnet") or None
-            if cn_cfg and cn_cfg.get("image") and cn_cfg.get("type") in CONTROLNETS:
+            if uses_cn:
                 cn = self._controlnet(cn_cfg["type"], job)
                 run = self._derive(StableDiffusionXLControlNetPipeline, controlnet=cn)
                 ctrl = self.preprocess_control(decode_image(cn_cfg["image"]), cn_cfg.get("preprocess", "none"))
@@ -753,8 +940,12 @@ class Engine:
             if init is None:
                 raise RuntimeError("Kein Eingabebild angegeben.")
             if mode == "upscale":
-                f = float(p.get("upscale_factor", 1.5))
+                f = max(1.0, float(p.get("upscale_factor", 1.5)))
                 width, height = snap(init.width * f), snap(init.height * f)
+                if width * height > MAX_PIXELS_HIRES:
+                    width, height = self._fit(init.width * f, init.height * f, MAX_PIXELS_HIRES)
+                    job.setdefault("warnings", []).append(f"Hochskalieren auf {width}×{height} begrenzt (Grafikspeicher)")
+                    job["message"] = job["warnings"][-1]
             init = init.resize((width, height), Image.LANCZOS)
             run = self._derive(StableDiffusionXLImg2ImgPipeline)
             extra.update(image=init, strength=strength)
@@ -765,6 +956,7 @@ class Engine:
             if mode == "outpaint":
                 init, mask = self._outpaint_canvas(init, p.get("outpaint") or {})
                 width, height = snap(init.width), snap(init.height)
+                self._check_size(width, height, MAX_PIXELS)
             if mask is None:
                 raise RuntimeError("Keine Maske gezeichnet.")
             init = init.resize((width, height), Image.LANCZOS)
@@ -790,7 +982,14 @@ class Engine:
         hires = p.get("hires") if mode == "txt2img" else None
         if hires and float(hires.get("scale", 1)) <= 1.0:
             hires = None
-        hires_steps = int(hires.get("steps", 15)) if hires else 0
+        if hires:
+            s = float(hires["scale"])
+            hsize = (snap(width * s), snap(height * s))
+            if hsize[0] * hsize[1] > MAX_PIXELS_HIRES:
+                hsize = self._fit(width * s, height * s, MAX_PIXELS_HIRES)
+                job.setdefault("warnings", []).append(f"Hires-Fix auf {hsize[0]}×{hsize[1]} begrenzt (Grafikspeicher)")
+            hires = dict(hires, size=hsize)
+        hires_steps = max(1, min(MAX_STEPS, int(hires.get("steps", 15)))) if hires else 0
         ff = p.get("facefix") or {}
         face_steps = max(1, int(steps * float(ff.get("strength", 0.4)))) if ff.get("on") and mode != "outpaint" else 0
         per_image = effective_steps + hires_steps + face_steps
@@ -800,48 +999,58 @@ class Engine:
         (self.pipe.vae.enable_tiling if large else self.pipe.vae.disable_tiling)()
 
         prompt_t, neg_t = p.get("prompt", ""), p.get("negative", "")
-        regions = [r for r in (p.get("regions") or []) if str(r.get("prompt", "")).strip()] if mode == "txt2img" else []
-        dynamic = bool(re.search(r"\{[^{}]*\|[^{}]*\}", " ".join([prompt_t] + [r["prompt"] for r in regions])))
+        dynamic = bool(re.search(r"\{[^{}]*\|[^{}]*\}", " ".join([prompt_t, neg_t] + [r["prompt"] for r in regions])))
         embeds = None if dynamic else self._embed(prompt_t, neg_t)
         # Erst „💾 Speichern“ legt ein Bild in die Galerie; Comic-Panels haben einen eigenen Ordner
         base = PANEL_DIR if p.get("store") == "comic" else UNSAVED_DIR
         day_dir = base / datetime.now().strftime("%Y-%m-%d")
         day_dir.mkdir(parents=True, exist_ok=True)
 
-        ctl = None
+        ctl, orig, hooks = None, None, []
         if regions:
             if self.compel is None:
                 raise RuntimeError("Bereiche (Regional Prompting) benötigen das Paket 'compel'.")
             ctl = RegionCtl(regions, width, height, cfg_scale > 1, float(p.get("region_base", 0.2)))
             if not dynamic:
-                ctl.contexts = [self._embed_pos(f"{prompt_t}, {r['prompt']}") for r in regions]
-            unet = self.pipe.unet
-            orig = dict(unet.attn_processors)
-            unet.set_attn_processor({k: _regional_processor(v, ctl) if k.endswith("attn2.processor") else v
-                                     for k, v in orig.items()})
-        hooks = []
-        if ctl is not None:
-            pairs = [(amap[l["name"]], int(l["region"])) for l in p.get("loras") or []
-                     if l.get("region") is not None and l.get("name") in amap and 0 <= int(l["region"]) < len(regions)]
-            if pairs:
-                hooks = _regional_lora_hooks(self.pipe.unet, ctl, pairs)
-                job["message"] = f"Bereichs-LoRAs aktiv: {len(pairs)}"
+                ctl.contexts = self._region_contexts([f"{prompt_t}, {r['prompt']}" for r in regions])
         try:
+            if ctl is not None:
+                unet = self.pipe.unet
+                orig = dict(unet.attn_processors)
+                unet.set_attn_processor({k: _regional_processor(v, ctl) if k.endswith("attn2.processor") else v
+                                         for k, v in orig.items()})
+                # dieselbe Zuordnung wie in den Text-Encodern (_apply_loras): Adapter -> Bereich
+                pairs = [(a, r) for a, r in self._lora_state[2].items() if r is not None]
+                if pairs:
+                    hooks = _regional_lora_hooks(self.pipe.unet, ctl, pairs)
+                    job["message"] = f"Bereichs-LoRAs aktiv: {len(pairs)}"
             self._loop(job, p, run, extra, batch, base_seed, steps, cfg_scale, effective_steps, per_image,
                        hires, hires_steps, ip_images, prompt_t, neg_t, dynamic, embeds, regions, ctl, day_dir)
         finally:
             for h in hooks:
                 h.remove()
-            if ctl is not None:
+            if orig is not None:
                 self.pipe.unet.set_attn_processor(orig)
+            try:
+                self._te_region(-1)
+            except Exception as e:
+                print("LoRA-Gewichte nicht zurückgesetzt:", e)
         job["preview"] = None
 
     def _embed_pos(self, prompt: str):
-        try:
-            cond, _ = self.compel(a1111_to_compel(prompt))
-        except Exception:
-            cond, _ = self.compel(prompt.replace("(", "").replace(")", ""))
+        cond, _ = self._compel(prompt)
         return cond
+
+    def _region_contexts(self, texts: list[str]) -> list:
+        """Text jedes Bereichs – in den Text-Encodern wirkt dabei nur die LoRA dieses Bereichs (plus globale)."""
+        try:
+            out = []
+            for i, t in enumerate(texts):
+                self._te_region(i)
+                out.append(self._embed_pos(t))
+            return out
+        finally:
+            self._te_region(-1)
 
     def _save_lora_preview(self, img: Image.Image, name: str) -> str:
         from urllib.parse import quote
@@ -869,13 +1078,15 @@ class Engine:
             job["current"] = i + 1
             job["message"] = f"Bild {i + 1}/{batch} · Seed {seed}"
             offset = i * per_image
-            used_prompt = prompt_t
+            used_prompt, used_neg = prompt_t, neg_t
             if dynamic:
                 used_prompt = resolve_wildcards(prompt_t, random.Random(seed))
-                embeds = self._embed(used_prompt, neg_t)
+                used_neg = resolve_wildcards(neg_t, random.Random(seed ^ 0x5EED))
+                embeds = self._embed(used_prompt, used_neg)
                 if ctl is not None:
-                    ctl.contexts = [self._embed_pos(f"{used_prompt}, {resolve_wildcards(r['prompt'], random.Random(seed + k + 1))}")
-                                    for k, r in enumerate(regions)]
+                    ctl.contexts = self._region_contexts(
+                        [f"{used_prompt}, {resolve_wildcards(r['prompt'], random.Random(seed + k + 1))}"
+                         for k, r in enumerate(regions)])
 
             def cb(pipe_, step, timestep, kw, _offset=offset):
                 job["step"] = min(job["total"], _offset + step + 1)
@@ -909,7 +1120,7 @@ class Engine:
             if hires:
                 job["message"] = f"Hires-Fix {i + 1}/{batch}"
                 s = float(hires["scale"])
-                up = img.resize((snap(img.width * s), snap(img.height * s)), Image.LANCZOS)
+                up = img.resize(hires.get("size") or (snap(img.width * s), snap(img.height * s)), Image.LANCZOS)
                 den = float(hires.get("denoise", 0.4))
                 h_run = self._prepare(self._derive(StableDiffusionXLImg2ImgPipeline))
                 h_run.scheduler = self._scheduler(p.get("sampler", "Euler a"))
@@ -931,7 +1142,7 @@ class Engine:
                     break
 
             if per_image > effective_steps + hires_steps:  # Gesichts-Fix aktiv
-                img = self._face_fix(job, img, p, used_prompt, neg_t, seed, steps, cfg_scale, regions, ctl,
+                img = self._face_fix(job, img, p, used_prompt, used_neg, seed, steps, cfg_scale, regions, ctl,
                                      ip_images, offset + effective_steps + hires_steps, per_image - effective_steps - hires_steps)
                 if job["cancel"]:
                     break
@@ -942,7 +1153,7 @@ class Engine:
                 job["step"] = offset + per_image
                 continue
             meta = dict(p, seed=seed, width=img.width, height=img.height, checkpoint=self.ckpt_name,
-                        prompt=used_prompt)
+                        prompt=used_prompt, negative=used_neg)
             for k in ("init_image", "mask"):
                 meta.pop(k, None)
             if meta.get("ip"):
@@ -1024,7 +1235,11 @@ class Engine:
                     fp = f"{prompt}, {rp}"
                 if extra_prompt:
                     fp = f"{fp}, {extra_prompt}"
-                embeds = self._embed(fp, neg)
+                self._te_region(ridx)  # Text-Encoder: nur die LoRAs des Bereichs dieses Gesichts
+                try:
+                    embeds = self._embed(fp, neg)
+                finally:
+                    self._te_region(-1)
                 if ctl is not None:
                     ctl.face = ridx
 
@@ -1099,12 +1314,13 @@ class Engine:
         return canvas, mask
 
     def _save(self, img: Image.Image, meta: dict, folder: Path, seed: int) -> Path:
-        loras = ", ".join(f"{Path(l['name']).stem}:{l.get('weight', 1)}" for l in meta.get("loras") or [])
+        loras = ", ".join(f"{Path(l['name']).stem.replace(chr(34), chr(39))}:{l.get('weight', 1)}"
+                          for l in meta.get("loras") or [])
         a1111 = (f"{meta.get('prompt', '')}\nNegative prompt: {meta.get('negative', '')}\n"
                  f"Steps: {meta.get('steps')}, Sampler: {meta.get('sampler')}, CFG scale: {meta.get('cfg')}, "
                  f"Seed: {seed}, Size: {img.width}x{img.height}, Model: {Path(meta.get('checkpoint') or '').stem}"
                  + (f", VAE: {getattr(self, 'vae_label', '')}" if getattr(self, 'vae_label', None) else "")
-                 + (f", Lora: {loras}" if loras else "") + f", Mode: {meta.get('mode')}")
+                 + (f', Lora: "{loras}"' if loras else "") + f", Mode: {meta.get('mode')}")
         hr = meta.get("hires") or {}
         if meta.get("mode") == "txt2img" and float(hr.get("scale", 1) or 1) > 1:
             a1111 += (f", Denoising strength: {hr.get('denoise', 0.4)}, Hires upscale: {hr.get('scale')}, "

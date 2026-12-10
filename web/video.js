@@ -1,6 +1,11 @@
 /* Bild → Video (Wan 2.2). Modelle kommen aus dem Update-Center, Video-LoRAs aus dem LoRA-Browser („🎬 Video-LoRAs“). */
+/* Auftragsnummer merken, damit ein laufender Auftrag nach dem Neuladen der Seite weiter verfolgt wird. */
+const jobMem = {
+  get(k) { try { return localStorage.getItem('wai.job.' + k); } catch { return null; } },
+  set(k, v) { try { v ? localStorage.setItem('wai.job.' + k, v) : localStorage.removeItem('wai.job.' + k); } catch { /* privat */ } },
+};
 const VID = {
-  src: null, loras: [], status: null, job: null, timer: null, cur: null,
+  src: null, loras: [], status: null, job: null, timer: null, cur: null, busy: false, errs: 0,
 
   html() {
     return `
@@ -18,14 +23,15 @@ const VID = {
     <div class="card" id="vid-form">
       <label>Modell <select id="vid-model"></select></label>
       <label>Was soll passieren? <span class="hint">(Bewegung beschreiben – Englisch oder Danbooru-Tags funktionieren am besten)</span>
-        <textarea id="vid-prompt" rows="3" placeholder="z. B. she smiles and waves at the viewer, hair blowing in the wind, slow camera push-in"></textarea></label>
+        <textarea id="vid-prompt" rows="3" data-noac placeholder="z. B. she smiles and waves at the viewer, hair blowing in the wind, slow camera push-in"></textarea></label>
       <details><summary>Negativ-Prompt <span class="hint">(leer = bewährter Standard)</span></summary>
-        <textarea id="vid-neg" rows="2" placeholder="leer lassen für den Standard"></textarea></details>
+        <textarea id="vid-neg" rows="2" data-noac placeholder="leer lassen für den Standard"></textarea></details>
       <div class="vid-lora-head"><b>Video-LoRAs</b>
         <button class="btn small" id="vid-lora-add">＋ Video-LoRA</button>
         <button class="btn small ghost" id="vid-lora-find" title="Im LoRA-Browser nach Video-LoRAs für das gewählte Modell suchen">🔍 Auf Civitai suchen</button></div>
       <div id="vid-loras" class="vid-loras"></div>
       ${slider('vid-sec', 'Länge (Sek.)', 2, 10, 0.5, 5)}
+      <div class="hint" id="vid-sec-hint"></div>
       <div class="row wrap">
         <label>Qualität <select id="vid-quality"><option value="">Standard (480p, schneller)</option><option value="hoch">Hoch (720p, ca. 2,5× länger)</option></select></label>
         <label>Seed <input type="number" id="vid-seed" value="-1" style="width:130px"></label>
@@ -82,11 +88,13 @@ const VID = {
     $('#vid-fast').onchange = () => $('#vid-slow').classList.toggle('hidden', $('#vid-fast').checked);
     $('#vid-seed-r').onclick = () => $('#vid-seed').value = -1;
     $('#vid-model').onchange = () => { this.loras = []; this.renderLoras(); this.modelUI(); };
+    ['#vid-sec', '#vid-sec-n', '#vid-quality'].forEach(s => $(s).addEventListener('input', () => this.secHint()));
+    $('#vid-sec-n').addEventListener('change', () => this.modelUI());  // eingetippte Werte auf das Maximum begrenzen
     $('#vid-lora-add').onclick = () => this.pickLora();
     $('#vid-lora-find').onclick = () => BR.videoMode($('#vid-model').value || 'wan22-14b');
     $('#vid-go').onclick = () => this.go();
-    $('#vid-stop').onclick = () => this.job && post(`/api/jobs/${this.job}/cancel`, {});
-    $('#vid-again').onclick = () => { $('#vid-seed').value = -1; this.go(); };
+    $('#vid-stop').onclick = () => this.job && post(`/api/jobs/${this.job}/cancel`, {}).catch(e => toast(e.message, 'err'));
+    $('#vid-again').onclick = () => { if (this.busy) return; $('#vid-seed').value = -1; this.go(); };
     $('#vid-togif').onclick = () => this.toGif();
     $('#vid-next').onclick = async () => {
       if (!this.cur) return;
@@ -112,6 +120,23 @@ const VID = {
     };
     await this.refresh();
     this.history();
+    this.recover();
+  },
+  /* Nach dem Neuladen der Seite einen laufenden / wartenden Video-Auftrag wieder verfolgen. */
+  async recover() {
+    if (this.job) return;
+    let id = null;
+    try {  // Server-Liste der offenen Aufträge (falls vorhanden), sonst die zuletzt gemerkte Auftragsnummer
+      const r = await api('/api/jobs?active=1');
+      const v = (Array.isArray(r) ? r : r?.jobs || []).find(j => j.mode === 'video' && ['wartet', 'läuft'].includes(j.status));
+      if (v) id = v.id;
+    } catch { /* gibt es (noch) nicht */ }
+    if (!id) id = jobMem.get('vid');
+    if (!id || this.job) return;
+    this.job = id; this.errs = 0; this.quietGone = true;
+    this.setBusy(true);
+    $('#vid-msg').textContent = 'Verfolge laufenden Auftrag …';
+    this.poll();
   },
 
   async refresh() {
@@ -137,11 +162,37 @@ const VID = {
     $('#vid-quality').disabled = is5;
     $('#vid-fast').disabled = is5;  // Turbo ist immer schnell
     if (is5) { $('#vid-fast').checked = true; $('#vid-slow').classList.add('hidden'); }
+    // Längen-Grenze je Modell (14B: 161 Bilder bei 16/s = 10 s · 5B: 201 Bilder bei 24/s ≈ 8 s)
+    const max = this.lim().maxSec;
+    ['#vid-sec', '#vid-sec-n'].forEach(s => { const el = $(s); el.max = max; if (+el.value > max) el.value = max; });
+    this.secHint();
+  },
+  /* Grenzen und Kennzahlen des gewählten Modells (wie in app/video.py). */
+  lim() {
+    const is5 = $('#vid-model').value === 'wan22-5b';
+    return is5 ? { fps: 24, cap: 201, maxSec: 8, area: 704 * 1280, mod: 32, hd: 3072 }
+      : { fps: 16, cap: 161, maxSec: 10, area: ($('#vid-quality').value === 'hoch' ? 720 * 1280 : 480 * 832), mod: 16, hd: 5120 };
+  },
+  frames(sec) {
+    const L = this.lim();
+    return Math.max(17, Math.min(Math.round(sec * L.fps / 4) * 4 + 1, L.cap));
+  },
+  /* Hinweis unter dem Längen-Regler: Bilderzahl, Grenze und grob geschätzter Rechenspeicher (Formel aus _fit_memory). */
+  secHint() {
+    const el = $('#vid-sec-hint'); if (!el) return;
+    const L = this.lim(), sec = Math.min(num('vid-sec'), L.maxSec), fr = this.frames(sec);
+    const im = $('#vid-img'), ar = im?.naturalWidth ? im.naturalHeight / im.naturalWidth : 1.5;
+    const h = Math.max(L.mod, Math.round(Math.sqrt(L.area * ar) / L.mod) * L.mod), w = Math.max(L.mod, Math.round(Math.sqrt(L.area / ar) / L.mod) * L.mod);
+    const gb = (((fr - 1) / 4 + 1) * (h / L.mod) * (w / L.mod) * L.hd * 56 / 1e9) + 1.5;
+    const vram = parseFloat(($('#st-gpu')?.textContent.match(/\/([\d.]+) GB/) || [])[1]) || 16;
+    el.innerHTML = `${fr} Bilder (${(fr / L.fps).toFixed(1).replace('.', ',')} s bei ${L.fps}/s) · max. ${L.maxSec} s bei diesem Modell`
+      + ` · Grafikspeicher ca. ${gb.toFixed(0)} GB`
+      + (gb > vram - 1 ? ` <b class="err">– mehr als die Grafikkarte frei hat, wird sehr langsam. Kürzer oder Standard-Qualität wählen.</b>` : '');
   },
 
   setImage(dataURL) {
     this.src = dataURL;
-    const im = $('#vid-img'); im.src = dataURL; im.classList.remove('hidden');
+    const im = $('#vid-img'); im.onload = () => this.secHint(); im.src = dataURL; im.classList.remove('hidden');
     $('#vid-drop .drop-hint').classList.add('hidden');
   },
   /* Von außen: Galerie, Ergebnisse („🎬 Video“). */
@@ -199,29 +250,63 @@ const VID = {
   collect() {
     return { image: this.src, prompt: $('#vid-prompt').value.trim(), negative: $('#vid-neg').value.trim(),
       model: $('#vid-model').value, loras: this.loras.map(l => ({ name: l.name, weight: l.weight })),
-      seconds: num('vid-sec'), quality: $('#vid-quality').value, fast: $('#vid-fast').checked,
+      seconds: Math.min(num('vid-sec'), this.lim().maxSec), quality: $('#vid-quality').value, fast: $('#vid-fast').checked,
       steps: $('#vid-fast').checked ? null : num('vid-steps'), cfg: $('#vid-fast').checked ? null : num('vid-cfg'),
       seed: parseInt($('#vid-seed').value || '-1'), gif: $('#vid-gif').checked };
   },
+  /* Während ein Auftrag läuft: „Video erzeugen“ und „↻ Nochmal“ gesperrt, „Abbrechen“ frei. */
+  setBusy(on) {
+    this.busy = on;
+    $('#vid-go').disabled = on; $('#vid-again').disabled = on; $('#vid-stop').disabled = !on;
+  },
+  done() {
+    clearTimeout(this.timer);
+    this.job = null; this.quietGone = false; jobMem.set('vid', null);
+    this.setBusy(false);
+  },
   async go() {
+    if (this.busy) return;
     if (!this.src) return toast('Erst ein Startbild wählen.', 'err');
     if (!$('#vid-model').value) return toast('Erst im Update-Center ein Video-Modell herunterladen.', 'err');
     const p = this.collect();
     if (!p.prompt) p.prompt = 'the character moves naturally, subtle motion, anime';
-    try { this.job = (await post('/api/video/generate', p)).job_id; } catch (e) { return toast(e.message, 'err'); }
-    $('#vid-go').disabled = true; $('#vid-stop').disabled = false;
+    this.setBusy(true);  // vor dem Senden – sonst startet ein Doppelklick zwei Aufträge
+    $('#vid-msg').textContent = 'Sende Auftrag …';
+    try { this.job = (await post('/api/video/generate', p)).job_id; }
+    catch (e) { this.setBusy(false); $('#vid-msg').textContent = ''; return toast(e.message, 'err'); }
+    jobMem.set('vid', this.job);
+    this.errs = 0; this.quietGone = false;
     $('#vid-msg').textContent = 'In Warteschlange …'; $('#vid-bar').style.width = '0';
     this.poll();
   },
   async poll() {
     clearTimeout(this.timer);
-    let j;
-    try { j = await api('/api/jobs/' + this.job); } catch { this.timer = setTimeout(() => this.poll(), 2000); return; }
+    const id = this.job; if (!id) return;
+    let j = null, gone = false;
+    try {
+      const r = await fetch('/api/jobs/' + id);
+      if (r.status === 404) gone = true;
+      else if (r.ok) j = await r.json();
+    } catch { /* Server nicht erreichbar (Neustart?) */ }
+    if (id !== this.job) return;
+    if (!j) {
+      // 404 = Auftrag unbekannt (z. B. nach einem Neustart des Servers); sonst nach ~1 Min. ohne Antwort aufgeben
+      if (gone || ++this.errs >= 30) {
+        const quiet = this.quietGone && gone;
+        this.done(); $('#vid-bar').style.width = '0';
+        $('#vid-msg').textContent = quiet ? '' : gone ? 'Auftrag nicht mehr vorhanden (Server neu gestartet?)' : 'Keine Verbindung zum Server – Auftrag wird nicht mehr verfolgt.';
+        if (!quiet) toast(gone ? 'Video-Auftrag nicht mehr vorhanden – bitte neu starten.' : 'Keine Verbindung zum Server.', 'err');
+        return;
+      }
+      this.timer = setTimeout(() => this.poll(), 2000); return;
+    }
+    this.errs = 0;
     $('#vid-msg').textContent = j.message || '';
-    if (j.warning && this.warned !== this.job) { this.warned = this.job; toast(j.warning, 'err'); }
+    if (j.warning && this.warned !== id) { this.warned = id; toast(j.warning, 'err'); }
     $('#vid-bar').style.width = (j.total ? 100 * j.step / j.total : 0) + '%';
     if (['fertig', 'fehler', 'abgebrochen'].includes(j.status)) {
-      $('#vid-go').disabled = false; $('#vid-stop').disabled = true;
+      this.done();
+      $('#vid-bar').style.width = '0';
       if (j.status === 'fehler') toast(j.error, 'err');
       if (j.videos?.length) {
         this.show(j.videos[0]);
@@ -336,7 +421,8 @@ const VIDUPD = {
     $$('[data-del]', el).forEach(b => b.onclick = async () => {
       const m = s.models.find(x => x.id === b.dataset.del);
       if (!await ask(`${m.name} löschen? (${m.size_gb} GB werden frei)`, { ok: 'Löschen', danger: true })) return;
-      await del('/api/video/models/' + m.id); this.render(); VID.refresh();
+      try { await del('/api/video/models/' + m.id); } catch (e) { toast(e.message, 'err'); }
+      this.render(); VID.refresh();
     });
     VIDDEPS.bind(el, s);
     $$('[data-use]', el).forEach(b => b.onclick = () => { showTab('video'); $('#vid-model').value = b.dataset.use; VID.modelUI(); });

@@ -37,10 +37,20 @@ const PoseEditor = (() => {
     return { k, hidden: new Set() };
   };
 
+  const dims = id => [+$('#' + id + '-width')?.value || 832, +$('#' + id + '-height')?.value || 1216];
+  /* Punkte sind relativ (0..1) zum Bildformat W0×H0 gespeichert. Anderes Format → Figuren unverzerrt einpassen
+     (gleicher Maßstab in x und y, mittig), statt sie mitzustrecken. */
+  function refit(people, W0, H0, W, H) {
+    if (!W0 || !H0 || Math.abs(W0 / H0 - W / H) < 1e-3) return people;
+    const s = Math.min(W / W0, H / H0), ox = (W - W0 * s) / 2, oy = (H - H0 * s) / 2;
+    return people.map(p => ({ ...p, k: p.k.map(v => v && [(v[0] * W0 * s + ox) / W, (v[1] * H0 * s + oy) / H]) }));
+  }
+
   function open(id) {
-    const W = +$('#' + id + '-width').value || 832, H = +$('#' + id + '-height').value || 1216;
+    const [W, H] = dims(id);
     const prev = GEN[id].pose;
-    S = { id, W, H, people: prev ? prev.people.map(p => ({ k: p.k.map(x => x && [...x]), hidden: new Set(p.hidden || []) })) : [person()],
+    const old = prev ? refit(prev.people, prev.W, prev.H, W, H) : null;
+    S = { id, W, H, people: old ? old.map(p => ({ k: p.k.map(x => x && [...x]), hidden: new Set(p.hidden || []) })) : [person()],
       sel: 0, drag: null, bg: prev?.bg || null, bgAlpha: .45 };
     const opts = Object.entries(PRESETS).map(([k, v]) => `<button class="btn small" data-pre="${k}">${v.label}</button>`).join('');
     const body = modal(`<h3>🕺 Posen-Editor</h3>
@@ -229,16 +239,42 @@ const PoseEditor = (() => {
     });
   }
 
-  function apply() {
-    const id = S.id;
-    // Ausgabe in ~Halbauflösung, wie es OpenPose-Detektoren liefern; die Engine skaliert auf Bildgröße
-    const f = 768 / Math.max(S.W, S.H), w = Math.round(S.W * f), h = Math.round(S.H * f);
+  // Ausgabe in ~Halbauflösung, wie es OpenPose-Detektoren liefern; die Engine skaliert auf Bildgröße
+  function poseImage(W, H, people) {
+    const f = 768 / Math.max(W, H), w = Math.round(W * f), h = Math.round(H * f);
     const out = document.createElement('canvas'); out.width = w; out.height = h;
     const ctx = out.getContext('2d');
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
-    render(ctx, w, h, S.people);
-    GEN[id].cn = out.toDataURL('image/png');
-    GEN[id].pose = { people: S.people.map(p => ({ k: p.k, hidden: [...p.hidden] })), bg: S.bg };
+    render(ctx, w, h, people.map(p => ({ k: p.k, hidden: p.hidden instanceof Set ? p.hidden : new Set(p.hidden || []) })));
+    return out.toDataURL('image/png');
+  }
+
+  /* Bildformat geändert, während die Pose aktiv ist: Pose neu einpassen und Steuerbild neu zeichnen,
+     sonst streckt die Engine das alte Bild aufs neue Format. */
+  const watched = new Set();
+  function watch(id) {
+    if (watched.has(id)) return;
+    watched.add(id);
+    const upd = () => {
+      const g = GEN[id], ps = g?.pose;
+      if (!ps || g.cn !== ps.cn) return;  // inzwischen anderes Steuerbild
+      const [W, H] = dims(id);
+      if (W === ps.cnW && H === ps.cnH) return;
+      // immer von der gespeicherten Pose aus einpassen – mehrfaches Hin und Her lässt die Figur nicht schrumpfen
+      g.cn = ps.cn = poseImage(W, H, refit(ps.people, ps.W, ps.H, W, H));
+      Object.assign(ps, { cnW: W, cnH: H });
+      renderCN(id);
+    };
+    [`#${id}-width`, `#${id}-height`].forEach(s => $(s)?.addEventListener('input', upd));
+    [`#${id}-width`, `#${id}-height`].forEach(s => $(s)?.addEventListener('change', upd));
+    $$(`#${id}-sizes button, #${id}-swap`).forEach(b => b.addEventListener('click', () => setTimeout(upd)));
+  }
+
+  function apply() {
+    const id = S.id;
+    GEN[id].cn = poseImage(S.W, S.H, S.people);
+    GEN[id].pose = { people: S.people.map(p => ({ k: p.k, hidden: [...p.hidden] })), bg: S.bg, W: S.W, H: S.H, cn: GEN[id].cn, cnW: S.W, cnH: S.H };
+    watch(id);
     $('#' + id + '-cn-type').value = 'openpose';
     $('#' + id + '-cn-pre').value = 'none';
     if (num(id + '-cn-scale') < .6) setNum(id + '-cn-scale', .8);

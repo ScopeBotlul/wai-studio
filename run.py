@@ -10,13 +10,21 @@ os.environ.setdefault("MIMALLOC_PURGE_DECOMMITS", "1")
 os.environ.setdefault("MIMALLOC_PURGE_DELAY", "0")
 os.environ.setdefault("MIMALLOC_RESET_DECOMMITS", "1")  # gleiche Einstellung unter dem Namen älterer Versionen
 
-from app import console
-
+ROOT = Path(__file__).resolve().parent
 # Ausgaben und Fehler immer auch nach logs/wai.log. Mit pythonw.exe (ohne Konsole) gingen sie sonst ins Leere,
 # und Fortschrittsbalken einiger Pakete stürzen ab, wenn sie auf eine fehlende Konsole schreiben.
-LOG = Path(__file__).resolve().parent / "logs" / "wai.log"
-console.setup(LOG)
+LOG = ROOT / "logs" / "wai.log"
 NO_CONSOLE = sys.__stdout__ is None  # mit pythonw gestartet
+try:
+    from app import console
+    console.setup(LOG)
+except Exception as _e:  # noqa: BLE001 – ohne Protokoll weiter; ohne Konsole wenigstens Bescheid geben
+    console = None
+    print("Protokoll nicht verfügbar:", _e)
+    if NO_CONSOLE and sys.platform == "win32" and "--child" not in sys.argv:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, f"Das Protokoll ({LOG}) ließ sich nicht öffnen:\n\n{_e}\n\n"
+                                         "WAI Studio startet trotzdem.", "WAI Studio", 0x30)
 
 import argparse
 import threading
@@ -27,10 +35,8 @@ import webbrowser
 os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 os.environ.setdefault("DIFFUSERS_VERBOSITY", "error")
 
-import uvicorn
 
-
-ICON = Path(__file__).resolve().parent / "web" / "icon.ico"
+ICON = ROOT / "web" / "icon.ico"
 
 
 def _app_id():
@@ -48,14 +54,16 @@ TITLE = "WAI Studio"
 _mutex = None  # Handle bleibt bis Programmende offen – Windows gibt die Sperre frei, wenn der Prozess endet
 
 
-def _msg(text: str, retry: bool = False) -> bool:
-    """Windows-Meldung (auch ohne Konsole sichtbar). Mit retry: Wiederholen/Abbrechen → True bei Wiederholen."""
+def _msg(text: str, retry: bool = False, yesno: bool = False) -> bool:
+    """Windows-Meldung (auch ohne Konsole sichtbar). Mit retry: Wiederholen/Abbrechen → True bei Wiederholen,
+    mit yesno: Ja/Nein → True bei Ja."""
     print(text.replace("\n\n", " "))
     if sys.platform != "win32":
         return False
     import ctypes
-    flags = (0x05 | 0x30 if retry else 0x40) | 0x10000 | 0x40000  # Wiederholen/Abbrechen + Warnung bzw. Info, vorne
-    return ctypes.windll.user32.MessageBoxW(None, text, TITLE, flags) == 4
+    btn = 0x05 | 0x30 if retry else 0x04 | 0x30 if yesno else 0x40  # Wiederholen/Abbrechen, Ja/Nein, nur OK
+    r = ctypes.windll.user32.MessageBoxW(None, text, TITLE, btn | 0x10000 | 0x40000)  # vorne
+    return r == 4 or r == 6  # IDRETRY / IDYES
 
 
 def _pid_file(port: int) -> Path:
@@ -167,7 +175,9 @@ def _wait_port(host: str, port: int) -> bool:
             return False
 
 
-RESTART_CODE = 3  # Server beendet sich mit diesem Code → das Fenster startet ihn neu (Update-Center „Neu starten“)
+# Server beendet sich mit diesem Code → das Fenster startet ihn neu (Update-Center „Neu starten“). Nicht 3: den
+# Code liefert auch ein Absturz über abort() der C-Laufzeit. Der Server erfährt ihn über WAI_RESTART_CODE.
+RESTART_CODE = 75
 
 LOADING = """<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;height:100%;background:#0f1117;color:#8b92a8;font:15px "Segoe UI",sans-serif}
@@ -197,7 +207,7 @@ def _watch_parent():
 
 
 def _show_console_if_set():
-    if NO_CONSOLE:  # Einstellung „Konsole anzeigen (zur Fehlersuche)“
+    if NO_CONSOLE and console:  # Einstellung „Konsole anzeigen (zur Fehlersuche)“
         try:
             from app.config import load_config
             if load_config().get("show_console"):
@@ -213,6 +223,7 @@ def _serve(args, url: str):
         return
     print(f"\n  WAI Studio läuft auf {url}\n  (Fenster schließen bzw. Strg+C zum Beenden)\n")
     _show_console_if_set()
+    import uvicorn
     uvicorn.Server(uvicorn.Config("app.server:app", host=args.host, port=args.port, log_level="warning")).run()
 
 
@@ -232,22 +243,180 @@ class WindowApi:
         return True
 
 
+def _job_new():
+    """Windows-Job, der beim Schließen seines Handles alle Prozesse darin beendet – auch wenn das Fenster abstürzt.
+    So bleiben weder Server noch dessen pip-Läufe verwaist zurück. Ausbrechen (CREATE_BREAKAWAY_FROM_JOB) ist
+    erlaubt – das braucht das Tausch-Skript des Python-Wechsels."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+        k = ctypes.windll.kernel32
+        k.CreateJobObjectW.restype = ctypes.c_void_p
+        k.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+        k.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wt.DWORD]
+
+        class Basic(ctypes.Structure):  # JOBOBJECT_BASIC_LIMIT_INFORMATION
+            _fields_ = [("user_time", ctypes.c_int64), ("job_time", ctypes.c_int64), ("flags", wt.DWORD),
+                        ("ws_min", ctypes.c_size_t), ("ws_max", ctypes.c_size_t), ("procs", wt.DWORD),
+                        ("affinity", ctypes.c_size_t), ("prio", wt.DWORD), ("sched", wt.DWORD)]
+
+        class Ext(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+            _fields_ = [("basic", Basic), ("io", ctypes.c_uint64 * 6), ("mem", ctypes.c_size_t * 4)]
+        h = k.CreateJobObjectW(None, None)
+        info = Ext()
+        info.basic.flags = 0x2000 | 0x800  # KILL_ON_JOB_CLOSE | BREAKAWAY_OK
+        if h and k.SetInformationJobObject(h, 9, ctypes.byref(info), ctypes.sizeof(info)):  # Extended-Info
+            return h
+        _job_close(h)
+    except Exception as e:  # noqa: BLE001
+        print("Job-Objekt nicht verfügbar:", e)
+    return None
+
+
+def _job_add(job, proc):
+    """Angehalten gestarteten Prozess in den Job legen und loslaufen lassen (vorher, damit auch der echte
+    Interpreter, den der venv-Starter sofort startet, im Job landet)."""
+    import ctypes
+    k = ctypes.windll.kernel32
+    try:
+        k.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        if not k.AssignProcessToJobObject(job, int(proc._handle)):
+            print("Server ließ sich nicht dem Job zuordnen (Fehler", k.GetLastError(), ")")
+    finally:
+        ctypes.windll.ntdll.NtResumeProcess(ctypes.c_void_p(int(proc._handle)))
+
+
+def _job_close(job):
+    if job:
+        import ctypes
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(job))
+
+
+def _busy(url: str) -> str | None:
+    """Läuft im Server gerade eine Installation? (nur lesende Abfragen, kurz – beim Schließen des Fensters)"""
+    import json
+    import urllib.request
+    for path, what in (("/api/updates/app/state", "ein Programm-Update"), ("/api/updates/pip", "eine Paket-Installation")):
+        try:
+            with urllib.request.urlopen(url + path, timeout=1) as r:
+                if json.loads(r.read()).get("running"):
+                    return what
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
+def _tail(n: int = 12) -> str:
+    try:
+        with open(LOG, "rb") as f:
+            f.seek(max(0, f.seek(0, 2) - 8000))
+            lines = f.read().decode("utf-8", "replace").splitlines()[-n:]
+        return "\n".join(ln if len(ln) <= 160 else ln[:157] + "…" for ln in lines)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _version(d: Path) -> str:
+    import json
+    try:
+        return json.loads((d / "version.json").read_text(encoding="utf-8-sig"))["version"]
+    except Exception:  # noqa: BLE001
+        return "?"
+
+
+def _last_backup() -> Path | None:
+    """Neueste Sicherung aus einem Programm-Update (backup/<Version>_<Zeit>), falls sie eine andere Version ist."""
+    try:
+        bs = [p for p in (ROOT / "backup").iterdir()
+              if p.is_dir() and not p.name.startswith(".") and (p / "app" / "server.py").is_file()]
+    except OSError:
+        return None
+    b = max(bs, key=lambda p: p.stat().st_mtime) if bs else None
+    return b if b and _version(b) != _version(ROOT) else None
+
+
+def _restore(b: Path):
+    """Sicherung zurückspielen (wie selfupdate._restore, aber ohne app-Import – gerade app/ könnte kaputt sein).
+    Dateien, die erst das Update in app/ und web/ angelegt hat, kommen weg."""
+    import shutil
+    files = {p.relative_to(b).as_posix(): p for p in b.rglob("*")
+             if p.is_file() and "__pycache__" not in p.parts and p.relative_to(b).parts[0] != "logs"}
+    for d in ("app", "web"):
+        for p in (ROOT / d).rglob("*"):
+            if p.is_file() and "__pycache__" not in p.parts and p.relative_to(ROOT).as_posix() not in files:
+                p.unlink()
+    for rel, p in files.items():
+        (ROOT / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, ROOT / rel)
+
+
+def _start_failed(rc: int) -> bool:
+    """Server ist vor dem ersten Antworten beendet: Meldung mit den letzten Protokollzeilen.
+    Gibt es eine Sicherung von einem Programm-Update, deren Wiederherstellung anbieten. True → neu versuchen."""
+    text = (f"WAI Studio konnte nicht starten (Code {rc}).\n\nLetzte Zeilen aus {LOG}:\n\n{_tail()}\n\n")
+    if (ROOT / ".venv-old").is_dir():
+        text += ("Die vorherige Python-Umgebung liegt noch in .venv-old. Zum Zurückwechseln WAI Studio schließen, "
+                 ".venv löschen und .venv-old in .venv umbenennen.\n\n")
+    b = _last_backup()
+    if not b:
+        return _msg(text + "Erneut versuchen?", retry=True)
+    when = time.strftime("%d.%m.%Y %H:%M", time.localtime(b.stat().st_mtime))
+    if not _msg(text + f"Vom letzten Programm-Update gibt es eine Sicherung (Version {_version(b)}, {when}).\n"
+                       "Diesen Stand wiederherstellen und neu starten?", yesno=True):
+        return False
+    try:
+        _restore(b)
+        print(f"Sicherung backup/{b.name} wiederhergestellt")
+        return True
+    except Exception as e:  # noqa: BLE001
+        _msg(f"Wiederherstellen fehlgeschlagen:\n\n{e}\n\nDie Sicherung liegt in {b}.")
+        return False
+
+
+def _drop_old_venv():
+    """Nach einem Python-Wechsel: alte Umgebung erst löschen, wenn die neue einmal richtig gestartet ist."""
+    old = ROOT / ".venv-old"
+    if old.is_dir() and Path(sys.prefix).resolve() == (ROOT / ".venv").resolve():
+        import shutil
+        print("Neue Python-Umgebung läuft – lösche .venv-old")
+        threading.Thread(target=shutil.rmtree, args=(old,), kwargs={"ignore_errors": True}, daemon=True).start()
+
+
 def _window(args, url: str, webview):
     """App-Fenster mit Server als Kindprozess. „Neu starten“ tauscht nur den Server aus – das Fenster bleibt offen
     und lädt die Seite neu. Fenster zu → Server wird mit beendet."""
     import subprocess
     hidden = Path(sys.executable).name.lower() == "pythonw.exe"
-    env = {**os.environ, "WAI_PARENT_PID": str(os.getpid()), "WAI_HOST": "1"}
+    env = {**os.environ, "WAI_PARENT_PID": str(os.getpid()), "WAI_HOST": "1", "WAI_RESTART_CODE": str(RESTART_CODE)}
     cmd = [sys.executable, str(Path(__file__).resolve()), "--child", "--port", str(args.port), "--host", args.host]
-    state = {"proc": None, "closing": False}
+    state = {"proc": None, "job": None, "closing": False, "ready": False}
 
     def spawn():
-        state["proc"] = subprocess.Popen(cmd, cwd=str(Path(__file__).resolve().parent), env=env,
-                                         creationflags=subprocess.CREATE_NO_WINDOW if hidden else 0)
+        job = _job_new()
+        flags = (subprocess.CREATE_NO_WINDOW if hidden else 0) | (0x4 if job else 0)  # CREATE_SUSPENDED
+        state["proc"] = subprocess.Popen(cmd, cwd=str(ROOT), env=env, creationflags=flags)
+        state["job"] = job
+        if job:
+            _job_add(job, state["proc"])
 
     api = WindowApi()
     win = webview.create_window(TITLE, html=LOADING, width=1500, height=950, js_api=api, background_color="#0f1117")
     api._win = win
+
+    def on_closing():
+        if state["closing"] or not state["ready"]:
+            return True
+        what = _busy(url)
+        if what and not _msg(f"Gerade läuft {what}.\n\nBeim Schließen wird sie abgebrochen, das kann die Installation "
+                             "beschädigen. Trotzdem schließen?", yesno=True):
+            return False
+        return True
+    try:
+        win.events.closing += on_closing
+    except Exception:  # noqa: BLE001 – sehr alte pywebview-Version
+        pass
 
     def supervise():
         try:
@@ -257,16 +426,23 @@ def _window(args, url: str, webview):
             traceback.print_exc()
 
     def _supervise():
+        first = True
         while not state["closing"]:
             spawn()
-            ready = False
+            ready = state["ready"] = False
             while state["proc"].poll() is None and not state["closing"]:  # warten, bis der Server antwortet
                 if _responds(url):
-                    ready = True
+                    ready = state["ready"] = True
                     win.load_url(url)
+                    if first:
+                        first = False
+                        _drop_old_venv()
                     break
                 time.sleep(0.4)
             rc = state["proc"].wait()
+            state["ready"] = False
+            _job_close(state["job"])  # beendet, was der alte Server noch laufen hatte (z. B. ein pip)
+            state["job"] = None
             print(f"Server beendet (Code {rc}, bereit war: {ready})")
             if state["closing"]:
                 return
@@ -275,7 +451,10 @@ def _window(args, url: str, webview):
                 api._fs = False
                 win.load_html(LOADING)
                 continue
-            if not ready:  # Start abgebrochen (Port belegt → Abbrechen, Startfehler → eigene Meldung im Log)
+            if not ready:
+                # Code 0: Start bewusst abgebrochen (Port belegt → Abbrechen). Sonst Startfehler → Meldung
+                if rc != 0 and _start_failed(rc):
+                    continue
                 win.destroy()
                 return
             if not _msg(f"Der WAI-Server wurde unerwartet beendet (Code {rc}).\n\nDetails stehen in {LOG}.\n"
@@ -324,12 +503,22 @@ def main():
             print("pywebview nicht installiert – öffne stattdessen den Browser.")
     if not args.no_browser:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+
+    def drop_when_ready():
+        for _ in range(300):
+            time.sleep(1)
+            if _responds(url):
+                return _drop_old_venv()
+    if (ROOT / ".venv-old").is_dir():
+        threading.Thread(target=drop_when_ready, daemon=True).start()
     _serve(args, url)
 
 def _fatal(e: BaseException):
     """Ohne Konsole sähe man einen Startfehler nicht – dann als Windows-Meldung zeigen."""
     import traceback
     traceback.print_exc()
+    if "--child" in sys.argv and os.environ.get("WAI_RESTART_CODE"):
+        return  # Server unter dem (neuen) Fenster: das meldet den Fehler selbst, mit Protokollzeilen und Sicherung
     if sys.platform == "win32" and Path(sys.executable).name.lower() == "pythonw.exe":
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, f"WAI Studio konnte nicht starten:\n\n{e}\n\nDetails: {LOG}\n"

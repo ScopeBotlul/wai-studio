@@ -124,7 +124,7 @@ details[open] > summary { margin-bottom: 10px; }
 /* Modal */
 .modal { position: fixed; inset: 0; background: #000b; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 30px; }
 .modal-box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; width: min(1200px, 100%); max-height: 100%; overflow: auto; padding: 20px; position: relative; }
-.modal-x { position: absolute; right: 12px; top: 10px; all: unset; cursor: pointer; font-size: 20px; color: var(--muted); }
+.modal-x { all: unset; position: absolute; right: 12px; top: 10px; cursor: pointer; font-size: 20px; color: var(--muted); }
 .detail { display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; }
 .detail-imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
 .detail-imgs img, .detail-imgs video { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 6px; cursor: zoom-in; }
@@ -682,6 +682,26 @@ details.older > summary { font-weight: 400; font-size: 12px; color: var(--accent
 .imp-row.off { opacity: .55; cursor: default; }
 .imp-l { font-weight: 600; }
 .imp-p { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.imp-go { margin-top: 14px; gap: 8px; }body.file-drag::before { content: "📦  LoRA- oder Checkpoint-Datei (.safetensors) loslassen zum Installieren"; position: fixed; top: 10px; left: 50%;
+.imp-go { margin-top: 14px; gap: 8px; }
+body.file-drag::before { content: "📦  LoRA- oder Checkpoint-Datei (.safetensors) loslassen zum Installieren"; position: fixed; top: 10px; left: 50%;
   transform: translateX(-50%); z-index: 9500; padding: 8px 16px; border-radius: 10px; background: var(--accent); color: var(--on-accent, #fff);
   font-weight: 600; font-size: 13px; pointer-events: none; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+
+/* Tastatur-Fokus sichtbar machen – diese Knöpfe haben per „all: unset“ keinen eigenen Rahmen */
+.sidebar button:focus-visible, .seg button:focus-visible, .sizes button:focus-visible, .lora-chip button:focus-visible,
+.modal-x:focus-visible, .gstar:focus-visible, .gv-nav:focus-visible, .gv-full:focus-visible, .fs-btn:focus-visible,
+.page-item button:focus-visible, .layout-grid button:focus-visible, .prefill-note button:focus-visible, .galb-set:focus-visible,
+.vid-lora button:focus-visible, .vid-pick-i:focus-visible, .th-sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Schmales Fenster: Seitenleiste nur mit Symbolen, Spalten untereinander */
+@media (max-width: 1000px) {
+  .sidebar { width: 52px; padding: 10px 4px; }
+  .sidebar button { font-size: 0; justify-content: center; padding: 10px 0; position: relative; gap: 0; }
+  .sidebar button i { font-size: 16px; }
+  .sidebar .badge { font-size: 10px; position: absolute; top: 2px; right: 2px; margin: 0; }
+  .nav-foot { display: none; }
+  main { left: 52px; }
+  .brand { width: auto; }
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .output { position: static; }
+}

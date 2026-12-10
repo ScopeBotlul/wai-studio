@@ -8,6 +8,11 @@ from .models import _scan, checkpoint_dirs, lora_dirs
 
 _KV = re.compile(r'\s*([\w][\w \-/\.]*?):\s*("(?:\\.|[^\\"])*"|[^,]*)(?:,|$)')
 _LORA = re.compile(r"<lora:([^:>]+)(?::([-0-9.]+))?(?::[^>]*)?>", re.I)
+_NUM = re.compile(r"-?\d+(\.\d+)?")
+# Schlüssel, die nach einem ungequoteten „Lora: a:0.8, b:0.6“ folgen können und nicht zur LoRA-Liste gehören
+_KNOWN = {"Steps", "Sampler", "Schedule type", "CFG scale", "Seed", "Size", "Model", "Model hash", "VAE", "VAE hash",
+          "Mode", "Denoising strength", "Clip skip", "Version", "Variation seed", "Variation seed strength",
+          "Lora hashes", "TI hashes", "Eta", "ENSD", "Hashes"}
 
 
 def _norm(s: str) -> str:
@@ -19,11 +24,17 @@ def split(text: str) -> tuple[str, str, dict]:
     lines = (text or "").strip().splitlines()
     kv: dict[str, str] = {}
     if lines and re.match(r"^\s*Steps:\s*\d", lines[-1]):
+        in_lora = False
         for m in _KV.finditer(lines.pop()):
-            v = m.group(2).strip()
-            if v.startswith('"') and v.endswith('"') and len(v) > 1:
+            k, v = m.group(1).strip(), m.group(2).strip()
+            quoted = v.startswith('"') and v.endswith('"') and len(v) > 1
+            if quoted:
                 v = v[1:-1].replace('\\"', '"').replace("\\n", "\n")
-            kv[m.group(1).strip()] = v
+            elif in_lora and _NUM.fullmatch(v) and k not in _KNOWN and not k.startswith(("Hires", "ADetailer")):
+                kv["Lora"] += f", {k}:{v}"  # weitere LoRA aus „Lora: a:0.8, b:0.6“ (ohne Anführungszeichen)
+                continue
+            in_lora = k == "Lora" and not quoted
+            kv[k] = v
     prompt, neg, in_neg = [], [], False
     for ln in lines:
         if ln.startswith("Negative prompt:"):
@@ -58,17 +69,20 @@ def _sampler(name: str, schedule: str, known: list[str]) -> tuple[str | None, st
 
 
 def _match(name: str, items: dict[str, tuple[Path, bool]]) -> str | None:
-    n = _norm(Path(name).stem if name.lower().endswith(".safetensors") else name)
+    rel = name.replace("\\", "/").strip()
+    if rel.lower().endswith(".safetensors"):
+        rel = rel[:-len(".safetensors")]
+    n = _norm(rel.rsplit("/", 1)[-1])  # „chars/miku_v2“ → Dateiname zählt
     if not n:
         return None
-    for key in items:
-        if _norm(Path(key).stem) == n:
-            return key
-    for key in items:  # z. B. „Name_v2“ vs. „Name“
-        k = _norm(Path(key).stem)
-        if len(n) >= 6 and (k.startswith(n) or n.startswith(k)) and len(k) >= 6:
-            return key
-    return None
+    exact = [key for key in items if _norm(Path(key).stem) == n]
+    if exact:  # bei mehreren gleichnamigen: der mit passendem Unterordner
+        return next((key for key in exact if _norm(key[:-len(Path(key).suffix)]) == _norm(rel)), exact[0])
+    if len(n) < 6:
+        return None
+    near = [(abs(len(k) - len(n)), key) for key in items  # z. B. „Name_v2“ vs. „Name“: der ähnlichste gewinnt
+            if len(k := _norm(Path(key).stem)) >= 6 and (k.startswith(n) or n.startswith(k))]
+    return min(near)[1] if near else None
 
 
 def to_params(text: str, samplers: list[str]) -> dict | None:
@@ -82,8 +96,9 @@ def to_params(text: str, samplers: list[str]) -> dict | None:
 
     def add_lora(name, w):
         hit = _match(name, lora_items)
-        if hit and hit not in seen:
-            seen.add(hit)
+        stem = hit and _norm(Path(hit).stem)
+        if hit and hit not in seen and stem not in seen:  # gleiche LoRA aus <lora:…> und „Lora:“ nur einmal
+            seen.update((hit, stem))
             loras.append({"name": hit, "weight": round(_num(w, float, 1.0), 2)})
         elif not hit and name not in missing:
             missing.append(name)

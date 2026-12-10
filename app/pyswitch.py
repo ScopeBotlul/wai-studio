@@ -207,9 +207,22 @@ def _work():
 SWITCH = ROOT / "_python_wechsel.bat"
 
 
+def _restart_cmd() -> str:
+    """Neustart wie bisher: mit Fenster (Server läuft unter dem App-Fenster) oder im Browser, gleicher Port."""
+    port = sys.argv[sys.argv.index("--port") + 1] if "--port" in sys.argv[:-1] else None
+    p = f" --port {port}" if port and port != "7860" else ""
+    if os.environ.get("WAI_HOST") == "1":
+        return f'start "" ".venv\\Scripts\\pythonw.exe" run.py --window{p}'
+    return f'start "WAI Studio" ".venv\\Scripts\\python.exe" run.py{p}'
+
+
 def _write_switch(base: str):
     """Tausch-Skript: wartet, bis keine Datei in .venv mehr benutzt wird (= WAI Studio beendet), tauscht die Ordner,
-    passt die Aktivierungs-Skripte an den neuen Ort an und startet WAI Studio."""
+    schreibt die Aktivierungs-Skripte für den neuen Ort neu und startet WAI Studio. .venv-old bleibt liegen, bis
+    WAI Studio mit der neuen Umgebung einmal richtig gestartet ist (dann löscht run.py sie)."""
+    # „venv“ ohne --upgrade auf den vorhandenen Ordner: behält die installierten Pakete, schreibt aber
+    # activate.bat & Co. neu (--upgrade lässt die Skripte unverändert, sie zeigten sonst noch auf .venv-new).
+    # pip.exe enthält den alten Pfad fest – daher pip neu einrichten (klappt auch ohne Internet aus dem Cache).
     SWITCH.write_text(f"""@echo off
 chcp 65001 >nul
 cd /d "%~dp0"
@@ -227,11 +240,11 @@ pause
 goto wait
 :moved
 move .venv-new .venv >nul || (echo Fehler beim Umbenennen - alter Stand wird wiederhergestellt. & move .venv-old .venv >nul & pause & exit /b 1)
-"{base}" -m venv --upgrade --without-pip .venv >nul 2>nul
+echo Passe die Umgebung an den neuen Ort an ...
+"{base}" -m venv --without-pip .venv >nul 2>nul
+".venv\\Scripts\\python.exe" -m pip install --force-reinstall --no-deps --disable-pip-version-check -q pip >nul 2>nul
 echo Python gewechselt. Starte WAI Studio ...
-start "" ".venv\\Scripts\\pythonw.exe" run.py --window
-echo Raeume die alte Umgebung auf ...
-rmdir /s /q .venv-old
+{_restart_cmd()}
 (goto) 2>nul & del "%~f0"
 """, encoding="utf-8")
 
@@ -249,8 +262,13 @@ def switch():
     if not (_state["ready"] and SWITCH.exists() and (NEW / "Scripts" / "python.exe").exists()):
         raise RuntimeError("Die neue Umgebung ist noch nicht fertig vorbereitet.")
     # cmd /c start … → der Zwischenprozess endet sofort, das Skript hängt danach an keinem WAI-Prozess mehr
-    subprocess.Popen(["cmd", "/c", "start", "WAI Python-Wechsel", "cmd", "/c", str(SWITCH)], cwd=ROOT,
-                     creationflags=NOWIN)
+    # BREAKAWAY: das Fenster hält den Server samt Unterprozessen in einem Job, der beim Beenden alles mitnimmt –
+    # das Skript muss daraus heraus. Erlaubt das ein fremder Job nicht, ohne versuchen.
+    cmd = ["cmd", "/c", "start", "WAI Python-Wechsel", "cmd", "/c", str(SWITCH)]
+    try:
+        subprocess.Popen(cmd, cwd=ROOT, creationflags=NOWIN | 0x01000000)  # CREATE_BREAKAWAY_FROM_JOB
+    except OSError:
+        subprocess.Popen(cmd, cwd=ROOT, creationflags=NOWIN)
 
     def quit_all():
         parent = os.environ.get("WAI_PARENT_PID")

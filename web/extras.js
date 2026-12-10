@@ -38,7 +38,7 @@ const TagAC = {
     document.body.appendChild(this.box);
     document.addEventListener('input', e => {
       const t = e.target;
-      if (this.mute || t.tagName !== 'TEXTAREA' || t.closest('[data-noac]')) return;
+      if (this.mute || t.tagName !== 'TEXTAREA' || TagTools.off(t)) return;  // nicht in Freitext (Video-Prompt, Notizen …)
       this.onInput(t);
     });
     document.addEventListener('keydown', e => this.onKey(e), true);
@@ -58,8 +58,23 @@ const TagAC = {
     }
     const raw = v.slice(i + 1, pos), text = raw.replace(/^\s+/, '');
     if (text.length < 2 || text.includes(':') || text.startsWith('<')) return null;
-    const rest = v.slice(pos).match(/^[^,\n|}\])]*/)[0];
+    // Rest des Wortes bis Komma/Klammer – aber vor „:1.2“ halt, sonst ginge die Gewichtung beim Übernehmen verloren
+    const rest = v.slice(pos).match(/^(?:\\[()]|[^,\n|}\]):\\])*/)[0];
     return { text, start: pos - text.length, end: pos + rest.length };
+  },
+  // Wort steht in einer Klammer/Gewichtung wie „(blue eyes:1.2)“ → an Ort und Stelle ersetzen, nicht verschieben
+  inGroup(ta, tk) {
+    const v = ta.value;
+    return /[([{|]\s*$/.test(v.slice(0, tk.start)) || /^\s*[:)\]}|]/.test(v.slice(tk.end));
+  },
+  // Tags, die schon im selben Prompt stehen (alle Felder des Panels) – ohne das Wort, das gerade getippt wird
+  present(ta, tk) {
+    const m = new Map();
+    TagTools.group(ta).forEach(o => TagTools.spans(o.value).forEach(s => {
+      if (o === ta && tk && s.start <= tk.end && s.end >= tk.start) return;
+      if (!PromptUI.repeatable(s.text)) m.set(PromptUI.norm(s.text), o);
+    }));
+    return m;
   },
   onInput(ta) {
     const tk = this.token(ta);
@@ -82,17 +97,21 @@ const TagAC = {
   destKey(it) {
     const ta = this.ta;
     if (!ta?.dataset.k) return null;
+    const tk = this.token(ta);
+    if (tk && this.inGroup(ta, tk)) return null;
     let k = { character: 'charakter', lora: 'charakter', copyright: 'charakter', artist: 'stil' }[it.cat] || PromptUI.classify(it.tag);
     if (k === 'sonstiges' || k === ta.dataset.k) return null;
     return ta.closest('.pgrid')?.querySelector(`textarea[data-k="${k}"]`) ? k : null;
   },
   render() {
     if (!this.items.length) return this.close();
+    const have = this.ta ? this.present(this.ta, this.token(this.ta)) : new Map();
     this.box.innerHTML = this.items.map((it, i) => {
-      const k = this.destKey(it);
-      return `<div class="ac-it ${i === this.idx ? 'on' : ''}" data-i="${i}" title="${esc(it.lora ? 'Trigger von ' + it.lora : it.tag)}">
+      const k = this.destKey(it), at = have.get(PromptUI.norm(it.tag));
+      const lab = at && TagTools.labelOf(at);
+      return `<div class="ac-it ${i === this.idx ? 'on' : ''}" data-i="${i}" title="${esc(it.lora ? 'Trigger von ' + it.lora : it.tag)}"${at ? ' style="opacity:.55"' : ''}>
         <span class="t">${esc(it.tag)}${it.alias ? `<span class="al"> ← ${esc(it.alias)}</span>` : ''}${it.de ? `<span class="de">${esc(it.de)}</span>` : ''}</span>
-        ${k ? `<span class="dest">→ ${esc(PromptUI.CATS.find(c => c.k === k).label)}</span>` : ''}
+        ${at ? `<span class="dest">✓ schon ${lab ? 'in ' + esc(lab) : 'im Prompt'}</span>` : k ? `<span class="dest">→ ${esc(PromptUI.CATS.find(c => c.k === k).label)}</span>` : ''}
         ${this.CAT[it.cat] ? `<span class="c c-${it.cat}">${this.CAT[it.cat]}</span>` : ''}
         <span class="n">${it.count ? fmtNum(it.count) : ''}</span></div>`;
     }).join('');
@@ -129,27 +148,34 @@ const TagAC = {
     const tag = it.cat === 'lora' ? it.tag : escapeTagParens(it.tag);
     const v = ta.value, after = v.slice(tk.end);
     const k = this.destKey(it);
-    this.mute = true;
+    let val, caret, dst = null, fired = false;
     if (k) {
       // Tag gehört in ein anderes Feld: dort anhängen, hier entfernen
-      ta.value = v.slice(0, tk.start).replace(/,\s*$/, tk.start ? ', ' : '') + after.replace(/^\s*,?\s*/, '');
-      ta.value = ta.value.replace(/^,\s*/, '');
-      const caret = Math.min(tk.start, ta.value.length);
-      ta.setSelectionRange(caret, caret);
-      const dst = ta.closest('.pgrid').querySelector(`textarea[data-k="${k}"]`);
-      dst.value = (dst.value.trim() ? dst.value.trim().replace(/,$/, '') + ', ' : '') + tag;
-      dst.dispatchEvent(new Event('input', { bubbles: true }));
-      const lab = dst.closest('.pfield');
-      lab.classList.remove('flash'); void lab.offsetWidth; lab.classList.add('flash');
+      val = (v.slice(0, tk.start).replace(/,\s*$/, tk.start ? ', ' : '') + after.replace(/^\s*,?\s*/, '')).replace(/^,\s*/, '');
+      caret = Math.min(tk.start, val.length);
+      dst = ta.closest('.pgrid').querySelector(`textarea[data-k="${k}"]`);
     } else {
-      const comma = /^\s*[,)\]}|]/.test(after) ? '' : ', ';
-      ta.value = v.slice(0, tk.start) + tag + comma + after.replace(/^\s+/, comma ? '' : '');
-      const caret = tk.start + tag.length + comma.length;
-      ta.setSelectionRange(caret, caret);
+      // vor „:1.2)“, „)“ usw. kein Komma einfügen – Gewichtung bleibt erhalten
+      const comma = /^\s*[,:)\]}|]/.test(after) ? '' : ', ';
+      val = v.slice(0, tk.start) + tag + comma + after.replace(/^\s+/, comma ? '' : '');
+      caret = tk.start + tag.length + comma.length;
     }
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
-    this.mute = false;
     ta.focus();
+    this.mute = true;
+    try {
+      // über execCommand, damit Strg+Z die Übernahme rückgängig machen kann
+      fired = PromptUI.replace(ta, val);
+      ta.setSelectionRange(caret, caret);
+      if (dst) {
+        dst.value = (dst.value.trim() ? dst.value.trim().replace(/,$/, '') + ', ' : '') + tag;
+        dst.dispatchEvent(new Event('input', { bubbles: true }));
+        const lab = dst.closest('.pfield');
+        lab.classList.remove('flash'); void lab.offsetWidth; lab.classList.add('flash');
+      }
+      if (!fired) ta.dispatchEvent(new Event('input', { bubbles: true }));
+    } finally { this.mute = false; }
+    // abgeschlossener Tag: steht er schon im Prompt, gleich wieder heraus (ein programmatisches input prüft das selbst)
+    if (fired && !dst) TagTools.settle(ta);
   },
 };
 
@@ -279,7 +305,8 @@ const CHARS = {
       PromptUI.write(id, { ...PromptUI.read(id), ...Object.fromEntries(CHAR_FIELDS.map(k => [k, fields[k] || ''])) });
     }
     const missing = [];
-    const have = new Set(PromptUI.split(PromptUI.get(id)).map(PromptUI.norm));
+    // im Bereich: dessen Tags, sonst der Hauptprompt
+    const have = new Set(PromptUI.split(inRegion ? g.regions[target.region]?.prompt || '' : PromptUI.get(id)).map(PromptUI.norm));
     (c.loras || []).forEach(l => {
       const m = local.find(x => x.name === l.name);
       if (!m) return missing.push(l.title || l.name);
@@ -288,9 +315,14 @@ const CHARS = {
         withLook: !!l.withLook, withBody: l.withBody, withOutfit: l.withOutfit, inserted: [], loading: false };
       const t = activationTags(lookFlags(e));
       e.trigger = t.trigger.map(escapeTagParens);
-      if (!inRegion) e.inserted = [...t.trigger, ...(e.withBody ? t.body : []), ...(e.withOutfit ? t.outfit : [])].map(escapeTagParens).filter(x => have.has(PromptUI.norm(x)));
+      const mine = [...t.trigger, ...(e.withBody || inRegion ? t.body : []), ...(e.withOutfit ? t.outfit : [])].map(escapeTagParens).filter(x => have.has(PromptUI.norm(x)));
+      // im Bereich eingesetzt: LoRA wirkt nur dort (wie beim Verteilen), ihre Tags gehören zum Bereich
+      if (inRegion) Object.assign(e, { region: target.region, regTags: mine, keepGlobal: false });
+      else e.inserted = mine;
       g.loras.push(e);
     });
+    if (inRegion && g.regOn) Regions.fixCount(id);
+    if (inRegion) Regions._chips[id] = null;
     renderLoraChips(id);
     if (!inRegion) {
       if (c.ip?.length) {
@@ -313,6 +345,7 @@ document.addEventListener('click', e => {
 
 // ============================================================ Bereiche (Regional Prompting)
 const Regions = {
+  _chips: {},
   COLORS: ['#ff6cab', '#4fc3f7', '#ffd54f', '#81c784'],
   PRESETS: {
     '2v': [[0, 0, .5, 1], [.5, 0, .5, 1]], '2h': [[0, 0, 1, .5], [0, .5, 1, .5]],
@@ -364,10 +397,17 @@ const Regions = {
     this.render(id);
   },
   preset(id, k) {
-    const g = GEN[id];
+    const g = GEN[id], n = this.PRESETS[k].length;
+    // Vorlage hat weniger Bereiche: Tags der überzähligen zurück in den Hauptprompt, ihre LoRAs wirken wieder überall
+    const drop = g.regions.length > n;
+    let back = 0;
+    for (let i = g.regions.length - 1; i >= n; i--) back += this.take(id, i);
     g.regions = this.PRESETS[k].map(([x, y, w, h], i) => ({ x, y, w, h, prompt: g.regions[i]?.prompt || '' }));
     g.regOn = true;
+    if (drop) { this.fixCount(id); this._chips[id] = null; }
+    if (back) toast('Überzählige Bereiche entfernt – ihre Tags stehen wieder im Hauptprompt.');
     this.render(id);
+    if (drop) promptChanged(id);
   },
   /* Figuren im Hauptprompt: je Charakter-LoRA eine Gruppe aus Trigger + Aussehen (alle Varianten),
      dazu Danbooru-Figuren ohne LoRA. Nur Tags, die tatsächlich im Hauptprompt stehen. */
@@ -558,13 +598,15 @@ const Regions = {
     $$(`#${id}-reg-list [data-del]`).forEach(b => b.onclick = () => this.removeRegion(id, +b.dataset.del));
     $$('.reg-box', st).forEach(box => box.onpointerdown = e => this.drag(id, e, box));
     g.loras.forEach(l => { if (l.region != null && l.region >= g.regions.length) l.region = null; });
-    if (this._chipsFor !== `${g.regOn}|${g.regions.length}`) { this._chipsFor = `${g.regOn}|${g.regions.length}`; renderLoraChips(id); }
+    // je Panel merken (t2i und i2i getrennt), sonst zeichnet das eine die LoRA-Chips des anderen nicht neu
+    const ck = `${g.regOn}|${g.regions.length}`;
+    if (this._chips[id] !== ck) { this._chips[id] = ck; renderLoraChips(id); }
   },
-  /* Bereich löschen: seine Tags gehen zurück in den Hauptprompt (nichts geht verloren),
-     LoRAs in diesem Bereich wirken wieder im ganzen Bild, die Nummern dahinter rücken auf. */
-  removeRegion(id, k) {
+  /* Bereich k herausnehmen (ohne Neuzeichnen): seine Tags gehen zurück in den Hauptprompt (nichts geht verloren),
+     LoRAs in diesem Bereich wirken wieder im ganzen Bild, die Nummern dahinter rücken auf. Gibt die Zahl der Tags zurück. */
+  take(id, k) {
     const g = GEN[id], N = PromptUI.norm, r = g.regions[k];
-    if (!r) return;
+    if (!r) return 0;
     const tags = PromptUI.split(r.prompt).filter(t => !/^1(girl|boy)$/.test(N(t)));
     g.regions.splice(k, 1);
     g.loras.forEach(l => {
@@ -574,13 +616,16 @@ const Regions = {
         l.regTags = null;
       } else if (l.region != null && l.region > k) l.region--;
     });
-    if (tags.length) {
-      PromptUI.addTags(id, tags, { triggers: g.loras.flatMap(l => l.trigger || []) });
-      toast(`Bereich ${k + 1} entfernt – seine Tags stehen wieder im Hauptprompt.`);
-    }
+    if (tags.length) PromptUI.addTags(id, tags, { triggers: g.loras.flatMap(l => l.trigger || []) });
+    return tags.length;
+  },
+  removeRegion(id, k) {
+    const g = GEN[id];
+    if (!g.regions[k]) return;
+    if (this.take(id, k)) toast(`Bereich ${k + 1} entfernt – seine Tags stehen wieder im Hauptprompt.`);
     if (!g.regions.length) g.regOn = false;
     if (g.regOn) this.fixCount(id);
-    this._chipsFor = null;
+    this._chips[id] = null;
     this.render(id);
     promptChanged(id);
   },
@@ -622,7 +667,7 @@ const Regions = {
     l.region = k;
     l.keepGlobal = k == null;
     if (g.regOn) this.fixCount(id);
-    this._chipsFor = null;
+    this._chips[id] = null;
     this.render(id);
     promptChanged(id);
   },
@@ -809,21 +854,23 @@ const DEU = {
   hint(ta) {
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
-      const grid = ta.closest('.pgrid') || ta;
-      let el = grid.nextElementSibling?.classList?.contains('de-hint') ? grid.nextElementSibling : null;
-      if (!el) { el = document.createElement('div'); el.className = 'de-hint'; grid.after(el); }
       const tags = PromptUI.split(ta.value);
       const need = tags.filter(t => !this.cache.has(t));
       if (need.length) {
         try { const r = await post('/api/translate/german', { tags: need }); need.forEach(t => this.cache.set(t, r[t] || null)); } catch { return; }
       }
+      // inzwischen anderes Feld aktiv → Ergebnis wäre veraltet (das neue Feld bekommt seinen eigenen Hinweis)
+      if (document.activeElement !== ta || !ta.isConnected) return;
+      const grid = ta.closest('.pgrid') || ta;
+      let el = grid.nextElementSibling?.classList?.contains('de-hint') ? grid.nextElementSibling : null;
+      if (!el) { el = document.createElement('div'); el.className = 'de-hint'; grid.after(el); }
       const parts = tags.map(t => this.cache.get(t)).filter(Boolean);
       el.textContent = parts.length ? '🇩🇪 ' + parts.join(' · ') : '';
       el.dataset.for = ta.id;
     }, 250);
   },
   init() {
-    const ok = t => t.tagName === 'TEXTAREA' && (t.dataset.k || t.id?.endsWith('-prompt')) && !t.closest('[data-noac]');
+    const ok = t => t.tagName === 'TEXTAREA' && (t.dataset.k || t.id?.endsWith('-prompt')) && !TagTools.off(t);  // nicht im Video-Prompt
     document.addEventListener('focusin', e => ok(e.target) && this.hint(e.target));
     document.addEventListener('input', e => ok(e.target) && document.activeElement === e.target && this.hint(e.target));
     document.addEventListener('click', e => {

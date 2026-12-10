@@ -80,8 +80,7 @@ def lora_dirs() -> list[Path]:
     return _dirs(LORA_DIR, "extra_lora_dirs")
 
 
-@lru_cache(maxsize=2048)
-def _header(path: str, mtime: float) -> tuple[list[str], dict]:
+def _header(path: str) -> tuple[list[str], dict]:
     with open(path, "rb") as f:
         n = struct.unpack("<Q", f.read(8))[0]
         if n > 200_000_000:
@@ -92,10 +91,41 @@ def _header(path: str, mtime: float) -> tuple[list[str], dict]:
 
 
 def header(path: Path) -> tuple[list[str], dict]:
+    """Voller Header (Schlüssel + __metadata__) – bewusst NICHT zwischengespeichert: die Metadaten enthalten
+    oft ss_tag_frequency, Vorschaubilder u. Ä. (MB pro Datei). Für Listen/Scans header_summary nutzen."""
     try:
-        return _header(str(path), path.stat().st_mtime)
+        return _header(str(path))
     except Exception:
         return [], {}
+
+
+# Schlüssel-Merkmale von LoRA/LyCORIS-Dateien (für den PC-Scan)
+LORA_KEY_MARKS = ("lora_", "lora.", ".lora_down", ".lora_up", "lora_a", "lora_b", "hada_", "lokr_", ".oft_", "loha")
+# kleine Metadaten-Felder, die für Architektur/Familie gebraucht werden
+_SMALL_META = ("ss_base_model_version", "ss_sd_model_name", "ss_base_model", "modelspec.title", "ss_output_name")
+
+
+@lru_cache(maxsize=4096)
+def _summary(path: str, mtime: float) -> dict:
+    keys, meta = _header(path)
+    low = [k.lower() for k in keys[:4000]]
+    return {
+        "n_keys": len(keys),
+        "lora_like": any(any(m in k for m in LORA_KEY_MARKS) for k in low),
+        "lora_arch": _lora_arch_of(keys, meta),
+        "ckpt_arch": _ckpt_arch_of(keys),
+        "vpred": "v_pred" in keys,
+        "meta": {k: str(meta[k])[:300] for k in _SMALL_META if k in meta},
+    }
+
+
+def header_summary(path: Path) -> dict:
+    """Kleine, zwischengespeicherte Auswertung des Headers (wenige hundert Byte pro Datei)."""
+    try:
+        return _summary(str(path), path.stat().st_mtime)
+    except Exception:
+        return {"n_keys": 0, "lora_like": False, "lora_arch": "unbekannt", "ckpt_arch": "unbekannt",
+                "vpred": False, "meta": {}}
 
 
 @lru_cache(maxsize=512)
@@ -137,9 +167,8 @@ def sha256_cached(path: Path) -> str:
 
 def checkpoint_info(path: Path) -> dict:
     """Familie (wai / noobai / andere), v-prediction und gespeicherter Datentyp – aus Name und Header."""
-    keys, meta = header(path)
     name = path.name.lower()
-    vpred = "v_pred" in keys or "noobai-xl-vpred" in name or "v-pred" in name or "vpred" in name
+    vpred = header_summary(path)["vpred"] or "noobai-xl-vpred" in name or "v-pred" in name or "vpred" in name
     fams = _families()
     fam = fams.get(str(path))
     if not fam:
@@ -180,7 +209,7 @@ def lora_family(path: Path, base_model: str | None, names: str = "") -> str:
         return "pony"
     if b.startswith("sdxl"):
         return "sdxl"
-    _, meta = header(path)
+    meta = header_summary(path)["meta"]
     src = " ".join(str(meta.get(k, "")) for k in ("ss_sd_model_name", "ss_base_model", "modelspec.title",
                                                    "ss_output_name")).lower()
     if "noob" in src:
@@ -216,7 +245,10 @@ def checkpoint_arch(path: Path) -> str:
             return "defekt"
     except OSError:
         return "defekt"
-    keys, _ = header(path)
+    return header_summary(path)["ckpt_arch"]
+
+
+def _ckpt_arch_of(keys: list[str]) -> str:
     if not keys:
         return "unbekannt"
     if any(k.startswith("conditioner.embedders.1.") for k in keys):
@@ -232,7 +264,10 @@ def lora_arch(path: Path) -> str:
             return "defekt"
     except OSError:
         return "defekt"
-    keys, meta = header(path)
+    return header_summary(path)["lora_arch"]
+
+
+def _lora_arch_of(keys: list[str], meta: dict) -> str:
     if not keys:
         return "unbekannt"
     base = str(meta.get("ss_base_model_version", "")).lower()

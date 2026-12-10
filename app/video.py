@@ -212,8 +212,61 @@ def cancel_download(mid: str):
         _dl[mid]["cancel"] = True
 
 
+def _fetch(repo: str, path: str, dest: Path, size: int, st: dict, base: int):
+    """Eine Datei direkt von Hugging Face laden: in <Ziel>.part, fortsetzbar (Range), Abbruch wirkt sofort."""
+    import requests
+    from huggingface_hub import hf_hub_url
+    from huggingface_hub.utils import build_hf_headers
+    part = dest.with_name(dest.name + ".part")
+    url = hf_hub_url(repo, path)
+    attempt = 0
+    while True:
+        done = part.stat().st_size if part.exists() else 0
+        if size and done >= size:
+            break
+        h = build_hf_headers()
+        if done:
+            h["Range"] = f"bytes={done}-"
+        try:
+            with requests.get(url, headers=h, stream=True, timeout=(20, 60), allow_redirects=True) as r:
+                if r.status_code == 416 and done:  # schon vollständig (Größe wird unten geprüft)
+                    break
+                r.raise_for_status()
+                mode = "ab" if r.status_code == 206 else "wb"   # 200: Server ignoriert Range → neu beginnen
+                if mode == "wb":
+                    done = 0
+                hist = [(time.time(), done)]
+                with open(part, mode) as fh:
+                    for chunk in r.iter_content(chunk_size=1 << 20):
+                        if st["cancel"]:
+                            raise InterruptedError
+                        fh.write(chunk)
+                        done += len(chunk)
+                        now = time.time()
+                        st["done"] = base + done
+                        hist = [x for x in hist if now - x[0] < 8] + [(now, done)]
+                        if now > hist[0][0]:
+                            st["speed"] = max(0, (done - hist[0][1]) / (now - hist[0][0]))
+            if not size or done >= size:
+                break
+            raise requests.ConnectionError("Verbindung unterbrochen")
+        except requests.RequestException as e:
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            attempt += 1
+            if code in (401, 403, 404) or attempt >= 8:
+                raise RuntimeError(f"Download von {Path(path).name} fehlgeschlagen: {e}") from e
+            st["speed"] = 0
+            for _ in range(min(30, 2 * attempt)):  # kurz warten, Abbruch weiter möglich
+                if st["cancel"]:
+                    raise InterruptedError
+                time.sleep(1)
+    if size and part.stat().st_size != size:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(f"{Path(path).name}: Datei unvollständig – bitte erneut starten.")
+    part.replace(dest)
+
+
 def _download(mid: str):
-    from huggingface_hub import hf_hub_download
     st = _dl[mid]
     try:
         files = [(s, _resolve(f)) for s, f in _all_files(mid)]
@@ -228,44 +281,35 @@ def _download(mid: str):
             dest.parent.mkdir(parents=True, exist_ok=True)
             st["file"] = Path(f[1]).name
             size = _size(f[0], f[1])
-            tmp_dir = VIDEO_DIR / ".tmp" / s["dir"]
-            # Fortschritt: Größe der halbfertigen Datei im Cache-Ordner beobachten
-            stop = {"v": False}
-
-            def watch(base=done_before, d=tmp_dir):
-                hist = []  # (Zeit, Bytes) der letzten ~8 s – die Datei wächst in Schüben
-                while not stop["v"]:
-                    cur = sum(p.stat().st_size for p in d.rglob("*") if p.is_file()) if d.exists() else 0
-                    now = time.time()
-                    st["done"] = base + cur
-                    hist = [h for h in hist if now - h[0] < 8] + [(now, cur)]
-                    if len(hist) > 1 and now > hist[0][0]:
-                        st["speed"] = max(0, (cur - hist[0][1]) / (now - hist[0][0]))
-                    time.sleep(1)
-            w = threading.Thread(target=watch, daemon=True)
-            w.start()
-            try:
-                p = hf_hub_download(f[0], f[1], local_dir=str(tmp_dir))
-            finally:
-                stop["v"] = True
-            Path(p).replace(dest)
+            _fetch(f[0], f[1], dest, size, st, done_before)
             done_before += size
             st["done"] = done_before
         st.update(status="fertig", speed=0, file="")
         import shutil
-        shutil.rmtree(VIDEO_DIR / ".tmp", ignore_errors=True)
-    except InterruptedError:
+        shutil.rmtree(VIDEO_DIR / ".tmp", ignore_errors=True)  # Reste älterer Versionen (hf_hub_download)
+    except InterruptedError:  # .part bleibt liegen – erneut starten setzt fort
         st.update(status="abgebrochen", speed=0)
     except Exception as e:  # noqa: BLE001
         st.update(status="fehler", error=str(e), speed=0)
 
 
+def is_busy() -> bool:
+    """Läuft gerade ein Video-Auftrag (Modell in Benutzung)?"""
+    return _busy["job"] is not None
+
+
 def delete(mid: str):
     import shutil
+    if is_busy():
+        raise RuntimeError("Gerade läuft ein Video-Auftrag – bitte warten oder abbrechen und dann löschen.")
+    if _dl.get(mid, {}).get("status") in ("lädt", "startet"):
+        raise RuntimeError("Das Modell wird gerade heruntergeladen – erst den Download abbrechen.")
     unload()
     shutil.rmtree(VIDEO_DIR / MODELS[mid]["dir"], ignore_errors=True)
-    if not any(installed(m) for m in MODELS):  # gemeinsamer Text-Encoder wird nicht mehr gebraucht
+    if not any(installed(m) for m in MODELS) and not any(d.get("status") in ("lädt", "startet") for d in _dl.values()):
+        # gemeinsamer Text-Encoder wird nicht mehr gebraucht
         shutil.rmtree(VIDEO_DIR / COMMON["dir"], ignore_errors=True)
+        shutil.rmtree(EMB_DIR, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- Video-LoRAs
@@ -354,10 +398,18 @@ _emb_cache: dict = {}
 
 
 _lowmem = {"on": False}  # sparsamer Modus (blockweise Auslagerung) für das geladene Modell aktiv?
+_busy: dict = {"job": None}  # ID des laufenden Video-Auftrags
+EMB_DIR = VIDEO_DIR / ".prompt_cache"  # kodierte Prompts (je ~4–8 MB) – spart den 11-GB-Text-Encoder bei Wiederholungen
+EMB_MAX = 24
 
 
 class _Cancelled(Exception):
     pass
+
+
+def _check(job: dict):
+    if job["cancel"]:
+        raise _Cancelled()
 
 
 def unload():
@@ -440,12 +492,66 @@ def _memory_error() -> RuntimeError:
                         "(Windows: „Erweiterte Systemeinstellungen“ → Leistung → Virtueller Arbeitsspeicher).")
 
 
+def _cuda_oom(e: BaseException) -> bool:
+    try:
+        import torch
+        if isinstance(e, getattr(torch, "OutOfMemoryError", torch.cuda.OutOfMemoryError)):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return "CUDA out of memory" in str(e)
+
+
+def _vram_error() -> RuntimeError:
+    return RuntimeError("Grafikspeicher voll. Ein kürzeres Video oder Standard-Qualität (480p) wählen und andere Programme "
+                        "schließen, die die Grafikkarte nutzen (z. B. ComfyUI, Spiele, Browser mit Videos).")
+
+
+def _emb_file(prompt: str, negative: str | None) -> Path:
+    import hashlib
+    h = hashlib.sha1(json.dumps([COMMON["dir"], prompt, negative], ensure_ascii=False).encode("utf-8")).hexdigest()
+    return EMB_DIR / f"{h[:24]}.pt"
+
+
+def _emb_load(prompt: str, negative: str | None):
+    f = _emb_file(prompt, negative)
+    if not f.exists():
+        return None
+    try:
+        import torch
+        d = torch.load(str(f), map_location="cpu", weights_only=True)
+        f.touch()  # zuletzt benutzt → wird beim Aufräumen zuletzt gelöscht
+        return d["pe"], d.get("ne")
+    except Exception:  # noqa: BLE001 – kaputte Datei: neu berechnen
+        f.unlink(missing_ok=True)
+        return None
+
+
+def _emb_store(prompt: str, negative: str | None, pe, ne):
+    try:
+        import torch
+        EMB_DIR.mkdir(parents=True, exist_ok=True)
+        f = _emb_file(prompt, negative)
+        tmp = f.with_suffix(".tmp")
+        torch.save({"pe": pe.contiguous(), **({"ne": ne.contiguous()} if ne is not None else {})}, str(tmp))
+        tmp.replace(f)
+        old = sorted(EMB_DIR.glob("*.pt"), key=lambda p: p.stat().st_mtime, reverse=True)[EMB_MAX:]
+        for p in old:
+            p.unlink(missing_ok=True)
+    except Exception as e:  # noqa: BLE001 – Cache ist optional
+        print("[Video] Prompt-Cache nicht gespeichert:", e)
+
+
 def _encode(mid: str, prompt: str, negative: str, cfg: bool, job: dict):
     """Prompt mit UMT5 auf der GPU kodieren, Encoder danach sofort wieder freigeben (Ergebnis wird gemerkt).
     Läuft vor dem Laden der großen Transformer; sind die schon geladen und ist der Speicher knapp, werden sie kurz entladen."""
     key = (prompt, negative if cfg else None)
     if key in _emb_cache:
         return _emb_cache[key]
+    hit = _emb_load(*key)
+    if hit is not None and (hit[1] is not None or not cfg):
+        _emb_cache[key] = hit
+        return hit
     import types
 
     import torch
@@ -463,18 +569,25 @@ def _encode(mid: str, prompt: str, negative: str, cfg: bool, job: dict):
     job["message"] = "Verarbeite Prompt (Text-Encoder) …"
     c = VIDEO_DIR / COMMON["dir"]
     tok = AutoTokenizer.from_pretrained(str(c / "tokenizer"))
+    oom = (OSError, MemoryError, getattr(torch, "OutOfMemoryError", torch.cuda.OutOfMemoryError))
     try:
         te = UMT5EncoderModel.from_pretrained(str(c / "text_encoder"), torch_dtype=torch.bfloat16, device_map="cuda")
-    except (OSError, MemoryError) as e:
-        if not _out_of_memory(e):
+    except oom as e:
+        if not (_out_of_memory(e) or _cuda_oom(e)):
             raise
+        gc.collect()
+        torch.cuda.empty_cache()
         if _pipe is None:
-            raise _memory_error() from e
+            raise (_vram_error() if _cuda_oom(e) else _memory_error()) from e
         make_room()  # zweiter Versuch ohne Video-Modell im Speicher
         gc.collect()
         try:
             te = UMT5EncoderModel.from_pretrained(str(c / "text_encoder"), torch_dtype=torch.bfloat16, device_map="cuda")
-        except (OSError, MemoryError) as e2:
+        except oom as e2:
+            gc.collect()
+            torch.cuda.empty_cache()
+            if _cuda_oom(e2):
+                raise _vram_error() from e2
             if _out_of_memory(e2):
                 raise _memory_error() from e2
             raise
@@ -493,6 +606,7 @@ def _encode(mid: str, prompt: str, negative: str, cfg: bool, job: dict):
     if len(_emb_cache) > 8:
         _emb_cache.clear()
     _emb_cache[key] = (pe, ne)
+    _emb_store(*key, pe, ne)
     return pe, ne
 
 
@@ -517,8 +631,12 @@ def _apply_loras(mid: str, fast: bool, loras: list[dict], job: dict):
             want_hi.append((safe + "_hi", VIDEO_LORA_DIR / hi, w))
         if lo and spec["two_experts"]:
             want_lo.append((safe + "_lo", VIDEO_LORA_DIR / lo, w))
+    # Nicht mehr gewählte eigene LoRAs ganz entfernen (sonst sammeln sie sich im Speicher an); Lightning bleibt
+    wanted = {n for n, _, _ in want_hi + want_lo}
+    _drop_adapters(pipe, [n for n in _loras_loaded if n not in wanted and not n.startswith("lightning")])
     for name, path, _ in want_hi + want_lo:
         if name not in _loras_loaded:
+            _check(job)
             job["message"] = f"Lade LoRA {path.name} …"
             try:
                 from safetensors.torch import load_file
@@ -528,7 +646,12 @@ def _apply_loras(mid: str, fast: bool, loras: list[dict], job: dict):
                           if not any(x in k for x in ("image_embedder", "add_k_proj", "add_v_proj", "img_emb", "k_img", "v_img"))}
                 pipe.load_lora_weights(sd, adapter_name=name, load_into_transformer_2=name.endswith("_lo"))
             except Exception as e:  # noqa: BLE001
+                _drop_adapters(pipe, [name], loaded=False)  # halb geladene Reste weg, sonst scheitert der nächste Versuch
+                if _out_of_memory(e) or _cuda_oom(e):
+                    raise
                 raise RuntimeError(f"Video-LoRA „{path.name}“ ließ sich nicht laden (passt sie zu {spec['name']}?): {e}") from e
+            finally:
+                sd = None
             _loras_loaded[name] = str(path)
 
     def setad(model, want):
@@ -547,8 +670,36 @@ def _apply_loras(mid: str, fast: bool, loras: list[dict], job: dict):
     setad(getattr(pipe, "transformer_2", None), want_lo)
 
 
+def _drop_adapters(pipe, names: list[str], loaded: bool = True):
+    """Adapter aus dem passenden Experten löschen (…_lo steckt in transformer_2, alles andere in transformer)."""
+    for name in names:
+        model = getattr(pipe, "transformer_2", None) if name.endswith("_lo") else pipe.transformer
+        try:
+            if model is not None and name in (getattr(model, "peft_config", None) or {}):
+                model.delete_adapters(name)
+        except Exception as e:  # noqa: BLE001
+            if loaded:
+                print(f"[Video] LoRA-Adapter {name} ließ sich nicht entfernen:", e)
+                continue  # bleibt geladen (nur deaktiviert)
+        _loras_loaded.pop(name, None)
+    if names:
+        gc.collect()
+
+
+_others_cache: dict = {"t": 0.0, "v": []}
+
+
 def _gpu_others() -> list[tuple[str, float]]:
-    """Andere Programme, die Grafikspeicher belegen (Windows-Leistungsindikatoren), größte zuerst."""
+    """Andere Programme, die Grafikspeicher belegen (Windows-Leistungsindikatoren), größte zuerst.
+    Die Abfrage dauert bis zu 30 s – das Ergebnis gilt deshalb 60 s."""
+    if time.time() - _others_cache["t"] < 60:
+        return _others_cache["v"]
+    v = _gpu_others_query()
+    _others_cache.update(t=time.time(), v=v)
+    return v
+
+
+def _gpu_others_query() -> list[tuple[str, float]]:
     import os
     import subprocess
     if os.name != "nt":
@@ -591,10 +742,15 @@ def _fit_memory(pipe, spec: dict, w: int, h: int, frames: int, forwards: int, jo
     # gemessen (RTX 4080, 14B): 2 s / 480p → ~3,9 GB, 5 s → ~9 GB Zwischenspeicher inkl. Verschnitt
     act = tokens * c.num_attention_heads * c.attention_head_dim * 2 * 28 / 1e9
     free_torch, total = torch.cuda.mem_get_info()
-    others = _gpu_others()
-    # Unter Windows zählt mem_get_info den Speicher anderer Programme (Discord, Desktop, Browser …) nur teilweise mit
+    spare = torch.cuda.memory_reserved() - torch.cuda.memory_allocated()
+    weights = 0.0 if _lowmem["on"] else \
+        max(sum(t.numel() * t.element_size() for t in list(m.parameters()) + list(m.buffers())) for m in models) / 1e9
+    # Unter Windows zählt mem_get_info den Speicher anderer Programme (Discord, Desktop, Browser …) nur teilweise mit –
+    # die langsame genaue Abfrage nur, wenn es nicht eindeutig reicht
+    crit = act + 1.5 if (_lowmem["on"] or forwards <= 8) else weights + act + 0.5  # Schnellmodus → immer sparsam
+    others = _gpu_others() if (free_torch + spare) / 1e9 < crit + 3 else []
     free = min(free_torch, total - sum(g for _, g in others) * 1e9 - 0.3e9)
-    free = (free + torch.cuda.memory_reserved() - torch.cuda.memory_allocated()) / 1e9
+    free = (free + spare) / 1e9
     hogs = ", ".join(f"{n} {g:.1f} GB" for n, g in others[:4])
     if act + 1.5 > free:  # reicht selbst im sparsamen Modus nicht → Windows lagert aus, es wird sehr langsam
         msg = (f"Sehr wenig Grafikspeicher frei ({free:.1f} GB, gebraucht ca. {act + 1.5:.1f} GB) – das Video wird sehr langsam."
@@ -603,7 +759,6 @@ def _fit_memory(pipe, spec: dict, w: int, h: int, frames: int, forwards: int, jo
         job["warning"] = msg
     if _lowmem["on"]:
         return
-    weights = max(sum(t.numel() * t.element_size() for t in list(m.parameters()) + list(m.buffers())) for m in models) / 1e9
     need = weights + act + 0.5
     print(f"[Video] Grafikspeicher: frei {free:.1f} GB, gebraucht ca. {need:.1f} GB (Modell {weights:.1f} + Rechnen {act:.1f})"
           + (f"; andere Programme: {hogs}" if hogs else ""))
@@ -685,65 +840,92 @@ def run(engine, job: dict, p: dict):
     neg = p.get("negative") or ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，"
                                 "JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，"
                                 "手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走")
-    pe, ne = _encode(mid, p.get("prompt", ""), neg, cfg_scale > 1, job)  # vor dem großen Modell (Speicher)
+    _busy["job"] = job.get("id") or "?"
+    pipe = kw = out = pe = ne = None
     try:
+        _check(job)
+        pe, ne = _encode(mid, p.get("prompt", ""), neg, cfg_scale > 1, job)  # vor dem großen Modell (Speicher)
+        _check(job)
         pipe = _load(mid, job)
-    except (OSError, MemoryError) as e:
-        if _out_of_memory(e):
-            unload()
+        _check(job)
+        _apply_loras(mid, fast, p.get("loras") or [], job)
+        _check(job)
+        pipe.scheduler = pipe.scheduler.__class__.from_config(pipe.scheduler.config, flow_shift=float(spec["shift"]))
+        pipe.vae.enable_tiling() if hasattr(pipe.vae, "enable_tiling") else None
+
+        _fit_memory(pipe, spec, w, h, frames, steps * (2 if cfg_scale > 1 else 1), job)
+        _check(job)
+        t0 = time.time()
+
+        def cb(pipe_, i, t, kw):
+            job["step"] = i + 1
+            el = time.time() - t0
+            left = steps - (i + 1)
+            if left:  # Restzeit aus dem Schnitt der bisherigen Schritte (+ Zusammensetzen am Ende, ca. 1 Schritt)
+                rest = el / (i + 1) * (left + 1)
+                eta = f" · noch ca. {rest / 60:.0f} Min." if rest >= 90 else f" · noch ca. {max(5, round(rest / 5) * 5):.0f} s"
+            else:
+                eta = " · setze Video zusammen …"
+            job["message"] = f"Video: Schritt {i + 1}/{steps} · {el:.0f} s{eta}" + (" · sparsamer Modus" if _lowmem["on"] else "")
+            if job["cancel"]:
+                pipe_._interrupt = True
+            return kw
+        job["message"] = f"Erzeuge Video ({w}×{h}, {frames} Bilder) …"
+        # Embeddings liegen im Cache auf der CPU – die Pipeline erwartet sie auf der Grafikkarte
+        kw = dict(image=img, prompt_embeds=pe.to("cuda"), negative_prompt_embeds=ne.to("cuda") if ne is not None else None,
+                  height=h, width=w, num_frames=frames, num_inference_steps=steps, guidance_scale=cfg_scale,
+                  generator=torch.Generator("cpu").manual_seed(seed), callback_on_step_end=cb, output_type="pil")
+        if spec["two_experts"]:
+            kw["guidance_scale_2"] = cfg_scale
+        hooks = _cancel_hooks(pipe, job)
+        try:
+            out = pipe(**kw)
+        finally:
+            for hk in hooks:
+                hk.remove()
+        _check(job)  # per Callback unterbrochen
+        frames_out = out.frames[0]
+        out = kw = None
+        job["message"] = "Speichere Video …"
+        res = save(frames_out, spec["fps"], dict(p, image=None, seed=seed, width=w, height=h, frames=len(frames_out),
+                                                   model=mid, steps=steps, cfg=cfg_scale, fast=fast),
+                   gif=bool(p.get("gif")))
+        res["seconds"] = round(time.time() - t0)
+        job["videos"] = [res]
+        job["images"] = [{"url": res["thumb"], "seed": seed, "width": w, "height": h}]
+    except _Cancelled:
+        pipe = kw = out = None
+        _cleanup()
+    except Exception as e:
+        import traceback
+        ram, vram = _out_of_memory(e), _cuda_oom(e)
+        traceback.clear_frames(e.__traceback__)  # Zwischenergebnisse in der Fehlerspur freigeben (Grafikspeicher)
+        pipe = kw = out = None
+        _cleanup(full=ram)  # Arbeitsspeicher voll → Video-Modell ganz entladen
+        if vram:
+            raise _vram_error() from e
+        if ram:
             raise _memory_error() from e
         raise
-    _apply_loras(mid, fast, p.get("loras") or [], job)
-    pipe.scheduler = pipe.scheduler.__class__.from_config(pipe.scheduler.config, flow_shift=float(spec["shift"]))
-    pipe.vae.enable_tiling() if hasattr(pipe.vae, "enable_tiling") else None
-
-    _fit_memory(pipe, spec, w, h, frames, steps * (2 if cfg_scale > 1 else 1), job)
-    t0 = time.time()
-
-    def cb(pipe_, i, t, kw):
-        job["step"] = i + 1
-        el = time.time() - t0
-        left = steps - (i + 1)
-        if left:  # Restzeit aus dem Schnitt der bisherigen Schritte (+ Zusammensetzen am Ende, ca. 1 Schritt)
-            rest = el / (i + 1) * (left + 1)
-            eta = f" · noch ca. {rest / 60:.0f} Min." if rest >= 90 else f" · noch ca. {max(5, round(rest / 5) * 5):.0f} s"
-        else:
-            eta = " · setze Video zusammen …"
-        job["message"] = f"Video: Schritt {i + 1}/{steps} · {el:.0f} s{eta}" + (" · sparsamer Modus" if _lowmem["on"] else "")
-        if job["cancel"]:
-            pipe_._interrupt = True
-        return kw
-    job["message"] = f"Erzeuge Video ({w}×{h}, {frames} Bilder) …"
-    # Embeddings liegen im Cache auf der CPU – die Pipeline erwartet sie auf der Grafikkarte
-    pe = pe.to("cuda")
-    ne = ne.to("cuda") if ne is not None else None
-    kw = dict(image=img, prompt_embeds=pe, negative_prompt_embeds=ne, height=h, width=w, num_frames=frames,
-              num_inference_steps=steps, guidance_scale=cfg_scale, generator=torch.Generator("cpu").manual_seed(seed),
-              callback_on_step_end=cb, output_type="pil")
-    if spec["two_experts"]:
-        kw["guidance_scale_2"] = cfg_scale
-    hooks = _cancel_hooks(pipe, job)
-    try:
-        out = pipe(**kw)
-    except _Cancelled:
-        out = None
     finally:
-        for hk in hooks:
-            hk.remove()
-    if out is None or job["cancel"]:
-        if not _lowmem["on"]:
-            pipe.maybe_free_model_hooks()  # Experten nach dem Abbruch von der Grafikkarte nehmen
-        gc.collect()
+        _busy["job"] = None
+
+
+def _cleanup(full: bool = False):
+    """Nach Abbruch/Fehler: Experten von der Grafikkarte nehmen, ggf. alles entladen, Speicher freigeben."""
+    if _pipe is not None and not _lowmem["on"]:
+        try:
+            _pipe.maybe_free_model_hooks()
+        except Exception:  # noqa: BLE001
+            pass
+    if full:
+        unload()
+    gc.collect()
+    try:
+        import torch
         torch.cuda.empty_cache()
-        return
-    frames_out = out.frames[0]
-    job["message"] = "Speichere Video …"
-    res = save(frames_out, spec["fps"], dict(p, image=None, seed=seed, width=w, height=h, frames=len(frames_out),
-                                               model=mid, steps=steps, cfg=cfg_scale, fast=fast),
-               gif=bool(p.get("gif")))
-    res["seconds"] = round(time.time() - t0)
-    job["videos"] = [res]
-    job["images"] = [{"url": res["thumb"], "seed": seed, "width": w, "height": h}]
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def save(frames: list, fps: int, meta: dict, gif: bool = False) -> dict:
@@ -756,8 +938,15 @@ def save(frames: list, fps: int, meta: dict, gif: bool = False) -> dict:
     mp4 = stem.with_suffix(".mp4")
     wr = imageio.get_writer(str(mp4), fps=fps, codec="libx264", quality=8, macro_block_size=16,
                             pixelformat="yuv420p", ffmpeg_params=["-movflags", "+faststart"])
-    for f in frames:
-        wr.append_data(np.asarray(f.convert("RGB")))
+    try:
+        for f in frames:
+            wr.append_data(np.asarray(f.convert("RGB")))
+    except BaseException:
+        try:
+            wr.close()
+        finally:
+            mp4.unlink(missing_ok=True)  # halbfertige Datei nicht in der Liste zeigen
+        raise
     wr.close()
     thumb = stem.with_suffix(".jpg")
     frames[0].convert("RGB").save(thumb, quality=88)

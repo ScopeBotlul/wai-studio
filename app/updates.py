@@ -1,6 +1,7 @@
 """Update-Center: WAI-Checkpoint-Versionen, Python-Pakete und Programm-Version."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import threading
@@ -106,21 +107,28 @@ def pip_upgrade(pkg: str) -> bool:
         return False
     _pip_state.update(running=True, log="", package=pkg)
 
-    def run():
-        try:
-            proc = subprocess.Popen([sys.executable, "-m", "pip", "install", "-U", pkg],
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            for line in proc.stdout:
-                _pip_state["log"] += line
-            proc.wait()
-            _pip_state["log"] += ("\n✔ Fertig – bitte Programm neu starten." if proc.returncode == 0
-                                  else f"\n✘ pip beendet mit Code {proc.returncode}")
-        finally:
-            _pip_state["running"] = False
-
-    threading.Thread(target=run, daemon=True).start()
+    threading.Thread(target=_pip_run, args=(["install", "-U", pkg],), daemon=True).start()
     return True
+
+
+def _pip_run(args: list[str]):
+    """pip im Hintergrund, Ausgabe ins Protokoll. UTF-8 statt Windows-Codepage: sonst bricht das Mitlesen bei
+    einem Sonderzeichen ab, und pip hängt, weil niemand mehr seine Ausgabe abholt."""
+    try:
+        proc = subprocess.Popen([sys.executable, "-m", "pip", *args, "--progress-bar", "off"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for line in proc.stdout:
+            _pip_state["log"] += line
+        proc.wait()
+        _pip_state["log"] += ("\n✔ Fertig – bitte Programm neu starten." if proc.returncode == 0
+                              else f"\n✘ pip beendet mit Code {proc.returncode}")
+    except Exception as e:  # noqa: BLE001
+        print("pip ließ sich nicht starten:", e)
+        _pip_state["log"] += f"\n✘ {e}"
+    finally:
+        _pip_state["running"] = False
 
 
 def _requirements() -> list[tuple[str, str | None]]:
@@ -181,22 +189,7 @@ def pip_requirements() -> bool:
     req = Path(__file__).resolve().parent.parent / "requirements.txt"
     _pip_state.update(running=True, log="", package="requirements")
 
-    def run():
-        try:
-            proc = subprocess.Popen([sys.executable, "-m", "pip", "install", "-r", str(req)],
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            for line in proc.stdout:
-                _pip_state["log"] += line
-            proc.wait()
-            _pip_state["log"] += ("\n✔ Fertig – bitte Programm neu starten." if proc.returncode == 0
-                                  else f"\n✘ pip beendet mit Code {proc.returncode}")
-        except Exception as e:  # noqa: BLE001
-            _pip_state["log"] += f"\n✘ {e}"
-        finally:
-            _pip_state["running"] = False
-
-    threading.Thread(target=run, daemon=True).start()
+    threading.Thread(target=_pip_run, args=(["install", "-r", str(req)],), daemon=True).start()
     return True
 
 

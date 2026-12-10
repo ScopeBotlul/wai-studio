@@ -32,15 +32,56 @@ const PromptUI = (() => {
   ];
 
   // ------------------------------------------------------------ Tags
-  function split(text) {
-    const out = []; let depth = 0, cur = '';
-    for (const ch of String(text || '')) {
-      if (ch === '(' ) depth++;
-      if (ch === ')') depth = Math.max(0, depth - 1);
-      if ((ch === ',' || ch === '\n') && depth === 0) { out.push(cur); cur = ''; } else cur += ch;
+  /* Tags mit Position: [{text, start, end}]. Komma/Zeilenumbruch trennt nur außerhalb von Klammern; escapte
+     Klammern „\(“ zählen nicht. Bleibt eine „(“ offen (Smiley „>:(“, halb getippt), gilt sie als normales Zeichen –
+     sonst würde sie den ganzen Rest des Prompts verschlucken. */
+  const EMPTY = /[ \t]*(,|\n|$)/y;
+  function spans(text) {
+    const v = String(text || ''), lit = new Set();
+    for (;;) {
+      const out = [], open = []; let s = 0;
+      for (let i = 0; i <= v.length; i++) {
+        const ch = v[i];
+        if (!lit.has(i) && v[i - 1] !== '\\') {
+          // „(“ direkt vor Komma/Ende öffnet keine Gruppe (Smiley wie „:(“)
+          if (ch === '(' && !(EMPTY.lastIndex = i + 1, EMPTY.test(v))) open.push(i);
+          else if (ch === ')' && open.length) open.pop();
+        }
+        if (i === v.length || ((ch === ',' || ch === '\n') && !open.length)) {
+          const raw = v.slice(s, i), lead = raw.length - raw.trimStart().length, t = raw.trim();
+          if (t) out.push({ text: t, start: s + lead, end: s + lead + t.length });
+          s = i + 1;
+        }
+      }
+      if (!open.length) return out;
+      lit.add(open[0]);  // äußerste offene Klammer als Zeichen werten und neu trennen
     }
-    out.push(cur);
-    return out.map(t => t.trim().replace(/\s+/g, ' ')).filter(Boolean);
+  }
+  const split = text => spans(text).map(t => t.text.replace(/\s+/g, ' '));
+
+  /* Text in einem Feld ersetzen. Hat das Feld den Fokus, über execCommand – dann bleibt Strg+Z (nativ) erhalten.
+     true = es wurde ein (echtes) input-Ereignis ausgelöst; false = Wert direkt gesetzt, kein Ereignis. */
+  let editing = false;
+  function edit(ta, a, b, text, native = true) {
+    const want = ta.value.slice(0, a) + text + ta.value.slice(b);
+    if (want === ta.value) return false;
+    if (native && !editing && document.activeElement === ta && typeof document.execCommand === 'function') {
+      editing = true;
+      let ok = false;
+      try { ta.setSelectionRange(a, b); ok = document.execCommand(text ? 'insertText' : 'delete', false, text); } catch { ok = false; } finally { editing = false; }
+      if (ok) { if (ta.value !== want) ta.value = want; return true; }
+    }
+    ta.value = want;
+    return false;
+  }
+  /* Ganzen Wert ersetzen – nur der geänderte Abschnitt wird ausgetauscht (kleiner Rückgängig-Schritt). */
+  function replace(ta, value, native = true) {
+    const v = ta.value;
+    if (v === value) return false;
+    let p = 0, q = 0;
+    while (p < v.length && p < value.length && v[p] === value[p]) p++;
+    while (q < v.length - p && q < value.length - p && v[v.length - 1 - q] === value[value.length - 1 - q]) q++;
+    return edit(ta, p, v.length - q, value.slice(p, value.length - q), native);
   }
   // Vergleichsform eines Tags: ohne Gewichtung/Klammern, "_" = Leerzeichen → "(blue eyes:1.2)" == "((blue_eyes))"
   const norm = t => {
@@ -100,11 +141,14 @@ const PromptUI = (() => {
     const w = Math.round(e.contentRect.width);  // 0 = gerade unsichtbar geworden → beim Wiedererscheinen neu messen
     if (e.target._w !== w) { e.target._w = w; if (w) autoGrow(e.target); }
   }));
+  const observed = new Set();
   function bindFields(id, onChange) {
+    // Felder, die inzwischen ersetzt wurden (Comic-Panel gewechselt, Dialog zu), nicht weiter beobachten
+    observed.forEach(ta => { if (!ta.isConnected) { growObs.unobserve(ta); observed.delete(ta); } });
     $$(`#${id}-pgrid textarea`).forEach(ta => {
       ta.addEventListener('input', () => { autoGrow(ta); onChange && onChange(); });
       autoGrow(ta);
-      if (growObs) growObs.observe(ta);
+      if (growObs && !observed.has(ta)) { growObs.observe(ta); observed.add(ta); }
     });
   }
   function read(id) {
@@ -197,7 +241,7 @@ const PromptUI = (() => {
 
   // Figuren, die das Modell schon über ihren Danbooru-Tag kennt (z. B. "frieren")
   const knownChars = text => split(text || '').filter(t => CHARS.has(norm(t)));
-  return { CATS, KEYS, split, norm, repeatable, classify, sort, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
+  return { CATS, KEYS, spans, split, edit, replace, norm, repeatable, classify, sort, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
     get, setText, setMode, mode, state, restore, addTags, removeTags, knownChars };
 })();
 window.PromptUI = PromptUI;
@@ -205,38 +249,52 @@ window.PromptUI = PromptUI;
 /* ============================================================ Tag-Werkzeuge
    1) Keine doppelten Tags: ein abgeschlossener Tag (Komma, Vorschlag übernommen, Einfügen, Feld verlassen),
       der im selben Prompt schon steht, wird wieder entfernt – mit Hinweis, wo er bereits steht.
-   2) Gewichtung: steht der Cursor in einem Tag, zeigt eine kleine Leiste − 1.15 + ; Strg+↑/↓ geht auch. */
+   2) Gewichtung: steht der Cursor in einem Tag, zeigt eine kleine Leiste − 1.15 + ; Strg+↑/↓ geht auch.
+      Bei <lora:name:0.8> ändert sie die Zahl der LoRA. */
 const TagTools = (() => {
   const STEP = 0.05, MIN = 0.1, MAX = 2;
   const SCOPE = '.pgrid textarea, textarea[id$="-prompt"], textarea[id$="-negative"], [id$="-reg-list"] textarea, #cm-style, #cm-negative';
-  const inScope = el => el?.tagName === 'TEXTAREA' && el.matches(SCOPE) && !el.matches('#vid-prompt, [data-noac]');
+  // Freitext-Felder ohne Tags (Video-Prompt, Notizen, Sprechblasen …)
+  const off = el => !el?.matches || el.matches('#vid-prompt') || !!el.closest('[data-noac]');
+  const inScope = el => el?.tagName === 'TEXTAREA' && el.matches(SCOPE) && !off(el);
   // Felder, die zusammen einen Prompt bilden: alle Kategorie-Felder eines Panels, sonst das Feld allein
   const group = ta => ta.closest('.pgrid') ? [...ta.closest('.pgrid').querySelectorAll('textarea')] : [ta];
-
-  // Tags mit Position: [{text, start, end}] – Kommas/Zeilenumbrüche auf Klammerebene 0 trennen
-  function spans(v) {
-    const out = []; let depth = 0, s = 0;
-    for (let i = 0; i <= v.length; i++) {
-      const ch = v[i];
-      if (ch === '(' && v[i - 1] !== '\\') depth++;
-      else if (ch === ')' && v[i - 1] !== '\\') depth = Math.max(0, depth - 1);
-      if (i === v.length || ((ch === ',' || ch === '\n') && depth === 0)) {
-        const raw = v.slice(s, i), lead = raw.length - raw.trimStart().length, text = raw.trim();
-        if (text) out.push({ text, start: s + lead, end: s + lead + text.length });
-        s = i + 1;
-      }
-    }
-    return out;
-  }
+  const spans = PromptUI.spans;
+  const labelOf = el => el.closest('.pfield')?.querySelector('span')?.textContent || '';
+  const quiet = fn => {  // Änderung melden, ohne dass die Vorschlagsliste aufgeht
+    const ac = typeof TagAC !== 'undefined' ? TagAC : null, was = ac?.mute;
+    if (ac) ac.mute = true;
+    try { return fn(); } finally { if (ac) ac.mute = was; }
+  };
 
   // ------------------------------------------------------------ Doppelte entfernen
   function flash(ta) {
     const lab = ta.closest('.pfield') || ta;
     lab.classList.remove('flash'); void lab.offsetWidth; lab.classList.add('flash');
   }
+  // Tags samt angrenzendem Komma/Leerraum aus v entfernen; Cursor c mitführen
+  function strip(v, drop, c) {
+    let out = v;
+    drop.slice().sort((x, y) => y.start - x.start).forEach(t => {
+      let a = t.start, b = t.end;
+      const after = out.slice(b).match(/^\s*,\s*/);
+      if (after) b += after[0].length;
+      else { const before = out.slice(0, a).match(/,\s*$/); if (before) a -= before[0].length; }
+      out = out.slice(0, a) + out.slice(b);
+      if (c > a) c -= Math.min(c, b) - a;
+    });
+    return { out, c };
+  }
+  function put(ta, value, c, native) {
+    const fired = PromptUI.replace(ta, value, native);
+    if (document.activeElement === ta) ta.setSelectionRange(c, c);
+    return fired;
+  }
   /* Entfernt in `ta` Tags, die schon (weiter vorne) im selben Prompt stehen. Der Tag unter dem Cursor bleibt,
-     solange noch getippt wird (sonst würde "blue" verschwinden, während man "blue eyes" schreibt). */
-  function dedupe(ta, { typing = false } = {}) {
+     solange noch getippt wird (sonst würde "blue" verschwinden, während man "blue eyes" schreibt).
+     native: mit Fokus über execCommand (Strg+Z bleibt) – nicht während eines input-Ereignisses.
+     Rückgabe: entfernte Tags; .fired = es wurde ein input-Ereignis ausgelöst. */
+  function dedupe(ta, { typing = false, native = true } = {}) {
     const N = PromptUI.norm, others = new Map();
     group(ta).forEach(o => { if (o !== ta) spans(o.value).forEach(t => { if (!PromptUI.repeatable(t.text)) others.set(N(t.text), o); }); });
     const v = ta.value, caret = ta.selectionStart, list = spans(v), seen = new Set(), drop = [];
@@ -250,65 +308,103 @@ const TagTools = (() => {
       seen.add(n);
     });
     if (!drop.length) return [];
-    let out = v, c = caret;
-    drop.slice().reverse().forEach(t => {
-      // Tag samt angrenzendem Komma/Leerraum entfernen
-      let a = t.start, b = t.end;
-      const after = out.slice(b).match(/^\s*,\s*/);
-      if (after) b += after[0].length;
-      else { const before = out.slice(0, a).match(/,\s*$/); if (before) a -= before[0].length; }
-      out = out.slice(0, a) + out.slice(b);
-      if (c > a) c -= Math.min(c, b) - a;
-    });
-    ta.value = out;
-    if (document.activeElement === ta) ta.setSelectionRange(c, c);
+    const { out, c } = strip(v, drop, caret);
+    const fired = quiet(() => put(ta, out, c, native));
     const names = [...new Set(drop.map(d => d.text))];
-    const where = drop[0].where;
-    const lab = where.closest('.pfield')?.querySelector('span')?.textContent;
+    const where = drop[0].where, lab = labelOf(where);
     toast(`${names.length > 1 ? names.length + ' Tags stehen' : '„' + names[0] + '“ steht'} schon im Prompt${lab && where !== ta ? ' (' + lab + ')' : ''} – nicht doppelt eingefügt`);
     flash(where);
+    names.fired = fired;
     return names;
+  }
+  /* Mehrere Felder auf einmal vom Programm geändert (Deutsch → Tags, Vorschlag in anderes Feld …):
+     ganze Gruppe einmal prüfen. Behalten wird die Kopie im Feld, in das der Tag gehört, sonst die erste. */
+  function dedupeGroup(ta) {
+    const fields = group(ta);
+    if (fields.length < 2) return dedupe(ta, { native: false });
+    const N = PromptUI.norm, occ = new Map();
+    fields.forEach(f => spans(f.value).forEach(t => {
+      if (PromptUI.repeatable(t.text)) return;
+      const n = N(t.text);
+      if (!occ.has(n)) occ.set(n, []);
+      occ.get(n).push({ ...t, f });
+    }));
+    const drops = new Map(), names = [];
+    let keepAt = null;
+    occ.forEach(list => {
+      if (list.length < 2) return;
+      const k = PromptUI.classify(list[0].text);
+      const keep = list.find(o => o.f.dataset.k === k) || list[0];
+      list.forEach(o => { if (o !== keep) { if (!drops.has(o.f)) drops.set(o.f, []); drops.get(o.f).push(o); } });
+      names.push(keep.text); keepAt = keepAt || keep.f;
+    });
+    if (!names.length) return [];
+    quiet(() => drops.forEach((d, f) => { const r = strip(f.value, d, f.selectionStart); put(f, r.out, r.c, false); }));
+    toast(`${names.length > 1 ? names.length + ' Tags standen' : '„' + names[0] + '“ stand'} doppelt im Prompt – nur einmal behalten${labelOf(keepAt) ? ' (' + labelOf(keepAt) + ')' : ''}`);
+    flash(keepAt);
+    return names;
+  }
+  /* Nach einer Änderung außerhalb eines input-Ereignisses (Feld verlassen, Vorschlag übernommen): Doppelte
+     entfernen und die Änderung melden, damit gespeicherte Zustände (Bereiche, Comic) sie mitbekommen. */
+  let syncing = false;
+  function settle(ta) {
+    const r = dedupe(ta);
+    if (r.length && !r.fired) {
+      syncing = true;
+      try { quiet(() => ta.dispatchEvent(new Event('input', { bubbles: true }))); } finally { syncing = false; }
+    }
+    return r;
   }
 
   // ------------------------------------------------------------ Gewichtung
-  function parse(text) {
-    let m = text.match(/^\((.*):\s*(-?[\d.]+)\)$/s);
-    if (m && !/^\s*$/.test(m[1])) return { tag: m[1].trim(), w: parseFloat(m[2]) };
-    let w = 1, t = text;
-    while ((m = t.match(/^\((.*)\)$/s)) && balanced(m[1])) { w *= 1.1; t = m[1].trim(); }
-    while ((m = t.match(/^\[(.*)\]$/s))) { w *= 0.9; t = m[1].trim(); }
-    return { tag: t, w: Math.round(w * 100) / 100 };
-  }
-  function balanced(s) {
+  function balanced(s, o = '(', cl = ')') {
     let d = 0;
     for (let i = 0; i < s.length; i++) {
-      if (s[i] === '(' && s[i - 1] !== '\\') d++;
-      else if (s[i] === ')' && s[i - 1] !== '\\' && --d < 0) return false;
+      if (s[i] === o && s[i - 1] !== '\\') d++;
+      else if (s[i] === cl && s[i - 1] !== '\\' && --d < 0) return false;
     }
     return d === 0;
   }
-  const fmt = (tag, w) => Math.abs(w - 1) < 0.001 ? tag : `(${tag}:${(+w.toFixed(2)).toString()})`;
-  const weighable = t => t && !PromptUI.repeatable(t) && !/^<.*>$/.test(t);
+  const LORA = /^<(lora|lyco):([^:>]+)(?::\s*(-?\d*\.?\d+))?(:[^>]*)?>$/i;
+  /* „(tag:1.2)“, „((tag))“, „[tag]“ und verschachtelt „((tag:1.2))“ = 1.2 × 1.1 */
+  function parse(text) {
+    const l = String(text).trim().match(LORA);
+    if (l) return { tag: l[2].trim(), w: l[3] != null ? parseFloat(l[3]) : 1, lora: l[1], extra: l[4] || '' };
+    let w = 1, t = String(text).trim(), m;
+    for (;;) {
+      if ((m = t.match(/^\((.*):\s*(-?\d*\.?\d+)\s*\)$/s)) && m[1].trim() && balanced(m[1]) && !m[1].endsWith('\\')) { w *= parseFloat(m[2]); t = m[1].trim(); }
+      else if ((m = t.match(/^\((.*)\)$/s)) && balanced(m[1]) && !m[1].endsWith('\\')) { w *= 1.1; t = m[1].trim(); }
+      else if ((m = t.match(/^\[(.*)\]$/s)) && balanced(m[1], '[', ']') && !m[1].endsWith('\\')) { w *= 0.9; t = m[1].trim(); }
+      else break;
+    }
+    return { tag: t, w: Math.round(w * 100) / 100 };
+  }
+  const num = w => (+w.toFixed(2)).toString();
+  const fmt = (t, w) => t.lora ? `<${t.lora}:${t.tag}:${num(w)}${t.extra || ''}>` : Math.abs(w - 1) < 0.001 ? t.tag : `(${t.tag}:${num(w)})`;
+  const weighable = t => t && !PromptUI.repeatable(t) && (!/^<.*>$/.test(t) || LORA.test(t));
 
   function current(ta) {
     if (!inScope(ta) || ta.selectionStart !== ta.selectionEnd && spans(ta.value.slice(ta.selectionStart, ta.selectionEnd)).length > 1) return null;
     const c = ta.selectionStart;
     const t = spans(ta.value).find(s => c >= s.start && c <= s.end);
-    return t && weighable(t.text) ? { ...t, ...parse(t.text) } : null;
+    if (!t || !weighable(t.text)) return null;
+    const p = parse(t.text);
+    return p.tag ? { ...t, ...p } : null;
   }
   function setWeight(ta, w) {
     const t = current(ta);
     if (!t) return;
-    w = Math.min(MAX, Math.max(MIN, Math.round(w * 100) / 100));
-    const rep = fmt(t.tag, w), v = ta.value;
-    ta.value = v.slice(0, t.start) + rep + v.slice(t.end);
+    w = Math.min(MAX, Math.max(t.lora ? 0 : MIN, Math.round(w * 100) / 100));
+    const rep = fmt(t, w);
+    if (rep === t.text) return show(ta);
+    // Über execCommand, damit Strg+Z auch außerhalb von Prompt → Bild greift; ohne Vorschlagsliste
+    const fired = quiet(() => PromptUI.edit(ta, t.start, t.end, rep));
     // Cursor im Tag-Text halten, damit weitere Klicks/Tasten denselben Tag treffen
     const off = rep.indexOf(t.tag), pos = t.start + (off < 0 ? 0 : off) + t.tag.length;
     ta.setSelectionRange(pos, pos);
-    // Änderung melden (Rückgängig, Bereiche …), aber ohne Vorschlagsliste – die würde sonst das nächste Feld verdecken
-    const ac = typeof TagAC !== 'undefined' ? TagAC : null;
-    if (ac) ac.mute = true;
-    try { ta.dispatchEvent(new Event('input', { bubbles: true })); } finally { if (ac) { ac.mute = false; ac.close(); } }
+    // ohne execCommand: Änderung trotzdem melden (Rückgängig, Bereiche …)
+    if (!fired) quiet(() => ta.dispatchEvent(new Event('input', { bubbles: true })));
+    if (typeof TagAC !== 'undefined') TagAC.close();
     show(ta);
   }
 
@@ -339,14 +435,21 @@ const TagTools = (() => {
       if (!isNaN(w)) setWeight(ta, w);
     });
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.dispatchEvent(new Event('change')); } });
+    // Zahlenfeld verlassen und woanders hingeklickt → Leiste weg (außer zurück ins Prompt-Feld)
+    inp.addEventListener('focusout', () => setTimeout(() => {
+      const a = document.activeElement;
+      if (a !== barTa && !bar.contains(a)) hide();
+    }, 120));
   }
   function show(ta) {
     if (!bar) makeBar();
     const t = document.activeElement === ta ? current(ta) : null;
     if (!t) return hide();
     barTa = ta; bar._caret = ta.selectionStart;
-    bar.querySelector('.wt').textContent = t.tag.length > 28 ? t.tag.slice(0, 27) + '…' : t.tag;
+    const name = t.lora ? 'LoRA ' + t.tag : t.tag;
+    bar.querySelector('.wt').textContent = name.length > 28 ? name.slice(0, 27) + '…' : name;
     const inp = bar.querySelector('input');
+    inp.min = t.lora ? 0 : MIN;
     if (document.activeElement !== inp) inp.value = t.w.toFixed(2);
     bar.classList.toggle('changed', Math.abs(t.w - 1) > 0.001);
     bar.classList.remove('hidden');
@@ -358,18 +461,25 @@ const TagTools = (() => {
 
   // ------------------------------------------------------------ Ereignisse
   function init() {
+    // Capture-Phase: vor den oninput-Handlern der Felder (Bereiche, Comic) – die speichern sonst den Wert mit Duplikat
     document.addEventListener('input', e => {
       const ta = e.target;
       if (!inScope(ta)) return;
       const t = e.inputType || '';
-      // Komma/Umbruch getippt, Einfügen, Drag&Drop oder Programm (Vorschlag übernommen) → Tag ist abgeschlossen
-      if (!e.isTrusted || t === 'insertFromPaste' || t === 'insertFromDrop' || t === 'insertLineBreak' || (t === 'insertText' && e.data === ','))
-        dedupe(ta, { typing: false });
+      if (!syncing) {
+        if (!e.isTrusted) {
+          // vom Programm gesetzt (Vorschlag, Deutsch → Tags …): ganze Gruppe einmal prüfen
+          if (ta.closest('.pgrid')) dedupeGroup(ta); else dedupe(ta, { native: false });
+        } else if (t === 'insertFromPaste' || t === 'insertFromDrop' || t === 'insertLineBreak' || (t === 'insertText' && e.data === ',')) {
+          // Komma/Umbruch getippt, Einfügen, Drag&Drop → Tag ist abgeschlossen
+          dedupe(ta, { typing: false, native: false });
+        }
+      }
       if (document.activeElement === ta) show(ta);
-    });
+    }, true);
     document.addEventListener('focusout', e => {
       if (!inScope(e.target)) return;
-      dedupe(e.target, { typing: false });
+      settle(e.target);
       setTimeout(() => { if (!bar?.contains(document.activeElement) && !inScope(document.activeElement)) hide(); }, 120);
     });
     const upd = e => { if (inScope(e.target)) show(e.target); };
@@ -387,6 +497,6 @@ const TagTools = (() => {
     }, true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
-  return { dedupe, parse, spans };
+  return { dedupe, dedupeGroup, settle, parse, spans, group, inScope, off, labelOf };
 })();
 window.TagTools = TagTools;

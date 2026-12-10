@@ -7,13 +7,16 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
 from .config import CHECKPOINT_DIR, LORA_DIR, load_config
 
 _downloads: dict[str, dict] = {}
+_dests: dict[str, Path] = {}  # id -> Zieldatei (nicht in der Liste fürs Frontend, Path ist kein JSON)
 _lock = threading.Lock()
+_FINISHED = ("fertig", "fehler", "abgebrochen")
 
 
 def _safe_name(name: str) -> str:
@@ -26,6 +29,17 @@ def list_downloads() -> list[dict]:
         return [dict(d) for d in _downloads.values()]
 
 
+def get(dl_id: str) -> dict | None:
+    with _lock:
+        d = _downloads.get(dl_id)
+        return dict(d) if d else None
+
+
+def active() -> bool:
+    with _lock:
+        return any(d["status"] not in _FINISHED for d in _downloads.values())
+
+
 def cancel(dl_id: str):
     with _lock:
         if dl_id in _downloads:
@@ -34,25 +48,56 @@ def cancel(dl_id: str):
 
 def clear_finished():
     with _lock:
-        for k in [k for k, d in _downloads.items() if d["status"] in ("fertig", "fehler", "abgebrochen")]:
+        busy = {_dests.get(k) for k, d in _downloads.items() if d["status"] not in _FINISHED}
+        for k in [k for k, d in _downloads.items() if d["status"] in _FINISHED]:
+            dest = _dests.pop(k, None)
+            if dest and dest not in busy and _downloads[k]["status"] != "fertig":
+                # Weggeräumt → Teil-Download wird nicht mehr fortgesetzt
+                dest.with_suffix(dest.suffix + ".part").unlink(missing_ok=True)
             del _downloads[k]
 
 
+def _installed_version(dest: Path):
+    try:
+        return json.loads(dest.with_suffix(".civitai.json").read_text(encoding="utf-8")).get("versionId")
+    except Exception:
+        return None
+
+
+def _same(a, b) -> bool:
+    return a is not None and b is not None and str(a) == str(b)
+
+
 def start(url: str, filename: str, kind: str, meta: dict | None = None) -> str:
+    """Startet einen Download und liefert die ID. Läuft derselbe schon, kommt dessen ID zurück. Gibt es die Datei
+    schon von einem anderen Modell, bekommt die neue einen eigenen Namen (Name_v<Version>)."""
     if kind == "video_lora":
         from .video import VIDEO_LORA_DIR
         dest_dir = VIDEO_LORA_DIR
     else:
         dest_dir = LORA_DIR if kind == "lora" else CHECKPOINT_DIR
+    meta = meta or {}
+    vid = meta.get("versionId")
     filename = _safe_name(filename)
-    dl_id = uuid.uuid4().hex[:10]
     with _lock:
-        meta = meta or {}
-        _downloads[dl_id] = {"id": dl_id, "name": filename, "kind": kind, "status": "startet",
+        running = {k: d for k, d in _downloads.items() if d["status"] not in _FINISHED}
+        for k, d in running.items():  # Doppelklick / derselbe Download nochmal
+            if _dests.get(k) == dest_dir / filename and (_same(d.get("versionId"), vid) or d.get("url") == url):
+                return k
+        taken = {_dests.get(k) for k in running}
+        dest, n = dest_dir / filename, 1
+        if kind != "checkpoint":  # Checkpoints kommen nur aus dem Update-Center (Dateiname = Version)
+            stem, suf = dest.stem, dest.suffix
+            while dest in taken or (dest.exists() and not _same(_installed_version(dest), vid)):
+                dest = dest_dir / (f"{stem}_v{vid}{suf}" if vid and n == 1 else f"{stem}_{n}{suf}")
+                n += 1
+        dl_id = uuid.uuid4().hex[:10]
+        _dests[dl_id] = dest
+        _downloads[dl_id] = {"id": dl_id, "name": dest.name, "kind": kind, "status": "startet", "url": url,
                              "done": 0, "total": 0, "speed": 0, "error": None, "cancel": False,
                              "preview": meta.get("preview"), "title": meta.get("modelName"),
-                             "versionId": meta.get("versionId"), "modelId": meta.get("modelId")}
-    threading.Thread(target=_run, args=(dl_id, url, dest_dir / filename, kind, meta or {}), daemon=True).start()
+                             "versionId": vid, "modelId": meta.get("modelId")}
+    threading.Thread(target=_run, args=(dl_id, url, dest, kind, meta), daemon=True).start()
     return dl_id
 
 
@@ -61,15 +106,29 @@ def _update(dl_id, **kw):
         _downloads[dl_id].update(kw)
 
 
+def _cancelled(dl_id) -> bool:
+    with _lock:
+        return bool(_downloads.get(dl_id, {}).get("cancel"))
+
+
+def _civitai_url(url: str, cfg: dict) -> bool:
+    """API-Key nur an Civitai schicken (nicht an fremde Server)."""
+    host = (urlparse(url).hostname or "").lower()
+    base = (urlparse(cfg.get("civitai_base_url") or "").hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in ("civitai.com", base) if h)
+
+
 def _run(dl_id: str, url: str, dest: Path, kind: str, meta: dict):
     cfg = load_config()
     headers = {"User-Agent": "WAI-Studio/1.0"}
-    if cfg.get("civitai_api_key"):
+    if cfg.get("civitai_api_key") and _civitai_url(url, cfg):
         headers["Authorization"] = f"Bearer {cfg['civitai_api_key']}"
     part = dest.with_suffix(dest.suffix + ".part")
     total, done, attempt, max_attempts = 0, 0, 0, 12
     try:
         while True:
+            if _cancelled(dl_id):
+                raise InterruptedError
             # Teil-Download fortsetzen (z. B. nach Verbindungsabbruch oder Programmneustart)
             done = part.stat().st_size if part.exists() else 0
             h = dict(headers)
@@ -83,7 +142,11 @@ def _run(dl_id: str, url: str, dest: Path, kind: str, meta: dict):
                 if attempt >= max_attempts:
                     raise RuntimeError(f"Download nach {attempt} Versuchen abgebrochen: {e}") from e
                 _update(dl_id, status=f"verbinde neu ({attempt}/{max_attempts})", speed=0)
-                time.sleep(min(30, 2 * attempt))
+                wait_until = time.time() + min(30, 2 * attempt)
+                while time.time() < wait_until:  # in kleinen Schritten warten, damit Abbrechen sofort greift
+                    if _cancelled(dl_id):
+                        raise InterruptedError
+                    time.sleep(0.25)
         part.replace(dest)
         if kind == "lora":
             _update(dl_id, status="analysiere", done=done, total=max(total, done), speed=0)
@@ -93,10 +156,10 @@ def _run(dl_id: str, url: str, dest: Path, kind: str, meta: dict):
         _update(dl_id, status="fertig", done=done, total=max(total, done), speed=0)
     except InterruptedError:
         part.unlink(missing_ok=True)
-        _update(dl_id, status="abgebrochen")
+        _update(dl_id, status="abgebrochen", speed=0)
     except Exception as e:
         # .part behalten, damit ein erneuter Start fortsetzen kann
-        _update(dl_id, status="fehler", error=str(e))
+        _update(dl_id, status="fehler", error=str(e), speed=0)
 
 
 class StallError(Exception):
@@ -107,8 +170,15 @@ def _stream(dl_id: str, url: str, headers: dict, part: Path, done: int, total: i
     with requests.get(url, headers=headers, stream=True, timeout=(20, 30), allow_redirects=True) as r:
         if r.status_code in (401, 403):
             raise RuntimeError("Anmeldung bei Civitai erforderlich (Einstellungen → Civitai-Login).")
-        if r.status_code == 416:  # bereits vollständig
-            return done, max(total, done)
+        if r.status_code == 416:  # Bereich nicht erfüllbar: fertig – oder die Teildatei passt nicht
+            m = re.search(r"/\s*(\d+)", r.headers.get("content-range", ""))
+            size = int(m.group(1)) if m else total
+            if size and done == size:
+                return done, size
+            part.unlink(missing_ok=True)
+            raise StallError("Teildatei passt nicht zur Datei – lade neu")
+        if 400 <= r.status_code < 500 and r.status_code not in (408, 429):  # Neuversuch zwecklos
+            raise RuntimeError(f"Download fehlgeschlagen (HTTP {r.status_code}).")
         r.raise_for_status()
         if "text/html" in r.headers.get("content-type", ""):
             raise RuntimeError("Civitai hat eine Webseite statt der Datei geliefert – bitte anmelden.")
@@ -140,7 +210,7 @@ def _stream(dl_id: str, url: str, headers: dict, part: Path, done: int, total: i
         try:
             with open(part, mode) as f:
                 for chunk in r.iter_content(chunk_size=1 << 20):
-                    if _downloads[dl_id]["cancel"]:
+                    if _cancelled(dl_id):
                         raise InterruptedError
                     f.write(chunk)
                     done += len(chunk)

@@ -4,17 +4,20 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
 from PIL import Image
 
-from .config import COMIC_DIR, OUTPUT_DIR
+from .config import COMIC_DIR, OUTPUT_DIR, read_json, write_json
 
 INDEX_FILE = OUTPUT_DIR / ".gallery_index.json"
 STATE_FILE = OUTPUT_DIR / ".gallery.json"
 _lock = threading.Lock()
 _index: dict[str, dict] | None = None
+_cache: dict[str, tuple[float, list]] = {}  # Ordner -> (Zeit, Ergebnis von refresh)
+CACHE_SECONDS = 4  # die Galerie fragt alle 2,5 s nach – nicht jedes Mal den ganzen Ordnerbaum durchsuchen
 
 
 def _rel(p: Path) -> str:
@@ -53,16 +56,27 @@ def _files(folder: str) -> list[Path]:
 def _load_index() -> dict:
     global _index
     if _index is None:
-        try:
-            _index = json.loads(INDEX_FILE.read_text(encoding="utf-8"))
-        except Exception:
+        _index = read_json(INDEX_FILE, None, backup=False)  # nur ein Zwischenspeicher – wird neu aufgebaut
+        if not isinstance(_index, dict):
             _index = {}
     return _index
+
+
+def _save_index():
+    write_json(INDEX_FILE, _load_index())
+
+
+def invalidate():
+    """Nach Änderungen an den Dateien (Speichern, Löschen): nächste Abfrage liest den Ordner neu."""
+    _cache.clear()
 
 
 def refresh(folder: str) -> list[tuple[Path, dict]]:
     """Aktualisiert den Index für neue/geänderte Bilder und liefert (Pfad, Eintrag)."""
     with _lock:
+        hit = _cache.get(folder)
+        if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+            return list(hit[1])
         idx = _load_index()
         out, changed = [], False
         for p in _files(folder):
@@ -77,12 +91,14 @@ def refresh(folder: str) -> list[tuple[Path, dict]]:
                 changed = True
             out.append((p, e))
         if changed:
-            INDEX_FILE.write_text(json.dumps(idx, ensure_ascii=False), encoding="utf-8")
-        return out
+            _save_index()
+        _cache[folder] = (time.monotonic(), out)
+        return list(out)
 
 
 def forget(rel: str):
     with _lock:
+        _cache.clear()
         _load_index().pop(rel, None)
         st = state()
         st["favorites"] = [x for x in st["favorites"] if x != rel]
@@ -95,9 +111,8 @@ def forget(rel: str):
 
 # ------------------------------------------------------------------ Favoriten & Sammlungen
 def state() -> dict:
-    try:
-        st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-    except Exception:
+    st = read_json(STATE_FILE, {})
+    if not isinstance(st, dict):
         st = {}
     st.setdefault("favorites", [])
     st.setdefault("collections", {})
@@ -106,7 +121,7 @@ def state() -> dict:
 
 
 def _save_state(st: dict):
-    STATE_FILE.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(STATE_FILE, st, indent=1)
 
 
 def set_favorite(paths: list[str], on: bool):
@@ -248,9 +263,14 @@ def _rate(pending: list):
             e["rating"] = r
             done += 1
             if done % 20 == 0:
-                INDEX_FILE.write_text(json.dumps(_load_index(), ensure_ascii=False), encoding="utf-8")
+                _save_index()
     with _lock:
-        INDEX_FILE.write_text(json.dumps(_load_index(), ensure_ascii=False), encoding="utf-8")
+        _save_index()
+    try:  # Tagger-Modell nicht dauerhaft im Speicher lassen
+        from . import tagger
+        tagger.release()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def is_nsfw(prompt: str) -> bool:

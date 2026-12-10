@@ -6,7 +6,7 @@ import re
 
 import requests
 
-from .config import COMPATIBLE_BASE_MODELS, LORA_DIR, OPTIONAL_BASE_MODELS, WAI_MODEL_ID, load_config
+from .config import COMPATIBLE_BASE_MODELS, OPTIONAL_BASE_MODELS, WAI_MODEL_ID, load_config
 
 LORA_TYPES = ["LORA", "LoCon", "DoRA"]
 UA = {"User-Agent": "WAI-Studio/1.0"}
@@ -39,7 +39,10 @@ def _get(path: str, params=None, cfg: dict | None = None, key: str | None = None
         raise CivitaiError("Nicht autorisiert – API-Key ungültig oder abgelaufen.")
     if r.status_code >= 400:
         raise CivitaiError(f"Civitai-Fehler {r.status_code}: {r.text[:200]}")
-    return r.json()
+    try:
+        return r.json()
+    except ValueError as e:
+        raise CivitaiError("Civitai hat keine gültige Antwort geliefert") from e
 
 
 def verify_key(key: str, base_url: str) -> dict:
@@ -60,12 +63,23 @@ def thumb(url: str, width: int = 450) -> str:
 
 
 def installed_version_ids() -> set[int]:
-    ids = set()
-    for meta in LORA_DIR.glob("*.civitai.json"):
+    """Civitai-Versionen aller LoRAs – eigener Ordner samt Unterordnern und eingebundene LoRA-Ordner."""
+    from .models import lora_dirs
+    ids, seen = set(), set()
+    for d in lora_dirs():
         try:
-            ids.add(int(json.loads(meta.read_text(encoding="utf-8")).get("versionId", 0)))
-        except Exception:
-            pass
+            metas = list(d.rglob("*.civitai.json"))
+        except OSError:
+            continue
+        for meta in metas:
+            if meta in seen:
+                continue
+            seen.add(meta)
+            try:
+                ids.add(int(json.loads(meta.read_text(encoding="utf-8")).get("versionId") or 0))
+            except Exception:
+                pass
+    ids.discard(0)
     return ids
 
 
