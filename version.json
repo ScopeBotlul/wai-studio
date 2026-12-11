@@ -1,8 +1,9 @@
 {
-  "version": "1.5.5",
+  "version": "1.5.6",
   "name": "WAI Studio",
   "changes": [
-    "Die Leiste über den Prompt-Feldern passt wieder in eine Zeile: „⇩ Import“ statt „⇩ Tags importieren“, Leeren als ✕",
-    "Wird das Fenster schmal, bricht die Leiste um, statt Knöpfe abzuschneiden"
+    "Galerie: Alben können jetzt Unteralben enthalten, z. B. Anime → Charakter. In einem Album legt „＋ Neues Unteralbum“ eines an, „↩“ geht zurück",
+    "Ein Album zeigt auch die Bilder seiner Unteralben",
+    "Über ⚙ → „Liegt in“ lassen sich vorhandene Alben in ein anderes Album einsortieren; Umbenennen und Löschen nehmen die Unteralben mit (die Bilder bleiben)"
   ]
 }

@@ -133,34 +133,63 @@ def set_favorite(paths: list[str], on: bool):
         return st
 
 
+def clean_name(name: str) -> str:
+    """Album-Pfad normalisieren: „Anime / Frieren“ → „Anime/Frieren“ (/ trennt Ober- und Unteralben)."""
+    parts = [p.strip()[:60] for p in str(name or "").replace("\\", "/").split("/")]
+    parts = [p for p in parts if p]
+    if len(parts) > 6:
+        raise ValueError("Höchstens 6 Ebenen von Alben ineinander.")
+    return "/".join(parts)
+
+
+def _subtree(name: str, keys) -> list[str]:
+    """Das Album selbst und alle seine Unteralben."""
+    return [k for k in keys if k == name or k.startswith(name + "/")]
+
+
+def _ensure_parents(cols: dict, name: str):
+    parts = name.split("/")
+    for i in range(1, len(parts)):
+        cols.setdefault("/".join(parts[:i]), [])
+
+
 def edit_collection(name: str, add: list[str] = (), remove: list[str] = (), delete: bool = False, rename: str = "",
                     cover: str | None = None):
-    name = (name or "").strip()[:60]
+    name = clean_name(name)
     if not name:
         raise ValueError("Name des Albums fehlt")
     with _lock:
         st = state()
         cols, covers = st["collections"], st["covers"]
-        if delete:
-            cols.pop(name, None)
-            covers.pop(name, None)
+        if delete:  # samt Unteralben – die Bilder selbst bleiben
+            for k in _subtree(name, list(cols)):
+                cols.pop(k, None)
+                covers.pop(k, None)
         else:
+            _ensure_parents(cols, name)
             c = cols.setdefault(name, [])
             c += [p for p in add if p not in c]
-            cols[name] = [p for p in c if p not in remove]
-            if covers.get(name) in remove:
-                covers.pop(name, None)
+            if remove:  # aus dem Album und seinen Unteralben, sonst bliebe das Bild in der Ansicht
+                for k in _subtree(name, list(cols)):
+                    cols[k] = [p for p in cols[k] if p not in remove]
+                    if covers.get(k) in remove:
+                        covers.pop(k, None)
             if cover is not None:
-                if cover and cover not in cols[name]:
+                if cover and not any(cover in cols[k] for k in _subtree(name, cols)):
                     cols[name].append(cover)
                 covers[name] = cover
-            if rename and rename.strip() and rename.strip() != name:
-                new = rename.strip()[:60]
+            new = clean_name(rename) if rename else ""
+            if new and new != name:
+                if new.startswith(name + "/"):
+                    raise ValueError("Ein Album kann nicht in sein eigenes Unteralbum verschoben werden.")
                 if new in cols:
                     raise ValueError(f"Ein Album „{new}“ gibt es schon.")
-                cols[new] = cols.pop(name)
-                if name in covers:
-                    covers[new] = covers.pop(name)
+                _ensure_parents(cols, new)
+                for k in _subtree(name, list(cols)):
+                    nk = new + k[len(name):]
+                    cols[nk] = cols.pop(k)
+                    if k in covers:
+                        covers[nk] = covers.pop(k)
         _save_state(st)
         return st
 
@@ -171,11 +200,17 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
     items = refresh(folder)
     st = state()
     favs = set(st["favorites"])
-    in_any = {p for v in st["collections"].values() for p in v}
+    cols = dict(st["collections"])
+    for k in list(cols):  # Oberalben, die nur als Pfad vorkommen (z. B. von Hand bearbeitete Datei)
+        _ensure_parents(cols, k)
+    in_any = {p for v in cols.values() for p in v}
     if collection == "__none":  # Bilder ohne Album
         col = None
+    elif collection:  # Album samt Unteralben
+        collection = clean_name(collection)
+        col = {p for k in _subtree(collection, cols) for p in cols[k]}
     else:
-        col = set(st["collections"].get(collection, [])) if collection else None
+        col = None
     terms = [t.strip().lower() for t in q.replace(",", " ").split() if t.strip()]
     d0 = datetime.strptime(date_from, "%Y-%m-%d").timestamp() if date_from else None
     d1 = datetime.strptime(date_to, "%Y-%m-%d").timestamp() + 86400 if date_to else None
@@ -203,12 +238,13 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
     loras = sorted({l for _, e in items for l in e.get("loras", []) if l})
     mt = {_rel(p): e["mtime"] for p, e in items}
     albums = []
-    for k, v in st["collections"].items():
-        have = [r for r in v if r in mt]
+    for k in cols:
+        have = list(dict.fromkeys(r for sk in _subtree(k, cols) for r in cols[sk] if r in mt))
         cov = st["covers"].get(k)
         if cov not in mt:
-            cov = max(have, key=mt.get) if have else None
-        albums.append({"name": k, "n": len(have), "cover": "/thumb/" + cov if cov else None,
+            own = [r for r in cols[k] if r in mt]
+            cov = max(own or have, key=mt.get) if have else None
+        albums.append({"name": k, "n": len(have), "subs": sum(1 for x in cols if x.startswith(k + "/") and "/" not in x[len(k) + 1:]), "cover": "/thumb/" + cov if cov else None,
                        "cover_nsfw": bool(cov) and _nsfw_entry(next(e for p, e in items if _rel(p) == cov)),
                        "last": max((mt[r] for r in have), default=0)})
     albums.sort(key=lambda a: a["name"].lower())
@@ -217,7 +253,7 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
             "items": [{"url": "/outputs/" + rel, "thumb": "/thumb/" + rel, "path": rel, "fav": rel in favs,
                        "seed": e.get("seed"), "w": e.get("w"), "h": e.get("h"), "mode": e.get("mode", ""),
                        "loras": [Path(l).stem for l in e.get("loras", []) if l], "nsfw": _nsfw_entry(e),
-                       "cols": [k for k, v in st["collections"].items() if rel in v],
+                       "cols": [k for k, v in cols.items() if rel in v],
                        "day": datetime.fromtimestamp(e["mtime"]).strftime("%Y-%m-%d"),
                        "time": datetime.fromtimestamp(e["mtime"]).strftime("%d.%m.%Y %H:%M")}
                       for p, e, rel in res[offset:offset + limit]]}
