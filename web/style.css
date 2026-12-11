@@ -525,6 +525,8 @@ details.older > summary { font-weight: 400; font-size: 12px; color: var(--accent
 .gv-side .gv-pos { margin-left: auto; margin-right: 28px; }
 .gv-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .gv-chips .chip { font-size: 12px; padding: 3px 8px; margin: 0; border-radius: 6px; }
+.gv-chips .gv-seed { border: 0; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.gv-chips .gv-seed:hover { background: var(--accent); color: var(--on-accent, #fff); }
 .gv-lab { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 4px; }
 .gv-prompt { max-height: 220px; overflow: auto; }
 .gv-side details summary { cursor: pointer; font-size: 12px; color: var(--muted); }

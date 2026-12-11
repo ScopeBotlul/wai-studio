@@ -1,8 +1,7 @@
 {
-  "version": "1.5.7",
+  "version": "1.5.8",
   "name": "WAI Studio",
   "changes": [
-    "Neu: Suchfeld über den Tag-Feldern – Treffer werden in allen Feldern farbig markiert, mit Anzahl",
-    "Enter springt zum nächsten Treffer, Umschalt+Enter zurück, Esc leert die Suche; „long hair“ findet auch „long_hair“"
+    "Galerie: In der Detailansicht kopiert ein Klick auf „Seed …“ den Seed in die Zwischenablage"
   ]
 }

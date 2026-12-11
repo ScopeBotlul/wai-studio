@@ -2169,7 +2169,9 @@ const GAL = {
       <div class="gv-side"><h3>${esc(it.time)} <button class="gstar big ${it.fav ? 'on' : ''}" data-a="fav" title="Favorit (F)">★</button>
           <span class="hint gv-pos">${this.cur + 1} / ${this.total}</span></h3>
         ${it.cols.length ? `<div class="hint">In Alben: ${it.cols.map(esc).join(', ')}</div>` : ''}
-        ${P ? `<div class="gv-chips">${chips.map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
+        ${P ? `<div class="gv-chips">${chips.map(c => c === `Seed ${P.seed}`
+          ? `<button class="chip gv-seed" data-copy-seed title="Seed kopieren">${esc(c)} ⧉</button>`
+          : `<span class="chip">${esc(c)}</span>`).join('')}</div>
           ${model ? `<div class="hint">Modell: ${esc(model)}</div>` : ''}
           ${P.loras?.length ? `<div class="gv-chips">${P.loras.map(l => `<span class="chip act" title="${esc(l.name)}">${esc(name(l.name))} · ${l.weight}</span>`).join('')}</div>` : ''}
           <div class="gv-lab">Prompt <button class="btn small ghost" data-copy="prompt">⧉ Kopieren</button></div>
@@ -2196,11 +2198,15 @@ const GAL = {
         </div>
         <div class="hint gv-keys">← → blättern · Klick aufs Bild Vollbild · F Favorit · Entf löschen · Esc schließen</div></div></div>`);
     $('.gv-img img', body).onclick = () => this.full();
-    const cp = $('[data-copy]', body);
-    if (cp) cp.onclick = async () => {
-      try { await navigator.clipboard.writeText(P.prompt || ''); toast('Prompt kopiert', 'ok'); }
-      catch { const t = document.createElement('textarea'); t.value = P.prompt || ''; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); toast('Prompt kopiert', 'ok'); }
+    const copy = async (text, msg) => {
+      try { await navigator.clipboard.writeText(text); }
+      catch { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+      toast(msg, 'ok');
     };
+    const cp = $('[data-copy]', body);
+    if (cp) cp.onclick = () => copy(P.prompt || '', 'Prompt kopiert');
+    const cs = $('[data-copy-seed]', body);
+    if (cs) cs.onclick = () => copy(String(P.seed), `Seed ${P.seed} kopiert`);
     $$('[data-a]', body).forEach(b => b.onclick = async () => {
       const a = b.dataset.a;
       if (a === 'prev' || a === 'next') return this.step(a === 'next' ? 1 : -1);
