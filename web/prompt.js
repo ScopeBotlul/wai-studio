@@ -233,8 +233,8 @@ const PromptUI = (() => {
         <button class="btn small" id="${id}-psort" title="Tags automatisch den Kategorien zuordnen">⇅ Sortieren</button>
         <button class="btn small" data-char="${id}" title="Charakter-Bibliothek: Figur einsetzen oder speichern">👤 Charakter</button>
         <button class="btn small" data-de="${id}" title="Auf Deutsch beschreiben und als Tags einfügen">🇩🇪 → Tags</button>
-        <button class="btn small" data-booru="${id}" title="Tags von Danbooru, AIBooru, Safebooru, Gelbooru oder aus einer kopierten Liste übernehmen">⇩ Tags importieren</button>
-        <button class="btn small ghost" id="${id}-pclear" title="Alle Prompt-Felder leeren">Leeren</button></div>
+        <button class="btn small" data-booru="${id}" title="Tags von Danbooru, AIBooru, Safebooru, Gelbooru oder aus einer kopierten Liste übernehmen">⇩ Import</button>
+        <button class="btn small ghost" id="${id}-pclear" title="Alle Prompt-Felder leeren" aria-label="Leeren">✕</button></div>
       ${fieldsHTML(id, KEYS)}
       <textarea id="${id}-prompt" rows="5" class="hidden" placeholder="1girl, solo, long silver hair, school uniform, cherry blossoms, smile"></textarea>
       <div class="hint">Tippen zeigt passende Tags – auch auf Deutsch („rote Ha…“) · ↑↓ + Enter · Tags springen nach dem Komma in ihr Feld · Gewichtung: Cursor in einen Tag setzen → Leiste oben rechts oder Strg+↑/↓ · keine doppelten Tags · Wildcards {rot|blau}</div>`;

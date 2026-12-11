@@ -476,10 +476,10 @@ details.older > summary { font-weight: 400; font-size: 12px; color: var(--accent
 .btn.active { border-color: var(--accent); color: var(--accent); }
 .gallery-grid.blurred .gitem img { filter: blur(16px); transition: filter .15s; }
 .gallery-grid.blurred .gitem:hover img { filter: none; }
-.prow.ptools { flex-wrap: nowrap; gap: 4px; }
+.prow.ptools { flex-wrap: wrap; gap: 4px; row-gap: 6px; }
 .prow.ptools .seg { flex-wrap: nowrap; flex-shrink: 0; }
-.prow.ptools .btn.small { padding: 5px 7px; white-space: nowrap; }
-.prow.ptools .seg.mini button { padding: 3px 7px; white-space: nowrap; }
+.prow.ptools .btn.small { padding: 5px 5px; white-space: nowrap; }
+.prow.ptools .seg.mini button { padding: 3px 6px; white-space: nowrap; }
 
 /* ---------- Galerie (1.1.0): Tages-Gruppen, Zeilen im echten Seitenverhältnis, Detailansicht */
 #gal-grid.gallery-grid { display: block; --rowh: 220px; }

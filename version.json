@@ -1,9 +1,8 @@
 {
-  "version": "1.5.4",
+  "version": "1.5.5",
   "name": "WAI Studio",
   "changes": [
-    "Neu: „⇩ Tags importieren“ – Tags per Link oder Nummer von Danbooru, AIBooru, Safebooru und Gelbooru oder aus einer kopierten Liste übernehmen",
-    "Prompt-Felder mit viel Text werden nicht mehr abgeschnitten: sie wachsen weiter mit und lassen sich danach scrollen",
-    "Sortieren kennt mehr Begriffe, z. B. fisheye perspective, dynamic composition, high contrast, dragon girl"
+    "Die Leiste über den Prompt-Feldern passt wieder in eine Zeile: „⇩ Import“ statt „⇩ Tags importieren“, Leeren als ✕",
+    "Wird das Fenster schmal, bricht die Leiste um, statt Knöpfe abzuschneiden"
   ]
 }
