@@ -199,6 +199,75 @@ const PromptUI = (() => {
     const h = ta.scrollHeight + 2;
     ta.style.height = Math.min(420, h) + 'px';
     ta.style.overflowY = h > 420 ? 'auto' : 'hidden';  // sehr lange Felder: scrollbar statt abgeschnitten
+    if (ta._hl) paintHL(ta);
+  }
+  /* ------------------------------------------------------------ Suche in den Tags
+     Ein Textfeld kann einzelne Wörter nicht einfärben: hinter jedes Feld kommt eine Kopie des Textes mit <mark>,
+     das Feld selbst wird durchsichtig. Leerzeichen und _ gelten als gleich („long_hair“ findet „long hair“). */
+  const hlQuery = {};
+  const hlRegex = q => q ? new RegExp(q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[ _]+/g, '[ _]+'), 'gi') : null;
+  function hlWrap(ta) {
+    if (ta._hl) return ta._hl;
+    const w = document.createElement('div'); w.className = 'hlwrap';
+    const b = document.createElement('div'); b.className = 'hlback'; b.setAttribute('aria-hidden', 'true');
+    ta.before(w); w.append(b, ta);
+    ta.addEventListener('scroll', () => { b.scrollTop = ta.scrollTop; });
+    ta.addEventListener('input', () => hlQuery[ta._hlId] ? searchAll(ta._hlId) : paintHL(ta));
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => ta._hl && paintHL(ta)).observe(ta);  // Freitext lässt sich größer ziehen
+    return ta._hl = b;
+  }
+  function paintHL(ta) {
+    const b = ta._hl, q = hlQuery[ta._hlId];
+    const re = hlRegex(q || '');
+    let n = 0, html = '';
+    if (re && re.source) {
+      let last = 0;
+      for (const m of ta.value.matchAll(re)) {
+        if (!m[0]) break;
+        html += esc(ta.value.slice(last, m.index)) + `<mark>${esc(m[0])}</mark>`; last = m.index + m[0].length; n++;
+      }
+      html += esc(ta.value.slice(last));
+    } else html = esc(ta.value);
+    const cs = getComputedStyle(ta);  // gleiche Schrift und Abstände, sonst liegen die Markierungen daneben
+    for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderLeftWidth', 'borderRightWidth', 'borderBottomWidth']) b.style[k] = cs[k];
+    b.style.width = ta.clientWidth + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth) + 'px';  // ohne Scrollbalken-Breite
+    b.innerHTML = html + '\n';  // letzte Zeile mitzählen, sonst verrutscht sie
+    b.style.height = ta.offsetHeight + 'px'; b.scrollTop = ta.scrollTop;
+    ta._hlN = n;
+    (ta.closest('.pfield') || ta.parentElement).classList.toggle('hl-hit', n > 0);
+    return n;
+  }
+  function searchAll(id) {
+    const tas = [...$$(`#${id}-pgrid textarea`), $(`#${id}-prompt`)].filter(Boolean);
+    tas.forEach(ta => { ta._hlId = id; hlWrap(ta); });
+    const q = hlQuery[id] || '';
+    let n = 0, f = 0;
+    tas.forEach(ta => { const k = paintHL(ta); if (ta.offsetParent) { n += k; if (k) f++; } });  // ausgeblendeter Modus zählt nicht
+    const out = $(`#${id}-psearch-n`);
+    if (out) out.textContent = !q.trim() ? '' : n ? `${n} Treffer${f > 1 ? ` in ${f} Feldern` : ''} · Enter: nächster` : 'nichts gefunden';
+    $(`#${id}-psearch`)?.classList.toggle('none', !!q.trim() && !n);
+    return tas;
+  }
+  /* Enter: nächsten Treffer im Feld markieren (ohne den Fokus aus der Suche zu nehmen, wenn möglich) */
+  function nextHit(id, back) {
+    const re = hlRegex(hlQuery[id] || ''); if (!re) return;
+    const hits = [];
+    searchAll(id).filter(ta => !ta.classList.contains('hidden') && ta.offsetParent).forEach(ta => {
+      for (const m of ta.value.matchAll(re)) if (m[0]) hits.push([ta, m.index, m.index + m[0].length]);
+    });
+    if (!hits.length) return;
+    const st = hlQuery['_pos' + id] = ((hlQuery['_pos' + id] ?? -1) + (back ? -1 : 1) + hits.length) % hits.length;
+    const [ta, a, z] = hits[st];
+    $$(`#${id}-pgrid .hlback mark.cur, .hlwrap mark.cur`).forEach(m => m.classList.remove('cur'));
+    const idx = hits.filter(h => h[0] === ta).findIndex(h => h[1] === a);
+    const mk = ta._hl.querySelectorAll('mark')[idx];
+    mk?.classList.add('cur');
+    if (mk && ta.scrollHeight > ta.clientHeight) {  // langes Feld: Treffer in die Mitte scrollen
+      ta.scrollTop = Math.max(0, mk.offsetTop - ta.clientHeight / 2); ta._hl.scrollTop = ta.scrollTop;
+    }
+    ta.closest('.pfield, .hlwrap')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    ta.setSelectionRange(a, z);  // so steht der Cursor schon richtig, wenn man ins Feld klickt
+    $(`#${id}-psearch-n`).textContent = `${st + 1} / ${hits.length} · Enter: nächster · Umschalt+Enter: zurück`;
   }
   // Höhe neu berechnen, sobald ein Feld sichtbar wird oder seine Breite sich ändert (Fenstergröße, Bereichswechsel) –
   // sonst bleibt die beim Start im Verborgenen berechnete Höhe stehen und der Text wird abgeschnitten
@@ -235,6 +304,7 @@ const PromptUI = (() => {
         <button class="btn small" data-de="${id}" title="Auf Deutsch beschreiben und als Tags einfügen">🇩🇪 → Tags</button>
         <button class="btn small" data-booru="${id}" title="Tags von Danbooru, AIBooru, Safebooru, Gelbooru oder aus einer kopierten Liste übernehmen">⇩ Import</button>
         <button class="btn small ghost" id="${id}-pclear" title="Alle Prompt-Felder leeren" aria-label="Leeren">✕</button></div>
+      <div class="psearch"><input id="${id}-psearch" type="search" autocomplete="off" spellcheck="false" placeholder="🔍 In den Tags suchen – Treffer werden markiert"><span class="hint" id="${id}-psearch-n"></span></div>
       ${fieldsHTML(id, KEYS)}
       <textarea id="${id}-prompt" rows="5" class="hidden" placeholder="1girl, solo, long silver hair, school uniform, cherry blossoms, smile"></textarea>
       <div class="hint">Tippen zeigt passende Tags – auch auf Deutsch („rote Ha…“) · ↑↓ + Enter · Tags springen nach dem Komma in ihr Feld · Gewichtung: Cursor in einen Tag setzen → Leiste oben rechts oder Strg+↑/↓ · keine doppelten Tags · Wildcards {rot|blau}</div>`;
@@ -246,6 +316,7 @@ const PromptUI = (() => {
     else { write(id, sort($(`#${id}-prompt`).value, { triggers: triggersOf(id) })); refine(id); }
     $$(`#${id}-pmode button`).forEach(b => b.classList.toggle('active', b.dataset.m === m));
     $(`#${id}-pgrid`).classList.toggle('hidden', m === 'free');
+    if (hlQuery[id]) requestAnimationFrame(() => searchAll(id));
     $(`#${id}-prompt`).classList.toggle('hidden', m !== 'free');
   }
   function bindPanel(id) {
@@ -257,6 +328,14 @@ const PromptUI = (() => {
       refine(id).then(n => toast('Prompt nach Kategorien sortiert' + (n ? ` (${n} über die Tag-Datenbank zugeordnet)` : ''), 'ok'));
     };
     $(`#${id}-pclear`).onclick = async () => { if (await ask('Prompt leeren?', { ok: 'Leeren', danger: true })) setText(id, ''); };
+    const sIn = $(`#${id}-psearch`);
+    if (sIn) {
+      sIn.oninput = () => { hlQuery[id] = sIn.value; delete hlQuery['_pos' + id]; searchAll(id); };
+      sIn.onkeydown = e => {
+        if (e.key === 'Enter') { e.preventDefault(); nextHit(id, e.shiftKey); }
+        else if (e.key === 'Escape' && sIn.value) { e.stopPropagation(); sIn.value = ''; sIn.oninput(); }
+      };
+    }
   }
   /* Was die Regeln nicht kennen („Sonstiges“), in der Danbooru-Tagliste nachschlagen: Figuren/Serien → Charakter,
      Künstler/Meta → Stil. Gibt die Zahl verschobener Tags zurück. */

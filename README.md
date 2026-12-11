@@ -41,6 +41,7 @@ Voraussetzung: NVIDIA-GPU mit ≥ 8 GB VRAM (mit Einstellung „Wenig VRAM“ ab
 
 ### Strukturierter Prompt
 In allen Studios lässt sich der Prompt nach Kategorien aufteilen: **Charakter, Aussehen, Kleidung & Gegenstände, Ausdruck, Pose & Aktion, Bildausschnitt & Blick, Ort & Hintergrund, Licht & Stimmung, Stil, Sonstiges**.
+- **🔍 Suche in den Tags** (über den Feldern): markiert alle Treffer in allen Feldern bzw. im Freitext, zeigt die Anzahl; Enter springt zum nächsten Treffer (Umschalt+Enter zurück, lange Felder scrollen mit), Esc leert die Suche. Leerzeichen und _ gelten als gleich.
 - **⇩ Import:** Link zu einem Beitrag von Danbooru, AIBooru, Safebooru oder Gelbooru, eine Danbooru-Nummer oder eine kopierte Tag-Liste einfügen. Die Tags erscheinen nach Feldern gruppiert zum An- und Abwählen (Künstler, Serie und Meta sind zunächst aus) und ergänzen oder ersetzen dann den Prompt.
 - Umschalter **Felder / Freitext**. Beim Tippen springt ein Tag, sobald er mit Komma abgeschlossen ist (oder beim Verlassen des Feldes), in sein passendes Feld – z. B. „long hair“ aus „Charakter“ nach „Aussehen“. Tags ohne eindeutige Kategorie bleiben, wo sie getippt wurden. „⇅ Sortieren“ verteilt einen eingefügten Freitext-Prompt automatisch auf die Felder. Auch dabei bleiben unbekannte Tags in ihrem Feld statt unter „Sonstiges“. Tags, die keine Regel kennt, werden in der Danbooru-Tagliste nachgeschlagen: Figuren und Serien kommen zu „Charakter“, Künstler und Meta-Tags (z. B. `highres`) zu „Stil“.
 - Alle zehn Felder sind immer sichtbar und wachsen mit dem Text mit.

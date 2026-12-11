@@ -1,9 +1,8 @@
 {
-  "version": "1.5.6",
+  "version": "1.5.7",
   "name": "WAI Studio",
   "changes": [
-    "Galerie: Alben können jetzt Unteralben enthalten, z. B. Anime → Charakter. In einem Album legt „＋ Neues Unteralbum“ eines an, „↩“ geht zurück",
-    "Ein Album zeigt auch die Bilder seiner Unteralben",
-    "Über ⚙ → „Liegt in“ lassen sich vorhandene Alben in ein anderes Album einsortieren; Umbenennen und Löschen nehmen die Unteralben mit (die Bilder bleiben)"
+    "Neu: Suchfeld über den Tag-Feldern – Treffer werden in allen Feldern farbig markiert, mit Anzahl",
+    "Enter springt zum nächsten Treffer, Umschalt+Enter zurück, Esc leert die Suche; „long hair“ findet auch „long_hair“"
   ]
 }
