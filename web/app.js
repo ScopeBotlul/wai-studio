@@ -197,6 +197,7 @@ const activeTab = () => $('.tab.active').id.replace('tab-', '');
 
 // ============================================================ Generierungs-Panel
 const GEN = {}; // pro Panel: { loras: [], ip: [], cn: null }
+window.GEN = GEN;  // für prompt.js (LoRA-Trigger beim Sortieren und Hervorheben) – const landet nicht auf window
 
 function slider(id, label, min, max, step, val) {
   return `<div class="slider"><span>${label}</span>
@@ -505,6 +506,7 @@ function loraCompat(l) {
 }
 
 function renderLoraChips(id) {
+  queueMicrotask(() => PromptUI.paintAll(id));  // LoRA-Tags in den Prompt-Feldern neu hervorheben
   const el = $('#' + id + '-loras');
   if (!GEN[id].loras.length) { el.innerHTML = '<span class="hint">Keine LoRAs aktiv – füge welche aus deiner Sammlung hinzu.</span>'; return; }
   el.innerHTML = GEN[id].loras.map((l, i) => {

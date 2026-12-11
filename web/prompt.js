@@ -216,18 +216,32 @@ const PromptUI = (() => {
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => ta._hl && paintHL(ta)).observe(ta);  // Freitext lässt sich größer ziehen
     return ta._hl = b;
   }
+  /* Tags der aktiven LoRAs: Trigger (kräftig) und mit der LoRA eingefügtes Aussehen (dezent) */
+  function loraSets(id) {
+    const ls = window.GEN?.[id]?.loras || [];
+    return { trig: new Set(ls.flatMap(l => l.trigger || []).map(norm)), ins: new Set(ls.flatMap(l => l.inserted || []).map(norm)) };
+  }
   function paintHL(ta) {
-    const b = ta._hl, q = hlQuery[ta._hlId];
-    const re = hlRegex(q || '');
-    let n = 0, html = '';
-    if (re && re.source) {
-      let last = 0;
-      for (const m of ta.value.matchAll(re)) {
-        if (!m[0]) break;
-        html += esc(ta.value.slice(last, m.index)) + `<mark>${esc(m[0])}</mark>`; last = m.index + m[0].length; n++;
-      }
-      html += esc(ta.value.slice(last));
-    } else html = esc(ta.value);
+    const b = ta._hl, v = ta.value, re = hlRegex(hlQuery[ta._hlId] || '');
+    const cls = new Uint8Array(v.length), mi = new Int32Array(v.length).fill(-1);
+    const { trig, ins } = loraSets(ta._hlId);
+    let lt = 0, n = 0;
+    if (trig.size || ins.size) for (const sp of spans(v)) {
+      const k = norm(sp.text), c = trig.has(k) ? 1 : ins.has(k) ? 2 : 0;
+      if (c) { lt++; cls.fill(c, sp.start, sp.end); }
+    }
+    if (re && re.source) for (const m of v.matchAll(re)) { if (!m[0]) break; mi.fill(n++, m.index, m.index + m[0].length); }
+    // gleich markierte Stücke zusammenfassen; ein Treffer über eine LoRA-Grenze hinweg behält seine Nummer (data-i)
+    let html = '';
+    for (let i = 0; i < v.length;) {
+      let j = i + 1;
+      while (j < v.length && cls[j] === cls[i] && mi[j] === mi[i]) j++;
+      let t = esc(v.slice(i, j));
+      if (mi[i] >= 0) t = `<mark data-i="${mi[i]}">${t}</mark>`;
+      if (cls[i]) t = `<span class="${cls[i] === 1 ? 'lt-trig' : 'lt-look'}">${t}</span>`;
+      html += t; i = j;
+    }
+    ta._ltN = lt;
     const cs = getComputedStyle(ta);  // gleiche Schrift und Abstände, sonst liegen die Markierungen daneben
     for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderLeftWidth', 'borderRightWidth', 'borderBottomWidth']) b.style[k] = cs[k];
     b.style.width = ta.clientWidth + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth) + 'px';  // ohne Scrollbalken-Breite
@@ -242,10 +256,11 @@ const PromptUI = (() => {
     const tas = [...$$(`#${id}-pgrid textarea`), $(`#${id}-prompt`)].filter(Boolean);
     tas.forEach(ta => { ta._hlId = id; hlWrap(ta); });
     const q = hlQuery[id] || '';
-    let n = 0, f = 0;
-    tas.forEach(ta => { const k = paintHL(ta); if (ta.offsetParent) { n += k; if (k) f++; } });  // ausgeblendeter Modus zählt nicht
+    let n = 0, f = 0, lt = 0;
+    tas.forEach(ta => { const k = paintHL(ta); if (ta.offsetParent) { n += k; lt += ta._ltN; if (k) f++; } });  // ausgeblendeter Modus zählt nicht
+    $(`#${id}-ltleg`)?.classList.toggle('hidden', !lt);
     const out = $(`#${id}-psearch-n`);
-    if (out) out.textContent = !q.trim() ? '' : n ? `${n} Treffer${f > 1 ? ` in ${f} Feldern` : ''} · Enter: nächster` : 'nichts gefunden';
+    if (out) out.textContent = !q.trim() ? '' : n ? `${n} Treffer${f > 1 ? ` in ${f} Feldern` : ''} · Enter: springen` : 'nichts gefunden';
     $(`#${id}-psearch`)?.classList.toggle('none', !!q.trim() && !n);
     return tas;
   }
@@ -261,14 +276,14 @@ const PromptUI = (() => {
     const [ta, a, z] = hits[st];
     $$(`#${id}-pgrid .hlback mark.cur, .hlwrap mark.cur`).forEach(m => m.classList.remove('cur'));
     const idx = hits.filter(h => h[0] === ta).findIndex(h => h[1] === a);
-    const mk = ta._hl.querySelectorAll('mark')[idx];
-    mk?.classList.add('cur');
+    const pieces = ta._hl.querySelectorAll(`mark[data-i="${idx}"]`), mk = pieces[0];
+    pieces.forEach(m => m.classList.add('cur'));
     if (mk && ta.scrollHeight > ta.clientHeight) {  // langes Feld: Treffer in die Mitte scrollen
       ta.scrollTop = Math.max(0, mk.offsetTop - ta.clientHeight / 2); ta._hl.scrollTop = ta.scrollTop;
     }
     ta.closest('.pfield, .hlwrap')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     ta.setSelectionRange(a, z);  // so steht der Cursor schon richtig, wenn man ins Feld klickt
-    $(`#${id}-psearch-n`).textContent = `${st + 1} / ${hits.length} · Enter: nächster · Umschalt+Enter: zurück`;
+    $(`#${id}-psearch-n`).textContent = `${st + 1} / ${hits.length} · ⇧+Enter zurück`;
   }
   // Höhe neu berechnen, sobald ein Feld sichtbar wird oder seine Breite sich ändert (Fenstergröße, Bereichswechsel) –
   // sonst bleibt die beim Start im Verborgenen berechnete Höhe stehen und der Text wird abgeschnitten
@@ -305,7 +320,8 @@ const PromptUI = (() => {
         <button class="btn small" data-de="${id}" title="Auf Deutsch beschreiben und als Tags einfügen">🇩🇪 → Tags</button>
         <button class="btn small" data-booru="${id}" title="Tags von Danbooru, AIBooru, Safebooru, Gelbooru oder aus einer kopierten Liste übernehmen">⇩ Import</button>
         <button class="btn small ghost" id="${id}-pclear" title="Alle Prompt-Felder leeren" aria-label="Leeren">✕</button></div>
-      <div class="psearch"><input id="${id}-psearch" type="search" autocomplete="off" spellcheck="false" placeholder="🔍 In den Tags suchen – Treffer werden markiert"><span class="hint" id="${id}-psearch-n"></span></div>
+      <div class="psearch"><input id="${id}-psearch" type="search" autocomplete="off" spellcheck="false" placeholder="🔍 In den Tags suchen – Treffer werden markiert"><span class="hint" id="${id}-psearch-n"></span>
+        <span class="lt-legend hidden" id="${id}-ltleg" title="Farbig hinterlegt: Tags deiner aktiven LoRAs"><span class="lt-trig">LoRA-Trigger</span><span class="lt-look">von LoRA</span></span></div>
       ${fieldsHTML(id, KEYS)}
       <textarea id="${id}-prompt" rows="5" class="hidden" placeholder="1girl, solo, long silver hair, school uniform, cherry blossoms, smile"></textarea>
       <div class="hint">Tippen zeigt passende Tags – auch auf Deutsch („rote Ha…“) · ↑↓ + Enter · Tags springen nach dem Komma in ihr Feld · Gewichtung: Cursor in einen Tag setzen → Leiste oben rechts oder Strg+↑/↓ · keine doppelten Tags · Wildcards {rot|blau}</div>`;
@@ -337,6 +353,7 @@ const PromptUI = (() => {
         else if (e.key === 'Escape' && sIn.value) { e.stopPropagation(); sIn.value = ''; sIn.oninput(); }
       };
     }
+    searchAll(id);  // LoRA-Tags von Anfang an hervorheben (nicht erst nach einer Suche)
   }
   /* Was die Regeln nicht kennen („Sonstiges“), in der Danbooru-Tagliste nachschlagen: Figuren/Serien → Charakter,
      Künstler/Meta → Stil. Gibt die Zahl verschobener Tags zurück. */
@@ -413,7 +430,8 @@ const PromptUI = (() => {
 
   // Figuren, die das Modell schon über ihren Danbooru-Tag kennt (z. B. "frieren")
   const knownChars = text => split(text || '').filter(t => CHARS.has(norm(t)));
-  return { CATS, KEYS, spans, split, edit, replace, norm, repeatable, classify, sort, sortFields, autoMove, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
+  const paintAll = id => { if ($(`#${id}-pgrid`)) searchAll(id); };
+  return { paintAll, CATS, KEYS, spans, split, edit, replace, norm, repeatable, classify, sort, sortFields, autoMove, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
     get, setText, setMode, mode, state, restore, addTags, removeTags, knownChars };
 })();
 window.PromptUI = PromptUI;
