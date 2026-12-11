@@ -459,7 +459,10 @@ label.date input { padding: 4px 6px; }
 /* Abschnitte: Zustand in der Überschrift */
 .sum-state { font-weight: 400; font-size: 12px; color: var(--muted); margin-left: 4px; }
 .sum-state.on { color: var(--accent2); }
-.info { font-size: 12px; color: var(--accent); cursor: help; margin-left: auto; }
+.info { font-size: 12px; color: var(--accent); cursor: pointer; margin-left: auto; border-radius: 4px; padding: 1px 4px; user-select: none; }
+.info:hover, .info.open { background: #7c6cff26; }
+.info-pop { position: fixed; z-index: 400; max-width: 340px; padding: 10px 12px; background: var(--panel2); color: var(--text); border: 1px solid var(--accent);
+  border-radius: 8px; box-shadow: 0 8px 24px #0008; font-size: 12.5px; line-height: 1.45; white-space: pre-line; }
 
 /* Schnelleinstellungen rechts unter „Generieren“ */
 .quickset { margin: 10px 0 4px; display: flex; flex-direction: column; gap: 8px; }

@@ -1,7 +1,8 @@
 {
-  "version": "1.5.9",
+  "version": "1.5.10",
   "name": "WAI Studio",
   "changes": [
-    "Behoben: Nach dem Benutzen der Tag-Suche lag ein kleiner dunkler Fleck über dem Hinweistext unter den Prompt-Feldern"
+    "ⓘ-Hilfen öffnen sich jetzt per Klick als Blase (z. B. „So geht's“ bei Bereichen); Klick daneben oder Esc schließt sie",
+    "Gesichts-Fix: Ein Klick auf „ⓘ Was ist das?“ schaltet „Aktivieren“ nicht mehr um"
   ]
 }

@@ -260,7 +260,7 @@ function genPanelHTML(id, i2i = false) {
     ${slider(id + '-hsteps', 'Schritte', 5, 50, 1, 15)}
   </details>`}
   <details data-sum="face"><summary>Gesichts-Fix (wie ADetailer) <span class="sum-state" id="${id}-sum-face"></span></summary>
-    <label class="chk"><input type="checkbox" id="${id}-face"> Aktivieren <span class="info" title="Findet nach dem Generieren alle Gesichter, malt jedes in hoher Auflösung neu und setzt es nahtlos ein – schärfere Augen und Gesichter, besonders bei kleinen Figuren. Mit Bereichen bekommt jedes Gesicht den Prompt und die LoRAs seines Bereichs.">ⓘ</span></label>
+    <label class="chk"><input type="checkbox" id="${id}-face"> Aktivieren <span class="info" title="Findet nach dem Generieren alle Gesichter, malt jedes in hoher Auflösung neu und setzt es nahtlos ein – schärfere Augen und Gesichter, besonders bei kleinen Figuren. Mit Bereichen bekommt jedes Gesicht den Prompt und die LoRAs seines Bereichs.">ⓘ Was ist das?</span></label>
     ${slider(id + '-fden', 'Denoise', 0.1, 0.8, 0.05, 0.4)}
     ${slider(id + '-fconf', 'Erkennung ab', 0.1, 0.9, 0.05, 0.3)}
     ${slider(id + '-fpad', 'Rand (px)', 0, 128, 8, 32)}
@@ -371,6 +371,33 @@ const UNDO = {
   },
 };
 document.addEventListener('keydown', e => UNDO.key(e), true);
+
+/* ⓘ-Hilfen: Klick zeigt den Text als Blase (vorher nur Tooltip beim Warten mit der Maus). Steht das ⓘ in einem
+   <label>, darf der Klick das Häkchen nicht umschalten. Klick daneben oder Esc schließt. */
+const InfoTip = {
+  el: null, cur: null,
+  show(t) {
+    if (this.cur === t) return this.hide();
+    this.hide();
+    const text = t.dataset.help || t.title; if (!text) return;
+    if (t.title) { t.dataset.help = t.title; t.removeAttribute('title'); }  // sonst erscheint zusätzlich der Tooltip
+    const b = this.el = document.createElement('div');
+    b.className = 'info-pop'; b.textContent = text;
+    document.body.appendChild(b);
+    const r = t.getBoundingClientRect(), w = b.offsetWidth, h = b.offsetHeight;
+    b.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+    b.style.top = (r.bottom + 6 + h > innerHeight - 8 ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px';
+    this.cur = t; t.classList.add('open');
+  },
+  hide() { this.el?.remove(); this.el = null; this.cur?.classList.remove('open'); this.cur = null; },
+};
+document.addEventListener('click', e => {
+  const t = e.target.closest('.info');
+  if (t && (t.title || t.dataset.help)) { e.preventDefault(); e.stopPropagation(); return InfoTip.show(t); }
+  if (InfoTip.el && !e.target.closest('.info-pop')) InfoTip.hide();
+}, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && InfoTip.el) { InfoTip.hide(); e.stopPropagation(); } }, true);
+addEventListener('scroll', () => InfoTip.hide(), true);
 
 function initGenPanel(id, container, i2i = false) {
   GEN[id] = { loras: [], ip: [], cn: null, lastSeed: -1, root: container };
