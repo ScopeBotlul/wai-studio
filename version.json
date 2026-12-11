@@ -1,7 +1,7 @@
 {
-  "version": "1.5.8",
+  "version": "1.5.9",
   "name": "WAI Studio",
   "changes": [
-    "Galerie: In der Detailansicht kopiert ein Klick auf „Seed …“ den Seed in die Zwischenablage"
+    "Behoben: Nach dem Benutzen der Tag-Suche lag ein kleiner dunkler Fleck über dem Hinweistext unter den Prompt-Feldern"
   ]
 }

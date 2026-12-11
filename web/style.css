@@ -254,6 +254,7 @@ table.pk td, table.pk th { padding: 6px; border-bottom: 1px solid var(--line); t
 .psearch input.none { border-color: var(--err); }
 .psearch .hint { white-space: nowrap; font-size: 11px; }
 .hlwrap { position: relative; }
+.hlwrap:has(> textarea.hidden) > .hlback { display: none; }
 .hlwrap > textarea { position: relative; background: transparent !important; }
 .hlback { position: absolute; left: 0; top: 0; overflow: hidden; pointer-events: none; color: transparent; white-space: pre-wrap;
   overflow-wrap: break-word; word-break: break-word; background: var(--bg); border: 1px solid transparent; border-radius: 8px; box-sizing: border-box; }

@@ -233,6 +233,7 @@ const PromptUI = (() => {
     b.style.width = ta.clientWidth + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth) + 'px';  // ohne Scrollbalken-Breite
     b.innerHTML = html + '\n';  // letzte Zeile mitzählen, sonst verrutscht sie
     b.style.height = ta.offsetHeight + 'px'; b.scrollTop = ta.scrollTop;
+    b.style.display = ta.offsetParent ? '' : 'none';  // ausgeblendetes Feld (z. B. Freitext im Felder-Modus): Kopie auch weg, sonst bleibt ein dunkler Fleck
     ta._hlN = n;
     (ta.closest('.pfield') || ta.parentElement).classList.toggle('hl-hit', n > 0);
     return n;
@@ -316,7 +317,7 @@ const PromptUI = (() => {
     else { write(id, sort($(`#${id}-prompt`).value, { triggers: triggersOf(id) })); refine(id); }
     $$(`#${id}-pmode button`).forEach(b => b.classList.toggle('active', b.dataset.m === m));
     $(`#${id}-pgrid`).classList.toggle('hidden', m === 'free');
-    if (hlQuery[id]) requestAnimationFrame(() => searchAll(id));
+    if (id in hlQuery) requestAnimationFrame(() => searchAll(id));  // Kopien an den Wechsel anpassen
     $(`#${id}-prompt`).classList.toggle('hidden', m !== 'free');
   }
   function bindPanel(id) {
