@@ -1,8 +1,7 @@
 {
-  "version": "1.5.12",
+  "version": "1.5.13",
   "name": "WAI Studio",
   "changes": [
-    "Jede LoRA hat jetzt ihre eigene Farbe: Ihre Tags in den Prompt-Feldern und der Streifen am LoRA-Eintrag passen zusammen",
-    "LoRA-Tags sind deutlich kräftiger hervorgehoben (Trigger umrandet, Aussehen dick unterstrichen)"
+    "Keine rote Unterstreichung mehr: Die Rechtschreibprüfung ist in allen Feldern aus (Tags sind Englisch und gelten sonst als falsch geschrieben)"
   ]
 }
