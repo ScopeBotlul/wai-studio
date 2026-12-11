@@ -564,6 +564,16 @@ def tag_categories(body: dict):
     return tags.categories(names)
 
 
+@app.post("/api/tags/import")
+def tag_import(body: dict):
+    """Tags von Danbooru & Co. (Link/Nummer) oder aus einer kopierten Liste – noch ohne Übernahme."""
+    from . import booru
+    try:
+        return booru.load(str(body.get("source") or ""))
+    except ValueError as e:
+        _err(e)
+
+
 @app.get("/api/tags/search")
 def tag_search(q: str = "", limit: int = 14):
     return tags.search(q, min(40, max(1, limit)))

@@ -1,9 +1,9 @@
 {
-  "version": "1.5.3",
+  "version": "1.5.4",
   "name": "WAI Studio",
   "changes": [
-    "Getippte Tags springen nach dem Komma (oder beim Verlassen des Feldes) automatisch in ihr passendes Feld, z. B. „long hair“ von Charakter nach Aussehen",
-    "Sortieren: Tags, die keine Regel kennt, bleiben in ihrem Feld statt nach „Sonstiges“ zu wandern",
-    "Fehler behoben: Tags mit „o“ am Anfang (outdoors, ocean, onsen, obi, overalls …) wurden als Smiley erkannt und landeten bei „Ausdruck“"
+    "Neu: „⇩ Tags importieren“ – Tags per Link oder Nummer von Danbooru, AIBooru, Safebooru und Gelbooru oder aus einer kopierten Liste übernehmen",
+    "Prompt-Felder mit viel Text werden nicht mehr abgeschnitten: sie wachsen weiter mit und lassen sich danach scrollen",
+    "Sortieren kennt mehr Begriffe, z. B. fisheye perspective, dynamic composition, high contrast, dragon girl"
   ]
 }
