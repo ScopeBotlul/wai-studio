@@ -217,18 +217,26 @@ const PromptUI = (() => {
     return ta._hl = b;
   }
   /* Tags der aktiven LoRAs: Trigger (kräftig) und mit der LoRA eingefügtes Aussehen (dezent) */
+  // Eine Farbe pro LoRA (Reihenfolge der LoRA-Liste); Orange bleibt der Suche vorbehalten
+  const LORA_COLORS = ['#a78bfa', '#38bdf8', '#4ade80', '#f472b6', '#f87171', '#a3e635', '#22d3ee', '#e879f9'];
+  const loraColor = i => LORA_COLORS[i % LORA_COLORS.length];
+  /* Tag → [Nummer der LoRA, 1 = Trigger / 2 = mit eingefügt]; gehört ein Tag zu mehreren LoRAs, zählt die erste */
   function loraSets(id) {
-    const ls = window.GEN?.[id]?.loras || [];
-    return { trig: new Set(ls.flatMap(l => l.trigger || []).map(norm)), ins: new Set(ls.flatMap(l => l.inserted || []).map(norm)) };
+    const map = new Map();
+    (window.GEN?.[id]?.loras || []).forEach((l, i) => {
+      (l.trigger || []).forEach(t => { const k = norm(t); if (!map.has(k)) map.set(k, [i, 1]); });
+      (l.inserted || []).forEach(t => { const k = norm(t); if (!map.has(k)) map.set(k, [i, 2]); });
+    });
+    return map;
   }
   function paintHL(ta) {
     const b = ta._hl, v = ta.value, re = hlRegex(hlQuery[ta._hlId] || '');
-    const cls = new Uint8Array(v.length), mi = new Int32Array(v.length).fill(-1);
-    const { trig, ins } = loraSets(ta._hlId);
+    const cls = new Int16Array(v.length), mi = new Int32Array(v.length).fill(-1);  // cls: LoRA-Nr.·2 + Art, 0 = keine
+    const map = loraSets(ta._hlId);
     let lt = 0, n = 0;
-    if (trig.size || ins.size) for (const sp of spans(v)) {
-      const k = norm(sp.text), c = trig.has(k) ? 1 : ins.has(k) ? 2 : 0;
-      if (c) { lt++; cls.fill(c, sp.start, sp.end); }
+    if (map.size) for (const sp of spans(v)) {
+      const hit = map.get(norm(sp.text));
+      if (hit) { lt++; cls.fill(hit[0] * 2 + hit[1], sp.start, sp.end); }
     }
     if (re && re.source) for (const m of v.matchAll(re)) { if (!m[0]) break; mi.fill(n++, m.index, m.index + m[0].length); }
     // gleich markierte Stücke zusammenfassen; ein Treffer über eine LoRA-Grenze hinweg behält seine Nummer (data-i)
@@ -238,7 +246,7 @@ const PromptUI = (() => {
       while (j < v.length && cls[j] === cls[i] && mi[j] === mi[i]) j++;
       let t = esc(v.slice(i, j));
       if (mi[i] >= 0) t = `<mark data-i="${mi[i]}">${t}</mark>`;
-      if (cls[i]) t = `<span class="${cls[i] === 1 ? 'lt-trig' : 'lt-look'}">${t}</span>`;
+      if (cls[i]) t = `<span class="${cls[i] % 2 ? 'lt-trig' : 'lt-look'}" style="--lc:${loraColor((cls[i] - 1) >> 1)}">${t}</span>`;
       html += t; i = j;
     }
     ta._ltN = lt;
@@ -321,7 +329,7 @@ const PromptUI = (() => {
         <button class="btn small" data-booru="${id}" title="Tags von Danbooru, AIBooru, Safebooru, Gelbooru oder aus einer kopierten Liste übernehmen">⇩ Import</button>
         <button class="btn small ghost" id="${id}-pclear" title="Alle Prompt-Felder leeren" aria-label="Leeren">✕</button></div>
       <div class="psearch"><input id="${id}-psearch" type="search" autocomplete="off" spellcheck="false" placeholder="🔍 In den Tags suchen – Treffer werden markiert"><span class="hint" id="${id}-psearch-n"></span>
-        <span class="lt-legend hidden" id="${id}-ltleg" title="Farbig hinterlegt: Tags deiner aktiven LoRAs"><span class="lt-trig">LoRA-Trigger</span><span class="lt-look">von LoRA</span></span></div>
+        <span class="lt-legend hidden" id="${id}-ltleg" title="Tags deiner aktiven LoRAs – jede LoRA hat ihre Farbe (Streifen am LoRA-Eintrag)"><span class="lt-trig" style="--lc:#9aa0b4">Trigger</span><span class="lt-look" style="--lc:#9aa0b4">Aussehen</span><span>Farbe = LoRA</span></span></div>
       ${fieldsHTML(id, KEYS)}
       <textarea id="${id}-prompt" rows="5" class="hidden" placeholder="1girl, solo, long silver hair, school uniform, cherry blossoms, smile"></textarea>
       <div class="hint">Tippen zeigt passende Tags – auch auf Deutsch („rote Ha…“) · ↑↓ + Enter · Tags springen nach dem Komma in ihr Feld · Gewichtung: Cursor in einen Tag setzen → Leiste oben rechts oder Strg+↑/↓ · keine doppelten Tags · Wildcards {rot|blau}</div>`;
@@ -431,7 +439,7 @@ const PromptUI = (() => {
   // Figuren, die das Modell schon über ihren Danbooru-Tag kennt (z. B. "frieren")
   const knownChars = text => split(text || '').filter(t => CHARS.has(norm(t)));
   const paintAll = id => { if ($(`#${id}-pgrid`)) searchAll(id); };
-  return { paintAll, CATS, KEYS, spans, split, edit, replace, norm, repeatable, classify, sort, sortFields, autoMove, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
+  return { paintAll, loraColor, CATS, KEYS, spans, split, edit, replace, norm, repeatable, classify, sort, sortFields, autoMove, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
     get, setText, setMode, mode, state, restore, addTags, removeTags, knownChars };
 })();
 window.PromptUI = PromptUI;

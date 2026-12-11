@@ -514,7 +514,7 @@ function renderLoraChips(id) {
     const trig = (l.trigger || []).join(', ');
     const lt = a ? activationTags(lookFlags(l)) : { body: [], outfit: [] };
     return `
-    <div class="lora-chip" data-i="${i}">
+    <div class="lora-chip" data-i="${i}" style="--lc:${PromptUI.loraColor(i)}">
       ${l.preview ? `<img src="${l.preview}">` : '<div class="noimg"></div>'}
       <div class="nm" title="${esc(l.name)}">${esc(l.title || l.name)} ${loraCompat(l).html}</div>
       <input type="range" min="-1" max="2" step="0.05" value="${l.weight}">

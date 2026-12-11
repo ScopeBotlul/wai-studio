@@ -1,8 +1,8 @@
 {
-  "version": "1.5.11",
+  "version": "1.5.12",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Tags sind in den Prompt-Feldern hervorgehoben: Trigger lila hinterlegt, mit der LoRA eingefügtes Aussehen/Outfit lila unterstrichen – Legende neben der Suche",
-    "Behoben: „⇅ Sortieren“ hat Trigger aktiver LoRAs nicht zuverlässig ins Feld „Charakter“ gelegt"
+    "Jede LoRA hat jetzt ihre eigene Farbe: Ihre Tags in den Prompt-Feldern und der Streifen am LoRA-Eintrag passen zusammen",
+    "LoRA-Tags sind deutlich kräftiger hervorgehoben (Trigger umrandet, Aussehen dick unterstrichen)"
   ]
 }
