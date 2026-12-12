@@ -715,6 +715,8 @@ async function openLoraPicker(onPick) {
   const body = modal(`<h3>LoRA aus Sammlung wählen</h3>
     <div class="row"><input id="lp-filter" placeholder="Suchen: Name, Trigger, Aussehen (z. B. fox ears), Outfit, Stil …" style="flex:1" data-noac>
     <label class="chk sw" title="Nur Charakter-LoRAs anzeigen"><input type="checkbox" id="lp-chars" ${localStorage.getItem('wai-only-chars') === '1' ? 'checked' : ''}> 👤 Nur Charaktere</label>
+    <select id="lp-sort" title="Reihenfolge">${[['fit', 'Passende zuerst'], ['new', 'Neueste zuerst'], ['old', 'Älteste zuerst'], ['az', 'A – Z'], ['za', 'Z – A']]
+      .map(([k, t]) => `<option value="${k}" ${k === (localStorage.getItem('wai-lp-sort') || 'fit') ? 'selected' : ''}>${t}</option>`).join('')}</select>
     <button class="btn small" id="lp-browse">Neue LoRAs im Browser suchen</button></div>
     <div class="hint">Der Aktivierungs-Prompt (Trigger-Wörter, Outfit-Varianten, typisches Aussehen) wird automatisch ermittelt und in die passenden Prompt-Felder einsortiert.</div><br>
     <div class="picker-grid" id="lp-grid"></div>`);
@@ -722,8 +724,8 @@ async function openLoraPicker(onPick) {
     const f = $('#lp-filter').value.toLowerCase();
     const rank = { ok: 0, mid: 1, unk: 2, bad: 3 };
     const oc = $('#lp-chars').checked;
-    const items = list.filter(l => loraMatches(l, f) && (!oc || l.activation?.kind === 'charakter'))
-      .sort((a, b) => rank[loraCompat(a).cls] - rank[loraCompat(b).cls]);
+    const sv = $('#lp-sort').value, hits = list.filter(l => loraMatches(l, f) && (!oc || l.activation?.kind === 'charakter'));
+    const items = sv === 'fit' ? hits.sort((a, b) => rank[loraCompat(a).cls] - rank[loraCompat(b).cls]) : BR.sorted(hits, sv);
     $('#lp-grid').innerHTML = items.length ? items.map((l, i) => `
       <div class="lcard" data-n="${esc(l.name)}">
         <div class="thumb">${l.preview ? `<img src="${l.preview}" loading="lazy">` : ''}</div>
@@ -732,6 +734,7 @@ async function openLoraPicker(onPick) {
     $$('#lp-grid .lcard').forEach(c => c.onclick = () => { onPick(list.find(l => l.name === c.dataset.n)); closeModal(); });
   };
   $('#lp-filter', body).oninput = draw;
+  $('#lp-sort', body).onchange = e => { localStorage.setItem('wai-lp-sort', e.target.value); draw(); };
   $('#lp-chars', body).onchange = e => { localStorage.setItem('wai-only-chars', e.target.checked ? '1' : '0'); const c = $('#br-chars'); if (c) c.checked = e.target.checked; draw(); };
   $('#lp-browse', body).onclick = () => { closeModal(); showTab('browser'); };
   draw();
@@ -1626,8 +1629,7 @@ const BR = {
       .map(([k, t]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${t}</option>`).join('')}</select> `;
   },
   bindSort(redraw) { $('#br-lsort').onchange = e => { localStorage.setItem('wai-lora-sort', e.target.value); redraw(); }; },
-  sorted(items) {
-    const v = localStorage.getItem('wai-lora-sort') || 'new';
+  sorted(items, v = localStorage.getItem('wai-lora-sort') || 'new') {
     // Klammern, Unterstriche usw. am Anfang nicht mitzählen („[Arknights] Rossi“ steht bei A, nicht ganz vorne)
     const name = l => { const t = String(l.title || l.name || '').toLowerCase(); return t.replace(/^[^\p{L}\p{N}]+/u, '') || t; };
     const by = { new: (a, b) => (b.added || 0) - (a.added || 0), old: (a, b) => (a.added || 0) - (b.added || 0),

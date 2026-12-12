@@ -141,7 +141,7 @@ Suche nach Prompt-Tags, Seed oder Dateiname, Filter nach LoRA und Zeitraum, Favo
 ### WAI & NoobAI
 - Beide Modelle basieren auf Illustrious – LoRAs funktionieren meist in beide Richtungen, am besten aber auf dem Modell, für das sie trainiert wurden.
 - Jede LoRA zeigt ein Badge relativ zum aktiven Modell: **✓** passt · **≈** meist kompatibel (WAI ↔ NoobAI) · **✗** anderes Basismodell (Pony, SDXL). Erkannt wird das über das Civitai-Basismodell bzw. die Trainingsdaten in der Datei.
-- Im LoRA-Browser (Installiert) lässt sich die Markierung pro LoRA überschreiben (WAI / NoobAI / WAI + NoobAI) und nach Familie filtern. Sortierung: Neueste / Älteste zuerst (nach Download- bzw. Hinzufügedatum) oder A – Z / Z – A, auch bei Video-LoRAs; die Wahl wird gemerkt. Die LoRA-Auswahl sortiert passende LoRAs nach oben.
+- Im LoRA-Browser (Installiert) lässt sich die Markierung pro LoRA überschreiben (WAI / NoobAI / WAI + NoobAI) und nach Familie filtern. Sortierung: Neueste / Älteste zuerst (nach Download- bzw. Hinzufügedatum) oder A – Z / Z – A, auch bei Video-LoRAs; die Wahl wird gemerkt. Die LoRA-Auswahl („+ LoRA hinzufügen“) hat dieselbe Sortierung plus „Passende zuerst“ (Standard); die Video-LoRA-Auswahl folgt der Sortierung unter „Installiert“. Die LoRA-Auswahl sortiert passende LoRAs nach oben.
 - NoobAI-**V-Pred**-Modelle werden automatisch erkannt (v-prediction, Zero-SNR, CFG-Rescale 0,7). NoobAI-Checkpoints in BF16 werden speichersparend geladen.
 - Empfohlene NoobAI-Tags: `masterpiece, best quality, newest, absurdres, highres` · Negativ: `worst quality, old, early, low quality, lowres, signature, username, logo, bad hands, mutated hands` · Euler a, CFG 4–5, 28 Schritte.
 

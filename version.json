@@ -1,7 +1,8 @@
 {
-  "version": "1.5.14",
+  "version": "1.5.15",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser → Installiert: nach Download-Datum (Neueste/Älteste zuerst) oder A – Z / Z – A sortieren, auch bei Video-LoRAs; die Wahl wird gemerkt"
+    "LoRA-Auswahl („+ LoRA hinzufügen“): sortieren nach Passende zuerst, Neueste/Älteste zuerst oder A – Z / Z – A; die Wahl wird gemerkt",
+    "Die Video-LoRA-Auswahl übernimmt die Sortierung von „Installiert“"
   ]
 }

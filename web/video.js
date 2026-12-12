@@ -225,7 +225,7 @@ const VID = {
   },
   async pickLora() {
     const m = $('#vid-model').value;
-    const all = (await api('/api/video/loras').catch(() => [])).filter(l => !m || l.model === m);
+    const all = BR.sorted((await api('/api/video/loras').catch(() => [])).filter(l => !m || l.model === m));  // Reihenfolge wie unter „Installiert“
     const body = modal(`<h3>Video-LoRA wählen</h3><div class="hint">High- und Low-Datei einer LoRA sind ein Eintrag – beim Auswählen werden automatisch beide geladen.</div>
       ${all.length ? `<div class="vid-pick">${all.map((l, i) => `<button class="vid-pick-i" data-i="${i}">
         ${l.preview ? `<img src="${l.preview}">` : '<span>🎬</span>'}<b>${esc(l.title)}</b>
