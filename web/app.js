@@ -776,7 +776,7 @@ async function openLoraPicker(onPick) {
     const rank = { ok: 0, mid: 1, unk: 2, bad: 3 };
     const cat = $('#lp-cat').value;
     const sv = $('#lp-sort').value, hits = list.filter(l => loraMatches(l, f) && loraCat.ok(l, cat));
-    const items = sv === 'fit' ? hits.sort((a, b) => rank[loraCompat(a).cls] - rank[loraCompat(b).cls]) : BR.sorted(hits, sv);
+    const items = sv === 'fit' ? BR.sorted(hits, 'new').sort((a, b) => rank[loraCompat(a).cls] - rank[loraCompat(b).cls]) : BR.sorted(hits, sv);  // gleich passend: neueste zuerst
     $('#lp-grid').innerHTML = items.length ? items.map((l, i) => `
       <div class="lcard" data-n="${esc(l.name)}">
         <div class="thumb">${LPREV.url(l) ? `<img src="${LPREV.url(l)}" loading="lazy">` : ''}</div>

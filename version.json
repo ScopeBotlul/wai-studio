@@ -1,8 +1,8 @@
 {
-  "version": "1.5.45",
+  "version": "1.5.46",
   "name": "WAI Studio",
   "changes": [
-    "LyCORIS-LoRAs (LoHa, LoKr) lassen sich jetzt benutzen: Sie werden beim Laden in normale LoRAs umgewandelt – bei LoHa exakt, ohne Qualitätsverlust",
-    "Kann eine LoRA nicht geladen werden, zeigt die Meldung nur noch eine kurze Zeile statt Tausender Schlüsselnamen"
+    "Per Drag & Drop importierte LoRAs erscheinen sofort unter LoRA-Browser → Installiert (bei „Neueste zuerst“ ganz oben) – vorher wurde die Liste erst nach einem Wechsel aktualisiert; dasselbe für Video-LoRAs",
+    "LoRA-Auswahl „Passende zuerst“: Gleich gut passende LoRAs stehen jetzt nach Datum (neueste zuerst) statt alphabetisch"
   ]
 }

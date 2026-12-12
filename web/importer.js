@@ -215,7 +215,7 @@ const ModelDrop = {
     const tab = activeTab();
     if (r.kind === 'lora') {
       toast(r.existed ? `LoRA „${r.name}“ war schon installiert` : `LoRA „${r.name}“ installiert`, 'ok');
-      if (window.BR?.src === 'local') BR.local?.();
+      if (typeof BR !== 'undefined' && BR.src === 'local') BR.local?.();  // const-Objekte liegen nicht auf window
       const id = tab === 'txt2img' ? 't2i' : tab === 'img2img' ? 'i2i' : null;
       if (id) {  // gleich in den aktuellen Prompt
         const m = (await api('/api/loras').catch(() => [])).find(x => x.name === r.name || x.name.split('/').pop() === r.name);
@@ -223,7 +223,7 @@ const ModelDrop = {
       }
     } else if (r.kind === 'video_lora') {
       toast(r.existed ? `Video-LoRA „${r.name}“ war schon installiert` : `Video-LoRA „${r.name}“ installiert – unter „Bild → Video“ wählbar`, 'ok');
-      if (window.VID) VID.refresh?.();
+      if (typeof VID !== 'undefined') VID.refresh?.();
     } else if (r.kind === 'checkpoint') {
       toast(r.existed ? `Modell „${r.name}“ war schon installiert` : `Modell „${r.name}“ installiert – oben in der Modell-Auswahl aktivieren`, 'ok');
       await MODELS.refresh?.();
