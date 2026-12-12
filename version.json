@@ -1,7 +1,8 @@
 {
-  "version": "1.5.30",
+  "version": "1.5.31",
   "name": "WAI Studio",
   "changes": [
-    "Galerie: Fertige Comic-Seiten werden erkannt – statt „Keine Generierungsdaten“ gibt es „📖 Im Comic Studio öffnen“, das das Projekt auf der richtigen Seite lädt (auch über „Einstellungen übernehmen“ im Rechtsklick-Menü)"
+    "Comic Studio: „Speichern“ speichert jetzt auch die fertigen Seiten als Bild – vorher landete nur die Projektdatei auf der Platte und in der Galerie erschien nichts Neues",
+    "Comic Studio: Wird unter anderem Namen gespeichert (Name schon vergeben), zeigt die Meldung den tatsächlichen Namen"
   ]
 }

@@ -822,7 +822,8 @@ const Comic = (() => {
     try {
       if (withPages) await pagesReady(P.pages);
       const r = await post('/api/comic/save', { name: P.name, project: serialize(), pages: withPages ? P.pages.map(pageDataURL) : [] });
-      toast(withPages ? `Gespeichert (${r.pages.length} Seiten in outputs/comics)` : 'Projekt gespeichert', 'ok');
+      const as = r.project && r.project !== P.name ? ` als „${r.project}“` : '';
+      toast(withPages ? `Gespeichert${as}: Projekt + ${r.pages.length} ${r.pages.length === 1 ? 'Seite' : 'Seiten'} (Galerie → Comics)` : `Projekt gespeichert${as}`, 'ok');
       loadProjectList();
       return r;
     } catch (e) { toast(e.message, 'err'); }
@@ -858,7 +859,7 @@ const Comic = (() => {
       const r = await save(true);
       if (r) r.pages.forEach((u, i) => download(u, `${P.name}_seite${i + 1}.png`));
     };
-    $('#cm-save').onclick = () => save(false);
+    $('#cm-save').onclick = () => save(true);  // Seiten mitspeichern, sonst bleibt die Galerie auf dem alten Stand
     $('#cm-new').onclick = async () => {
       if (!await ask('Neues Projekt beginnen? Nicht gespeicherte Änderungen gehen verloren.', { ok: 'Neues Projekt', danger: true })) return;
       P = newProject(); pageIdx = 0; sel = { type: 'panel', i: 0 };
