@@ -2005,17 +2005,18 @@ const GAL = {
      Bilder lassen sich auf ein Album ziehen (ausgewählte gleich mit). */
   albums(r) {
     this._albums = r;
-    const cur = $('#gal-col').value, C = this.colName(), all = r.albums || [];
+    const cur = $('#gal-col').value, all = r.albums || [];
+    const C = this.barLevel ?? this.colName();  // beim Ziehen: gerade aufgeklapptes Album, sonst das geöffnete
     const card = (v, name, n, cover, icon, cls = '', subs = 0, title = name) => `<div class="galb ${cls} ${cur === v ? 'on' : ''}" data-v="${esc(v)}" title="${esc(title)}">
       <div class="galb-img">${cover ? `<img src="${cover}" loading="lazy" alt="">` : `<span>${icon}</span>`}</div>
       <div class="galb-t"><b>${esc(name)}</b><span class="hint">${n} Bild${n === 1 ? '' : 'er'}${subs ? ` · ${subs} Unteralb${subs === 1 ? 'um' : 'en'}` : ''}</span></div>
       ${v.startsWith('c:') && cur === v ? '<button class="galb-set" title="Album umbenennen, verschieben, Titelbild, löschen">⚙</button>' : ''}</div>`;
-    const alb = a => card('c:' + a.name, this.leaf(a.name), a.n, a.cover, '▣', 'alb' + (a.cover_nsfw ? ' nsfw' : ''), a.subs, this.label(a.name));
-    const kids = all.filter(a => this.parentOf(a.name) === C).map(alb).join('');
+    const alb = (a, kid) => card('c:' + a.name, this.leaf(a.name), a.n, a.cover, '▣', 'alb' + (kid ? ' kid' : '') + (a.cover_nsfw ? ' nsfw' : ''), a.subs, this.label(a.name));
+    const kids = all.filter(a => this.parentOf(a.name) === C).map(a => alb(a, true)).join('');
     let head;
     if (C) {  // in einem Album: zurück · das Album selbst · seine Unteralben
       const up = this.parentOf(C), me = all.find(a => a.name === C) || { name: C, n: 0, subs: 0 };
-      head = `<div class="galb up ${up ? 'alb' : ''}" data-v="${up ? 'c:' + esc(up) : ''}" title="Eine Ebene zurück">
+      head = `<div class="galb up ${up ? 'alb' : ''}" data-v="${up ? 'c:' + esc(up) : ''}" data-up="${esc(up)}" title="Eine Ebene zurück – Album hierher ziehen legt es eine Ebene höher">
           <div class="galb-img"><span>↩</span></div><div class="galb-t"><b>${up ? esc(this.leaf(up)) : 'Alle Bilder'}</b><span class="hint">zurück</span></div></div>` + alb(me);
     } else {
       head = card('', 'Alle Bilder', r.all ?? r.total, null, '▦')
@@ -2025,7 +2026,38 @@ const GAL = {
     $('#gal-albums').innerHTML = head + kids
       + `<div class="galb new" data-new title="${C ? `Unteralbum in „${esc(this.label(C))}“ anlegen` : 'Neues Album anlegen'} – ausgewählte Bilder kommen gleich hinein">
           <div class="galb-img"><span>＋</span></div><div class="galb-t"><b>${C ? 'Neues Unteralbum' : 'Neues Album'}</b><span class="hint">${all.length ? 'oder Bilder hierher ziehen' : 'Bilder hierher ziehen'}</span></div></div>`;
+    const isAlb = e => e.dataTransfer?.types?.includes('text/wai-album');
+    // Beim Ziehen kurz über einem Album (oder ↩) halten → es klappt auf und zeigt seine Unteralben als Ziele
+    const spring = (el, level) => {
+      el.addEventListener('dragenter', () => { clearTimeout(this._spr); this._spr = setTimeout(() => {
+        if (!$('#gal-albums').classList.contains('dragging')) return;
+        this.barLevel = level; this.albums(this._albums); $('#gal-albums').classList.add('dragging');
+      }, 750); });
+      el.addEventListener('dragleave', () => clearTimeout(this._spr));
+    };
     $$('#gal-albums .galb').forEach(el => {
+      if (el.classList.contains('kid')) {  // Album ziehen: auf ein anderes Album (hinein) oder auf ↩ (eine Ebene höher)
+        el.draggable = true;
+        el.ondragstart = e => {
+          e.dataTransfer.setData('text/wai-album', el.dataset.v.slice(2)); e.dataTransfer.effectAllowed = 'move';
+          $('#gal-albums').classList.add('dragging', 'drag-album');
+        };
+        el.ondragend = () => this.endDrag();
+      }
+      if (el.classList.contains('alb') && !el.classList.contains('up')) spring(el, el.dataset.v.slice(2));
+      if (el.classList.contains('up')) {
+        spring(el, el.dataset.up || '');
+        el.ondragover = e => { e.preventDefault(); el.classList.add('drop'); };
+        el.ondragleave = () => el.classList.remove('drop');
+        el.ondrop = async e => {
+          e.preventDefault(); el.classList.remove('drop');
+          if (isAlb(e)) return this.moveAlbum(e.dataTransfer.getData('text/wai-album'), el.dataset.up || '');
+          const paths = this.dragPaths(e);
+          if (paths.length && el.dataset.up) this.addTo(el.dataset.up, paths);
+        };
+        el.onclick = () => { this.barLevel = null; $('#gal-col').value = el.dataset.v; this.load(true); };
+        return;
+      }
       if (el.dataset.new != null) {
         el.onclick = () => this.newAlbum([...this.sel]);
         el.ondragover = e => { e.preventDefault(); el.classList.add('drop'); };
@@ -2043,12 +2075,10 @@ const GAL = {
         el.ondragleave = () => el.classList.remove('drop');
         el.ondrop = async e => {
           e.preventDefault(); el.classList.remove('drop');
+          if (isAlb(e)) return v.startsWith('c:') && this.moveAlbum(e.dataTransfer.getData('text/wai-album'), v.slice(2));
           const paths = this.dragPaths(e); if (!paths.length) return;
           if (v === '__fav') return this.favorite(paths, true);
-          try { await post('/api/gallery/collection', { name: v.slice(2), add: paths }); } catch (er) { return toast(er.message, 'err'); }
-          toast(`${paths.length} Bild${paths.length > 1 ? 'er' : ''} → „${this.label(v.slice(2))}“`, 'ok');
-          this.items.filter(i => paths.includes(i.path)).forEach(i => { if (!i.cols.includes(v.slice(2))) i.cols.push(v.slice(2)); });
-          this.refreshAlbums();
+          this.addTo(v.slice(2), paths);
         };
       }
     });
@@ -2061,6 +2091,29 @@ const GAL = {
     $('#gal-count').textContent = `${this.total} Bilder`;
     const g = this.days?.[it.day];
     if (g) { g.n--; $('.gday-n', g.sec).textContent = g.n; if (!g.n) { g.sec.remove(); delete this.days[it.day]; } }
+  },
+  async addTo(name, paths) {
+    try { await post('/api/gallery/collection', { name, add: paths }); } catch (er) { return toast(er.message, 'err'); }
+    toast(`${paths.length} Bild${paths.length > 1 ? 'er' : ''} → „${this.label(name)}“`, 'ok');
+    this.items.filter(i => paths.includes(i.path)).forEach(i => { if (!i.cols.includes(name)) i.cols.push(name); });
+    this.endDrag(); this.refreshAlbums();
+  },
+  /* Album samt Unteralben in ein anderes Album legen ('' = oberste Ebene) */
+  async moveAlbum(src, target) {
+    this.endDrag();
+    if (!src || src === target || this.parentOf(src) === target) return;
+    if (target.startsWith(src + '/')) return toast('Ein Album kann nicht in sein eigenes Unteralbum.', 'err');
+    const nn = (target ? target + '/' : '') + this.leaf(src);
+    try { await post('/api/gallery/collection', { name: src, rename: nn }); } catch (er) { return toast(er.message, 'err'); }
+    toast(`„${this.leaf(src)}“ → ${target ? `„${this.label(target)}“` : 'oberste Ebene'}`, 'ok');
+    const c = this.colName();  // war man in dem verschobenen Album, mitwandern
+    if (c === src || c.startsWith(src + '/')) { $('#gal-col').value = 'c:' + nn + c.slice(src.length); this.load(true); }
+    else this.refreshAlbums();
+  },
+  endDrag() {
+    clearTimeout(this._spr);
+    $('#gal-albums').classList.remove('dragging', 'drag-album');
+    if (this.barLevel != null) { this.barLevel = null; if (this._albums) this.albums(this._albums); }
   },
   dragPaths(e) { try { return JSON.parse(e.dataTransfer.getData('text/wai-paths') || '[]'); } catch { return []; } },
   async refreshAlbums() {
@@ -2101,12 +2154,12 @@ const GAL = {
     d.ondragstart = e => {
       const ps = this.sel.has(it.path) ? [...this.sel] : [it.path];
       e.dataTransfer.setData('text/wai-paths', JSON.stringify(ps)); e.dataTransfer.effectAllowed = 'copy';
-      $('#gal-albums').classList.add('dragging');
+      $('#gal-albums').classList.add('dragging');  // Leiste klebt beim Ziehen oben, auch wenn weit nach unten gescrollt
     };
-    d.ondragend = () => $('#gal-albums').classList.remove('dragging');
-    $('img', d).onclick = e => { if (this.selecting || e.shiftKey || e.ctrlKey) this.toggle(it, d); else this.view(it); };
+    d.ondragend = () => this.endDrag();
+    $('img', d).onclick = e => { if (this.selecting || e.shiftKey || e.ctrlKey || e.metaKey) this.pick(it, d, e); else this.view(it); };
     $('.gstar', d).onclick = e => { e.stopPropagation(); this.favorite([it.path], !it.fav); };
-    $('.gcheck', d).onclick = e => { e.stopPropagation(); this.toggle(it, d); };
+    $('.gcheck', d).onclick = e => { e.stopPropagation(); this.pick(it, d, e); };
     it._el = d;
     return d;
   },
@@ -2115,6 +2168,18 @@ const GAL = {
     this.items.filter(i => paths.includes(i.path)).forEach(i => { i.fav = on; $('.gstar', i._el)?.classList.toggle('on', on); });
     if ($('#gal-col').value === '__fav' && !on) this.load(true);
     else if (paths.length > 1) toast(`${paths.length} Bilder als Favorit markiert`, 'ok');
+  },
+  /* Umschalt+Klick: alles zwischen dem zuletzt angeklickten und diesem Bild auswählen; sonst einzeln umschalten */
+  pick(it, d, e) {
+    const a = this.items.findIndex(i => i.path === this._last), b = this.items.indexOf(it);
+    if (e.shiftKey && a >= 0 && b >= 0 && a !== b && !this.compareA) {
+      if (!this.selecting) this.setSelecting(true);
+      this.items.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(i => { this.sel.add(i.path); i._el?.classList.add('sel'); });
+      this._last = it.path;
+      return this.selbar();
+    }
+    this._last = it.path;
+    this.toggle(it, d);
   },
   toggle(it, d) {
     if (!this.selecting) this.setSelecting(true);
@@ -2130,7 +2195,7 @@ const GAL = {
   },
   setSelecting(on) {
     this.selecting = on;
-    if (!on) { this.sel.clear(); this.compareA = null; $$('.gitem.sel').forEach(x => x.classList.remove('sel')); }
+    if (!on) { this.sel.clear(); this.compareA = null; this._last = null; $$('.gitem.sel').forEach(x => x.classList.remove('sel')); }
     $('#gal-grid').classList.toggle('selecting', on);
     $('#gal-select').classList.toggle('primary', on);
     this.selbar();

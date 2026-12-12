@@ -212,7 +212,7 @@ const PromptUI = (() => {
     const b = document.createElement('div'); b.className = 'hlback'; b.setAttribute('aria-hidden', 'true');
     ta.before(w); w.append(b, ta);
     ta.addEventListener('scroll', () => { b.scrollTop = ta.scrollTop; });
-    ta.addEventListener('input', () => hlQuery[ta._hlId] ? searchAll(ta._hlId) : paintHL(ta));
+    ta.addEventListener('input', () => { if (hlQuery[ta._hlId] && ta.closest(`#${ta._hlId}-pgrid`) || ta.id === `${ta._hlId}-prompt`) searchAll(ta._hlId); else paintHL(ta); });
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => ta._hl && paintHL(ta)).observe(ta);  // Freitext lässt sich größer ziehen
     return ta._hl = b;
   }
@@ -438,8 +438,10 @@ const PromptUI = (() => {
 
   // Figuren, die das Modell schon über ihren Danbooru-Tag kennt (z. B. "frieren")
   const knownChars = text => split(text || '').filter(t => CHARS.has(norm(t)));
-  const paintAll = id => { if ($(`#${id}-pgrid`)) searchAll(id); };
-  return { paintAll, loraColor, CATS, KEYS, spans, split, edit, replace, norm, repeatable, classify, sort, sortFields, autoMove, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
+  /* Textfelder der Bereiche: LoRA-Tags dort genauso farbig hervorheben */
+  const paintRegions = id => $$(`#${id}-reg-list textarea`).forEach(ta => { ta._hlId = id; hlWrap(ta); paintHL(ta); });
+  const paintAll = id => { if ($(`#${id}-pgrid`)) searchAll(id); paintRegions(id); };
+  return { paintAll, paintRegions, loraColor, CATS, KEYS, spans, split, edit, replace, norm, repeatable, classify, sort, sortFields, autoMove, join, fieldsHTML, bindFields, read, write, panelHTML, bindPanel,
     get, setText, setMode, mode, state, restore, addTags, removeTags, knownChars };
 })();
 window.PromptUI = PromptUI;

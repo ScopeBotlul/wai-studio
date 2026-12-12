@@ -596,6 +596,7 @@ const Regions = {
     $$(`#${id}-reg-list textarea`).forEach(t => t.onchange = () => { if (g.regOn) { this.fixCount(id); promptChanged(id); } });
     $$(`#${id}-reg-list [data-ch]`).forEach(b => b.onclick = () => CHARS.open({ id, region: +b.dataset.ch }));
     $$(`#${id}-reg-list [data-del]`).forEach(b => b.onclick = () => this.removeRegion(id, +b.dataset.del));
+    PromptUI.paintRegions(id);  // LoRA-Tags in den Bereichen farbig wie in den Prompt-Feldern
     $$('.reg-box', st).forEach(box => box.onpointerdown = e => this.drag(id, e, box));
     g.loras.forEach(l => { if (l.region != null && l.region >= g.regions.length) l.region = null; });
     // je Panel merken (t2i und i2i getrennt), sonst zeichnet das eine die LoRA-Chips des anderen nicht neu

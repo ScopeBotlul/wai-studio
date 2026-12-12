@@ -1,8 +1,11 @@
 {
-  "version": "1.5.15",
+  "version": "1.5.16",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Auswahl („+ LoRA hinzufügen“): sortieren nach Passende zuerst, Neueste/Älteste zuerst oder A – Z / Z – A; die Wahl wird gemerkt",
-    "Die Video-LoRA-Auswahl übernimmt die Sortierung von „Installiert“"
+    "Galerie: Beim Ziehen von Bildern bleibt die Album-Leiste oben sichtbar, auch wenn man weit nach unten gescrollt hat",
+    "Kurz über einem Album halten klappt es auf – so lassen sich Bilder direkt in Unteralben ziehen",
+    "Alben per Drag & Drop in ein anderes Album legen, oder auf „↩“ eine Ebene höher",
+    "Umschalt+Klick wählt alle Bilder zwischen dem zuletzt angeklickten und dem aktuellen aus",
+    "LoRA-Tags sind jetzt auch in den Textfeldern der Bereiche farbig hervorgehoben"
   ]
 }
