@@ -1,7 +1,7 @@
 {
-  "version": "1.5.32",
+  "version": "1.5.33",
   "name": "WAI Studio",
   "changes": [
-    "Behoben: Nach dem Ablegen einer LoRA-/Modelldatei in „Prompt → Bild“ blieb der Hinweis „Bild ablegen …“ stehen"
+    "F5 bzw. Strg+R laden die Oberfläche jetzt auch im App-Fenster neu (dort sind die Browser-Tasten abgeschaltet)"
   ]
 }

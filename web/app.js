@@ -372,6 +372,10 @@ const UNDO = {
   },
 };
 document.addEventListener('keydown', e => UNDO.key(e), true);
+// Neu laden: Im App-Fenster (pywebview) sind die Browser-Tasten abgeschaltet – F5 / Strg+R selbst umsetzen
+document.addEventListener('keydown', e => {
+  if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'r')) { e.preventDefault(); location.reload(); }
+}, true);
 
 /* ⓘ-Hilfen: Klick zeigt den Text als Blase (vorher nur Tooltip beim Warten mit der Maus). Steht das ⓘ in einem
    <label>, darf der Klick das Häkchen nicht umschalten. Klick daneben oder Esc schließt. */
