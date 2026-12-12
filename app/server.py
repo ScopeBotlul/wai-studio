@@ -439,7 +439,10 @@ def local_loras(all: bool = False):
             upd = None  # neue Version ist schon installiert
         if upd:
             upd = dict(upd, file=_update_filename(upd))
-        out.append({"name": l["name"], "size_mb": round(p.stat().st_size / 1e6, 1), "external": l["external"],
+        stt = p.stat()
+        # „hinzugefügt“: unter Windows ist st_ctime die Erstellzeit (Download/Kopie), st_mtime bleibt beim Kopieren alt
+        out.append({"name": l["name"], "size_mb": round(stt.st_size / 1e6, 1), "external": l["external"],
+                    "added": int(max(stt.st_ctime, stt.st_mtime)),
                     "arch": l["arch"], "folder": str(p.parent),
                     "title": meta.get("modelName") or p.stem, "version": meta.get("versionName"),
                     "trainedWords": meta.get("trainedWords", []), "modelId": meta.get("modelId"),

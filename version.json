@@ -1,7 +1,7 @@
 {
-  "version": "1.5.13",
+  "version": "1.5.14",
   "name": "WAI Studio",
   "changes": [
-    "Keine rote Unterstreichung mehr: Die Rechtschreibprüfung ist in allen Feldern aus (Tags sind Englisch und gelten sonst als falsch geschrieben)"
+    "LoRA-Browser → Installiert: nach Download-Datum (Neueste/Älteste zuerst) oder A – Z / Z – A sortieren, auch bei Video-LoRAs; die Wahl wird gemerkt"
   ]
 }

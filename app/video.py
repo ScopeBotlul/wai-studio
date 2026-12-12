@@ -331,6 +331,8 @@ def list_loras() -> list[dict]:
                                     "base": meta.get("baseModel", ""), "preview": None,
                                     "trainedWords": meta.get("trainedWords") or [], "modelId": meta.get("modelId")})
         g["files"][part] = p.name
+        stt = p.stat()
+        g["added"] = max(g.get("added", 0), int(max(stt.st_ctime, stt.st_mtime)))
         prev = Path(str(p.with_suffix("")) + ".preview.jpg")
         if prev.exists() and not g["preview"]:
             g["preview"] = f"/video-lora-preview/{prev.name}"

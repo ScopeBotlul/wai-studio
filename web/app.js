@@ -1402,8 +1402,9 @@ const BR = {
     const list = await api('/api/video/loras').catch(() => []);
     if (req !== this.req || this.src !== 'local' || !this.video) return;
     const f = $('#br-query').value.toLowerCase();
-    const items = list.filter(l => !f || (l.title + ' ' + l.name + ' ' + l.trainedWords.join(' ')).toLowerCase().includes(f));
-    $('#br-info').textContent = `${items.length} installierte Video-LoRAs (models/video_loras)`;
+    const items = this.sorted(list.filter(l => !f || (l.title + ' ' + l.name + ' ' + l.trainedWords.join(' ')).toLowerCase().includes(f)));
+    $('#br-info').innerHTML = this.sortSel() + `${items.length} installierte Video-LoRAs (models/video_loras)`;
+    this.bindSort(() => this.localVideo());
     $('#br-grid').innerHTML = items.length ? '' : '<span class="hint">Noch keine Video-LoRAs – unter „Civitai durchsuchen“ welche herunterladen.</span>';
     items.forEach(l => {
       const el = document.createElement('div');
@@ -1618,6 +1619,21 @@ const BR = {
       });
     } catch (e) { toast(e.message, 'err'); }
   },
+  /* Sortierung für „Installiert“ (Bild- und Video-LoRAs), wird gemerkt */
+  sortSel() {
+    const v = localStorage.getItem('wai-lora-sort') || 'new';
+    return `<select id="br-lsort" title="Installierte LoRAs sortieren">${[['new', 'Neueste zuerst'], ['old', 'Älteste zuerst'], ['az', 'A – Z'], ['za', 'Z – A']]
+      .map(([k, t]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${t}</option>`).join('')}</select> `;
+  },
+  bindSort(redraw) { $('#br-lsort').onchange = e => { localStorage.setItem('wai-lora-sort', e.target.value); redraw(); }; },
+  sorted(items) {
+    const v = localStorage.getItem('wai-lora-sort') || 'new';
+    // Klammern, Unterstriche usw. am Anfang nicht mitzählen („[Arknights] Rossi“ steht bei A, nicht ganz vorne)
+    const name = l => { const t = String(l.title || l.name || '').toLowerCase(); return t.replace(/^[^\p{L}\p{N}]+/u, '') || t; };
+    const by = { new: (a, b) => (b.added || 0) - (a.added || 0), old: (a, b) => (a.added || 0) - (b.added || 0),
+      az: (a, b) => name(a).localeCompare(name(b), 'de'), za: (a, b) => name(b).localeCompare(name(a), 'de') }[v] || (() => 0);
+    return [...items].sort(by);
+  },
   /* „Installiert“ neu zeichnen – im Video-Modus die Video-LoRAs (alle Aufrufer landen hier). */
   async local() {
     if (this.video) return this.localVideo();
@@ -1630,13 +1646,13 @@ const BR = {
       const famOk = l => !ff || (ff === 'passend' ? loraCompat(l).cls !== 'bad'
         : (l.compat || l.family) === ff || (l.compat === 'beide' && ['wai', 'noobai'].includes(ff)));
       const onlyChars = $('#br-chars').checked;
-      const items = list.filter(l => loraMatches(l, f) && famOk(l) && (!onlyChars || l.activation?.kind === 'charakter'));
+      const items = this.sorted(list.filter(l => loraMatches(l, f) && famOk(l) && (!onlyChars || l.activation?.kind === 'charakter')));
       const missing = list.filter(l => !l.activation).length;
       const noPrev = list.filter(l => !l.preview && !LPREV.busy(l.name));
       const upd = list.filter(l => l.update);
       const famSel = `<select id="br-fam" title="Nach Modellfamilie filtern">${[['', 'Alle Familien'], ['passend', `Passend zu ${FAM_NAME[MODELS.fam] || 'aktivem Modell'}`], ['wai', 'WAI'], ['noobai', 'NoobAI'], ['beide', 'WAI + NoobAI'], ['unbekannt', 'unbekannt']]
         .map(([v, t]) => `<option value="${v}" ${v === ff ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select> `;
-      $('#br-info').innerHTML = famSel + `${items.length} installierte ${onlyChars ? 'Charakter-' : ''}LoRAs` + (missing
+      $('#br-info').innerHTML = this.sortSel() + famSel + `${items.length} installierte ${onlyChars ? 'Charakter-' : ''}LoRAs` + (missing
         ? ` · <b>${missing}</b> ohne ermittelte Aktivierung <button class="btn small primary" id="br-analyze">Aktivierung für alle ermitteln</button>` : ' · Aktivierung für alle ermittelt ✓')
         + (noPrev.length ? ` · <b>${noPrev.length}</b> ohne Vorschau <button class="btn small" id="br-prev-all">🖼 Vorschau für alle erzeugen</button>` : '')
         + (upd.length ? ` · <b class="upd-txt">${upd.length} Update${upd.length > 1 ? 's' : ''} verfügbar</b>` : '')
@@ -1644,6 +1660,7 @@ const BR = {
         + ' <button class="btn small" id="br-scan" title="Alle Laufwerke nach LoRAs durchsuchen, die mit WAI/NoobAI funktionieren – z. B. aus ComfyUI, Forge, Downloads">💻 PC durchsuchen</button>';
       $('#br-scan').onclick = () => SCAN.open();
       $('#br-fam').onchange = e => { this.famFilter = e.target.value; this.local(); };
+      this.bindSort(() => this.local());
       if ($('#br-analyze')) $('#br-analyze').onclick = () => this.analyzeAll();
       if ($('#br-prev-all')) $('#br-prev-all').onclick = () => { noPrev.forEach(l => LPREV.make(l.name)); toast(`${noPrev.length} Vorschaubilder werden erzeugt (Warteschlange)`); };
       $('#br-upd-check').onclick = () => UPD.checkLoras(true);
