@@ -32,8 +32,26 @@ def _load():
         _tags = [(r["name"], int(r["category"])) for r in csv.DictReader(f)]
 
 
-def tag_image(img: Image.Image, general_threshold=0.35, character_threshold=0.85) -> dict:
+# Wie beim Tag-Import: sexualisierte Minderjährige werden nicht vorgeschlagen
+_NEVER = {"loli", "shota", "toddlercon", "lolidom", "shotadom", "lolicon", "shotacon"}
+_CHILD = {"child", "female_child", "male_child", "toddler", "baby", "aged_down", "kindergarten_uniform"}
+FLOOR = 0.15  # darunter wird nichts zurückgegeben (der Dialog filtert per Regler weiter)
+
+
+def fmt(t: str) -> str:
+    """Danbooru-Unterstriche -> Leerzeichen (außer bei Emoticons wie ^_^), Klammern escapen."""
+    if len(t) > 3:
+        t = t.replace("_", " ")
+    return t.replace("(", "\\(").replace(")", "\\)")
+
+
+def _key(t: str) -> str:
+    return t.replace("\\(", "(").replace("\\)", ")").strip().lower().replace(" ", "_")
+
+
+def tag_image(img: Image.Image, general_threshold=0.35, character_threshold=0.85, prompt: str | None = None) -> dict:
     import numpy as np
+    from .booru import _SEXUAL
     with _lock:
         _load()
         size = _session.get_inputs()[0].shape[1]
@@ -46,25 +64,48 @@ def tag_image(img: Image.Image, general_threshold=0.35, character_threshold=0.85
         probs = _session.run(None, {_session.get_inputs()[0].name: np.expand_dims(arr, 0)})[0][0]
         _schedule_release()
 
-    general, characters, rating = [], [], {}
+    general, characters, rating, cands, prob = [], [], {}, [], {}
     for (name, cat), p in zip(_tags, probs):
+        p = float(p)
         if cat == 9:
-            rating[name] = float(p)
-        elif cat == 4 and p >= character_threshold:
-            characters.append((name, float(p)))
-        elif cat == 0 and p >= general_threshold:
-            general.append((name, float(p)))
+            rating[name] = p
+        elif cat in (0, 4):
+            prob[name] = (p, cat)
+            if p >= FLOOR:
+                cands.append((name, cat, p))
+    top = max(rating, key=rating.get) if rating else None
+    shown = {n for n, c, p in cands if p >= (character_threshold if c == 4 else general_threshold)}
+    sexual = top in ("questionable", "explicit") or any(_SEXUAL.search(n) for n in shown)
+    for name, cat, p in cands:
+        if name in _NEVER or (name in _CHILD and sexual):
+            continue
+        (characters if cat == 4 else general).append((name, p))
     general.sort(key=lambda x: -x[1])
     characters.sort(key=lambda x: -x[1])
-
-    def fmt(t):  # Danbooru-Unterstriche -> Leerzeichen, Klammern escapen
-        if len(t) > 3:
-            t = t.replace("_", " ")
-        return t.replace("(", "\\(").replace(")", "\\)")
-
-    prompt = ", ".join(fmt(t) for t, _ in characters + general)
-    return {"prompt": prompt, "general": general[:60], "characters": characters,
-            "rating": max(rating, key=rating.get) if rating else None}
+    prompt_tags = ", ".join(fmt(t) for t, p in characters + general
+                            if p >= (character_threshold if (t, p) in characters else general_threshold))
+    out = {"prompt": prompt_tags,
+           "general": [(t, p) for t, p in general if p >= general_threshold][:60],
+           "characters": [(t, p) for t, p in characters if p >= character_threshold],
+           "rating": top,
+           # für den Tagger-Dialog: alle Kandidaten ab FLOOR mit Anzeigeform
+           "all": [{"tag": fmt(t), "p": round(p, 3), "char": (t, p) in characters} for t, p in characters + general][:200],
+           "ratings": {k: round(v, 3) for k, v in sorted(rating.items(), key=lambda x: -x[1])}}
+    if prompt is not None:  # Prompt-Tags, die der Tagger kennt, im Bild aber kaum sieht
+        miss, seen = [], set()
+        for raw in prompt.replace("\n", ",").split(","):
+            t = raw.strip()
+            if t.startswith("(") and ":" in t:  # (tag:1.2)
+                t = t[1:].rsplit(":", 1)[0]
+            k = _key(t).strip("()[]")
+            if not k or k in seen or k not in prob:
+                continue
+            seen.add(k)
+            p, cat = prob[k]
+            if p < (character_threshold if cat == 4 else general_threshold):
+                miss.append({"tag": fmt(k), "p": round(p, 3)})
+        out["missing"] = miss
+    return out
 
 
 def _schedule_release():

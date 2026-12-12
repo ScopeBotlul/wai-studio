@@ -1219,12 +1219,7 @@ const I2I = {
   },
   async tag() {
     if (!this.hasImage) return toast('Erst ein Bild laden.', 'err');
-    toast('Analysiere Bild … (erster Start lädt den Tagger ~400 MB)');
-    try {
-      const r = await post('/api/tag', { image: await shrinkDataURL(this.src, 1024) });
-      PromptUI.setText('i2i', r.prompt);
-      toast(`Tags erkannt · Rating: ${r.rating}${r.characters.length ? ' · Charakter: ' + r.characters.map(c => c[0]).join(', ') : ''}`, 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    Tagger.open(this.src, { target: 'i2i' });
   },
   async pngInfo() {
     if (!this.src) return toast('Erst ein Bild laden.', 'err');
@@ -2489,6 +2484,7 @@ const GAL = {
       }) },
       { label: '⧉ Prompt kopieren', act: withInfo((info, p, P) => P?.prompt ? this.copyText(P.prompt, 'Prompt kopiert') : toast('Kein Prompt im Bild.', 'err')) },
       { label: '⧉ Seed kopieren', act: withInfo((info, p, P) => P?.seed != null ? this.copyText(String(P.seed), `Seed ${P.seed} kopiert`) : toast('Kein Seed im Bild.', 'err')) },
+      { label: '🏷 Tags erkennen', act: withInfo((info, p, P) => Tagger.open(it.url, { prompt: P?.prompt || null })) },
       '-',
       { label: 'Variation', act: withInfo((info, p) => I2I.fromURL(it.url, 'img2img', p)) },
       { label: 'Hochskalieren', act: withInfo((info, p) => I2I.fromURL(it.url, 'upscale', p)) },
@@ -2671,7 +2667,8 @@ const GAL = {
             <button class="btn small" data-a="upscale">Hochskalieren</button>
             <button class="btn small" data-a="comic">Comic-Panel</button>
             <button class="btn small" data-a="video" title="Aus diesem Bild ein Video machen">🎬 Video</button>
-            <button class="btn small" data-a="ref" title="Ausschnitt als IP-Adapter-Referenz (gleichbleibende Figur)">👤 Als Referenz</button></div>
+            <button class="btn small" data-a="ref" title="Ausschnitt als IP-Adapter-Referenz (gleichbleibende Figur)">👤 Als Referenz</button>
+            <button class="btn small" data-a="tags" title="Tags im Bild erkennen (lokaler Tagger) – zeigt auch, welche Prompt-Tags im Bild fehlen">🏷 Tags erkennen</button></div>
           <div class="gv-group"><span class="hint">Verwalten</span>
             <button class="btn small" data-a="col">▣ Zum Album</button>${this.colName() ? `<button class="btn small" data-a="cover" title="Dieses Bild als Titelbild des Albums">🖼 Als Titelbild</button><button class="btn small" data-a="uncol">Aus Album entfernen</button>` : ''}
             <button class="btn small" data-a="cmp">⇆ Vergleichen …</button>
@@ -2696,6 +2693,7 @@ const GAL = {
       if (a === 'full') return this.full();
       if (a === 'fav') { await this.favorite([it.path], !it.fav); b.classList.toggle('on', it.fav); return; }
       if (a === 'ref') return RefCrop.open(it.url, 't2i');
+      if (a === 'tags') return Tagger.open(it.url, { prompt: P?.prompt || null });
       if (a === 'opencomic') { closeModal(); return Comic.open(info.comic.project, info.comic.page); }
       if (a === 'reveal') return post('/api/gallery/reveal', { path: it.path }).catch(e => toast(e.message, 'err'));
       if (a === 'cover') {

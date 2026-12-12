@@ -963,7 +963,7 @@ def tag(body: dict):
     if img is None:
         raise HTTPException(400, "Kein Bild")
     try:
-        return tag_image(img, float(body.get("threshold", 0.35)))
+        return tag_image(img, float(body.get("threshold", 0.35)), prompt=body.get("prompt"))
     except ImportError:
         raise HTTPException(500, "onnxruntime ist nicht installiert (pip install onnxruntime-gpu).")
     except Exception as e:

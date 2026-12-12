@@ -11,7 +11,8 @@ const Importer = {
       const [pos, rest] = r.parameters.split('\nNegative prompt:');
       P = { prompt: pos.trim(), negative: rest ? rest.split('\n')[0].trim() : '' };
     }
-    if (!P || !(P.prompt || P.ui?.prompt || P.ui?.pstate)) return toast('Keine Generierungsdaten im Bild gefunden.', 'err');
+    if (!P || !(P.prompt || P.ui?.prompt || P.ui?.pstate))  // fremdes Bild ohne Daten: Inhalt per Tagger erkennen
+      return Tagger.open(dataURL, { target: id === 'i2i' ? 'i2i' : 't2i', note: 'Im Bild stecken keine Generierungsdaten – stattdessen die Tags, die der Tagger im Bild erkennt:' });
     this.dialog(id, P, { image: dataURL, source: r.params ? 'WAI Studio' : r.a1111?.source || 'Bild-Metadaten',
       notes: r.a1111?.notes || [], raw: r.parameters || '', missing: r.a1111?.missing_loras || [] });
   },

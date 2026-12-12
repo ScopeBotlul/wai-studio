@@ -326,7 +326,7 @@ const PromptUI = (() => {
         <button class="btn small" id="${id}-psort" title="Tags automatisch den Kategorien zuordnen">⇅ Sortieren</button>
         <button class="btn small" data-char="${id}" title="Charakter-Bibliothek: Figur einsetzen oder speichern">👤 Charakter</button>
         <button class="btn small" data-de="${id}" title="Auf Deutsch beschreiben und als Tags einfügen">🇩🇪 → Tags</button>
-        <button class="btn small" data-booru="${id}" title="Tags von Danbooru, AIBooru, Safebooru, Gelbooru oder aus einer kopierten Liste übernehmen">⇩ Import</button>
+        <button class="btn small" data-booru="${id}" title="Tags aus einem Bild erkennen (lokaler Tagger) oder von Danbooru, AIBooru, Safebooru, Gelbooru bzw. aus einer kopierten Liste übernehmen">⇩ Import</button>
         <button class="btn small ghost" id="${id}-pclear" title="Alle Prompt-Felder leeren" aria-label="Leeren">✕</button></div>
       <div class="psearch"><input id="${id}-psearch" type="search" autocomplete="off" spellcheck="false" placeholder="🔍 In den Tags suchen – Treffer werden markiert"><span class="hint" id="${id}-psearch-n"></span>
         <span class="lt-legend hidden" id="${id}-ltleg" title="Tags deiner aktiven LoRAs – jede LoRA hat ihre Farbe (Streifen am LoRA-Eintrag)"><span class="lt-trig" style="--lc:#9aa0b4">Trigger</span><span class="lt-look" style="--lc:#9aa0b4">Aussehen</span><span>Farbe = LoRA</span></span></div>

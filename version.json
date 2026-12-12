@@ -1,8 +1,9 @@
 {
-  "version": "1.5.46",
+  "version": "1.5.47",
   "name": "WAI Studio",
   "changes": [
-    "Per Drag & Drop importierte LoRAs erscheinen sofort unter LoRA-Browser → Installiert (bei „Neueste zuerst“ ganz oben) – vorher wurde die Liste erst nach einem Wechsel aktualisiert; dasselbe für Video-LoRAs",
-    "LoRA-Auswahl „Passende zuerst“: Gleich gut passende LoRAs stehen jetzt nach Datum (neueste zuerst) statt alphabetisch"
+    "Neuer Bild-Tagger-Dialog: erkannte Tags als anklickbare Vorschläge mit Sicherheit in %, Regler für die Mindest-Sicherheit, Rating und Figuren – Hinzufügen oder Ersetzen (Tags aktiver LoRAs bleiben) in Prompt → Bild oder Bild → Bild",
+    "Bei Bildern mit Prompt zeigt der Tagger, welche Prompt-Tags im Bild kaum zu sehen sind",
+    "Erreichbar in der Galerie (Detailansicht und Rechtsklick „🏷 Tags erkennen“), in Bild → Bild und unter „⇩ Import → 🏷 Aus Bild erkennen“; ein Bild ohne Generierungsdaten auf Prompt → Bild zu ziehen öffnet ihn automatisch"
   ]
 }

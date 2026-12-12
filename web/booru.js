@@ -4,7 +4,9 @@
 const BooruImport = {
   open(id) {
     const b = modal(`<h3>Tags importieren</h3>
-      <div class="hint">Link zu einem Beitrag (Danbooru, AIBooru, Safebooru, Gelbooru), eine Danbooru-Nummer oder eine kopierte Tag-Liste einfügen.</div><br>
+      <div class="bo-img"><button class="btn" data-tagimg="${id}">🏷 Aus Bild erkennen …</button>
+        <span class="hint">Ein Bild vom Rechner wählen – der lokale Tagger schlägt passende Tags vor. Geht auch: Bild ohne Generierungsdaten auf „Prompt → Bild“ ziehen.</span></div>
+      <div class="hint">Oder: Link zu einem Beitrag (Danbooru, AIBooru, Safebooru, Gelbooru), eine Danbooru-Nummer oder eine kopierte Tag-Liste einfügen.</div><br>
       <textarea id="bo-in" rows="2" data-noac placeholder="https://danbooru.donmai.us/posts/…"></textarea>
       <div class="row"><button class="btn primary" id="bo-go">Laden</button><span class="hint" id="bo-msg"></span></div>
       <div id="bo-out"></div>`);
