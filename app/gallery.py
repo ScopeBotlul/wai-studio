@@ -133,11 +133,11 @@ def set_favorite(paths: list[str], on: bool):
         return st
 
 
-def clean_name(name: str) -> str:
+def clean_name(name: str, strict: bool = False) -> str:
     """Album-Pfad normalisieren: „Anime / Frieren“ → „Anime/Frieren“ (/ trennt Ober- und Unteralben)."""
     parts = [p.strip()[:60] for p in str(name or "").replace("\\", "/").split("/")]
     parts = [p for p in parts if p]
-    if len(parts) > MAX_DEPTH:
+    if strict and len(parts) > MAX_DEPTH:  # nur beim Anlegen – alte, tiefere Alben bleiben öffnen- und löschbar
         raise ValueError("Unteralben können keine weiteren Unteralben enthalten – nur Hauptalben.")
     return "/".join(parts)
 
@@ -169,6 +169,8 @@ def edit_collection(name: str, add: list[str] = (), remove: list[str] = (), dele
                 cols.pop(k, None)
                 covers.pop(k, None)
         else:
+            if name not in cols:
+                clean_name(name, strict=True)
             _ensure_parents(cols, name)
             c = cols.setdefault(name, [])
             c += [p for p in add if p not in c]
@@ -181,7 +183,7 @@ def edit_collection(name: str, add: list[str] = (), remove: list[str] = (), dele
                 if cover and not any(cover in cols[k] for k in _subtree(name, cols)):
                     cols[name].append(cover)
                 covers[name] = cover
-            new = clean_name(rename) if rename else ""
+            new = clean_name(rename, strict=True) if rename else ""
             if new and new != name:
                 if new.startswith(name + "/"):
                     raise ValueError("Ein Album kann nicht in sein eigenes Unteralbum verschoben werden.")
@@ -211,6 +213,9 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
     in_any = {p for v in cols.values() for p in v}
     if collection == "__none":  # Bilder ohne Album
         col = None
+    elif collection.startswith("__own:"):  # „Unsortiert“: Bilder des Albums, die in keinem seiner Unteralben liegen
+        nm = clean_name(collection[6:])
+        col = set(cols.get(nm, [])) - {p for k in _subtree(nm, cols) if k != nm for p in cols[k]}
     elif collection:  # Album samt Unteralben
         collection = clean_name(collection)
         col = {p for k in _subtree(collection, cols) for p in cols[k]}
@@ -249,7 +254,8 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
         if cov not in mt:
             own = [r for r in cols[k] if r in mt]
             cov = max(own or have, key=mt.get) if have else None
-        albums.append({"name": k, "n": len(have), "subs": sum(1 for x in cols if x.startswith(k + "/") and "/" not in x[len(k) + 1:]), "cover": "/thumb/" + cov if cov else None,
+        in_sub = {r for sk in _subtree(k, cols) if sk != k for r in cols[sk]}
+        albums.append({"name": k, "n": len(have), "own": sum(1 for r in dict.fromkeys(cols[k]) if r in mt and r not in in_sub), "subs": sum(1 for x in cols if x.startswith(k + "/") and "/" not in x[len(k) + 1:]), "cover": "/thumb/" + cov if cov else None,
                        "cover_nsfw": bool(cov) and _nsfw_entry(next(e for p, e in items if _rel(p) == cov)),
                        "last": max((mt[r] for r in have), default=0)})
     albums.sort(key=lambda a: a["name"].lower())

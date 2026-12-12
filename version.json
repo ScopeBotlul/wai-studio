@@ -1,8 +1,9 @@
 {
-  "version": "1.5.17",
+  "version": "1.5.18",
   "name": "WAI Studio",
   "changes": [
-    "Galerie: Unteralben gibt es nur noch in Hauptalben – in einem Unteralbum lässt sich kein weiteres anlegen, hineinschieben oder per „Liegt in“ einsortieren",
-    "Ein Album, das selbst Unteralben hat, bleibt auf der obersten Ebene"
+    "Galerie: Ein geöffnetes Album zeigt zuerst „Unsortiert“ (Bilder, die in keinem Unteralbum liegen), dahinter alle Unteralben",
+    "Beim Wechsel in ein Unteralbum bleibt die Album-Leiste gleich – nur das aktive Album ist markiert",
+    "Behoben: Alte Alben in einer dritten Ebene ließen sich nicht mehr öffnen oder löschen"
   ]
 }
