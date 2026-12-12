@@ -2026,6 +2026,8 @@ const GAL = {
     // Beim Ziehen über ein Hauptalbum: seine Unteralben erscheinen rechts daneben – die Karte unter dem Mauszeiger bleibt, wo sie ist
     const kids = all.filter(a => this.parentOf(a.name) === C).map(a => alb(a, true)
       + (this.expanded === a.name ? all.filter(s => this.parentOf(s.name) === a.name).map(s => alb(s, false, true)).join('') : '')).join('');
+    const newCard = C && this.isSub(C) ? '' : `<div class="galb new" data-new title="${C ? `Unteralbum in „${esc(this.label(C))}“ anlegen` : 'Neues Album anlegen'} – ausgewählte Bilder kommen gleich hinein">
+          <div class="galb-img"><span>＋</span></div><div class="galb-t"><b>${C ? 'Neues Unteralbum' : 'Neues Album'}</b><span class="hint">${all.length ? 'oder Bilder hierher ziehen' : 'Bilder hierher ziehen'}</span></div></div>`;
     let head;
     if (C) {  // in einem Album (oder einem seiner Unteralben): zurück · Unsortiert · alle Unteralben
       const up = this.parentOf(C), me = all.find(a => a.name === C) || { name: C, n: 0, own: 0, subs: 0 };
@@ -2035,13 +2037,13 @@ const GAL = {
           'alb own' + ((me.subs ? me.own_cover_nsfw : me.cover_nsfw) ? ' nsfw' : ''), 0,
           me.subs ? `${this.label(C)} – Bilder, die in keinem Unteralbum liegen` : this.label(C), me.subs ? this.leaf(C) : '');
     } else {
+      // oberste Ebene: Alle · Favoriten · Neues Album · Ohne Album · eigene Alben
       head = card('', 'Alle Bilder', r.all ?? r.total, null, '▦')
         + card('__fav', 'Favoriten', r.favorites, null, '★', 'fav')
+        + newCard
         + (all.length ? card('__none', 'Ohne Album', r.no_album ?? 0, null, '◌') : '');
     }
-    $('#gal-albums').innerHTML = head + kids
-      + (C && this.isSub(C) ? '' : `<div class="galb new" data-new title="${C ? `Unteralbum in „${esc(this.label(C))}“ anlegen` : 'Neues Album anlegen'} – ausgewählte Bilder kommen gleich hinein">
-          <div class="galb-img"><span>＋</span></div><div class="galb-t"><b>${C ? 'Neues Unteralbum' : 'Neues Album'}</b><span class="hint">${all.length ? 'oder Bilder hierher ziehen' : 'Bilder hierher ziehen'}</span></div></div>`);
+    $('#gal-albums').innerHTML = head + kids + (C ? newCard : '');
     const isAlb = e => e.dataTransfer?.types?.includes('text/wai-album');
     // Beim Ziehen kurz über einem Hauptalbum halten → seine Unteralben kommen rechts dazu (nichts verrutscht)
     const spring = (el, name) => {
@@ -2125,7 +2127,8 @@ const GAL = {
     const n = `${paths.length} Bild${paths.length > 1 ? 'er' : ''}`;
     toast(from || (cur === 'o:' + L && inside) ? `${n} verschoben → „${this.leaf(name) === this.leaf(L) && name === L ? 'Unsortiert' : this.label(name)}“` : `${n} → „${this.label(name)}“`, 'ok');
     // Ansicht gleich anpassen: Bilder, die nicht mehr hierher gehören, verschwinden sofort
-    const gone = from || (cur === 'o:' + L && this.parentOf(name) === L);
+    // … auch aus „Ohne Album“: dort gehört ein Bild nicht mehr hin, sobald es in irgendeinem Album liegt
+    const gone = from || (cur === 'o:' + L && this.parentOf(name) === L) || cur === '__none';
     this.items.filter(i => paths.includes(i.path)).forEach(i => {
       if (!i.cols.includes(name)) i.cols.push(name);
       if (from) i.cols = i.cols.filter(c => c !== from);
