@@ -192,6 +192,13 @@ def edit_collection(name: str, add: list[str] = (), remove: list[str] = (), dele
                 if any((new + k[len(name):]).count("/") >= MAX_DEPTH for k in _subtree(name, cols)):
                     raise ValueError("Ein Album mit Unteralben kann nur auf der obersten Ebene liegen.")
                 _ensure_parents(cols, new)
+                old_parent, new_parent = name.rpartition("/")[0], new.rpartition("/")[0]
+                if old_parent and old_parent != new_parent and old_parent in cols:
+                    # Album zieht aus seinem Hauptalbum aus: seine Bilder mitnehmen, sonst stünden sie dort als „Unsortiert“
+                    moved = {p for k in _subtree(name, cols) for p in cols[k]}
+                    cols[old_parent] = [p for p in cols[old_parent] if p not in moved]
+                    if covers.get(old_parent) in moved:
+                        covers.pop(old_parent, None)
                 for k in _subtree(name, list(cols)):
                     nk = new + k[len(name):]
                     cols[nk] = cols.pop(k)
