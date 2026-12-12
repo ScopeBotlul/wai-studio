@@ -1,8 +1,8 @@
 {
-  "version": "1.5.44",
+  "version": "1.5.45",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser und LoRA-Auswahl: Statt „Nur Charaktere“ gibt es eine Arten-Auswahl – Alle, Charaktere, Stil, Kleidung, Posen, Konzept & Sonstiges, Hintergrund",
-    "Die Auswahl filtert die Civitai-Suche (Kategorie-Tags), die installierten LoRAs (erkannte Art) und die LoRA-Auswahl gleich und wird gemerkt"
+    "LyCORIS-LoRAs (LoHa, LoKr) lassen sich jetzt benutzen: Sie werden beim Laden in normale LoRAs umgewandelt – bei LoHa exakt, ohne Qualitätsverlust",
+    "Kann eine LoRA nicht geladen werden, zeigt die Meldung nur noch eine kurze Zeile statt Tausender Schlüsselnamen"
   ]
 }

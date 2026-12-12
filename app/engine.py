@@ -124,6 +124,20 @@ def adapter_name(fname: str, path: Path) -> str:
     return f"l_{stem}_{hashlib.sha1(key.encode('utf-8', 'surrogatepass')).hexdigest()[:10]}"
 
 
+def _lora_source(path: Path):
+    """LyCORIS-Dateien (LoHa/LoKr) als umgewandeltes state_dict, sonst None (Datei direkt laden)."""
+    if path.suffix.lower() != ".safetensors":
+        return None
+    from safetensors import safe_open
+    with safe_open(str(path), "pt") as f:
+        keys = list(f.keys())
+    from .lycoris import convert, is_lycoris
+    if not is_lycoris(keys):
+        return None
+    from safetensors.torch import load_file
+    return convert(load_file(str(path)))
+
+
 def resolve_wildcards(text: str, rng: random.Random) -> str:
     """{rote Haare|blaue Haare} -> zufällige Auswahl (pro Bild, abhängig vom Seed)."""
     pat = re.compile(r"\{([^{}]*\|[^{}]*)\}")
@@ -658,13 +672,18 @@ class Engine:
             adapter = adapter_name(fname, lpath)
             if adapter not in self.loaded_loras:
                 try:
-                    self.pipe.load_lora_weights(str(lpath.parent), weight_name=lpath.name, adapter_name=adapter)
+                    src = _lora_source(lpath)
+                    if isinstance(src, dict):
+                        self.pipe.load_lora_weights(src, adapter_name=adapter)
+                    else:
+                        self.pipe.load_lora_weights(str(lpath.parent), weight_name=lpath.name, adapter_name=adapter)
                 except Exception as e:
                     try:
                         self.pipe.delete_adapters(adapter)  # halb registrierten Adapter wieder entfernen
                     except Exception:
                         pass
-                    raise RuntimeError(f"LoRA '{fname}' konnte nicht geladen werden (inkompatibel?): {e}") from e
+                    msg = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+                    raise RuntimeError(f"LoRA '{fname}' konnte nicht geladen werden (inkompatibel?): {msg[:200]}") from e
                 self.loaded_loras[adapter] = fname
                 loaded_new = True
             else:
