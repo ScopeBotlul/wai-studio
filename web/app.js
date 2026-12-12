@@ -1385,6 +1385,15 @@ const BR = {
     $('#br-sort').onchange = $('#br-period').onchange = () => this.search(true);
     $('#br-chars').checked = localStorage.getItem('wai-only-chars') === '1';
     $('#br-chars').onchange = e => { localStorage.setItem('wai-only-chars', e.target.checked ? '1' : '0'); this.search(true); };
+    // Normal / 18+: dieselbe Einstellung wie „NSFW-Inhalte im LoRA-Browser anzeigen“
+    this.nsfwSeg();
+    $$('#br-nsfw button').forEach(b => b.onclick = async () => {
+      const on = b.dataset.v === '1';
+      if (on === !!CONFIG.show_nsfw) return;
+      try { CONFIG = await post('/api/config', { show_nsfw: on }); } catch (e) { return toast('Nicht gespeichert: ' + e.message, 'err'); }
+      if ($('#set-nsfw')) $('#set-nsfw').checked = on;
+      this.nsfwSeg(); this.search(true);
+    });
     $('#br-more').onclick = () => this.search(false);
     $$('#br-source button').forEach(b => b.onclick = () => {
       this.src = b.dataset.src;
@@ -1393,6 +1402,7 @@ const BR = {
     });
     $$('#br-kind button').forEach(b => b.onclick = () => this.setVideo(b.dataset.kind === 'video' ? 'all' : ''));
   },
+  nsfwSeg() { $$('#br-nsfw button').forEach(b => b.classList.toggle('active', (b.dataset.v === '1') === !!CONFIG.show_nsfw)); },
   /* Bild-LoRAs (WAI/SDXL) oder Video-LoRAs (Wan 2.2, landen in models/video_loras). */
   setVideo(v) {
     this.video = v || '';
@@ -3050,7 +3060,7 @@ const SET = {
         CONFIG = { ...CONFIG, ...(await post('/api/config/update-source', { github_repo: repo, app_update_url: url })) };
     } catch (e) { return toast('Nicht gespeichert: ' + e.message, 'err'); }
     OPTIONS.default_positive = CONFIG.default_positive; OPTIONS.default_negative = CONFIG.default_negative;
-    BR.loaded = false;
+    BR.loaded = false; BR.nsfwSeg();
     if (!quiet) toast('Gespeichert', 'ok');
   },
 };

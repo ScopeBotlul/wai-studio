@@ -1,7 +1,7 @@
 {
-  "version": "1.5.33",
+  "version": "1.5.34",
   "name": "WAI Studio",
   "changes": [
-    "F5 bzw. Strg+R laden die Oberfläche jetzt auch im App-Fenster neu (dort sind die Browser-Tasten abgeschaltet)"
+    "LoRA-Browser: Umschalter „Normal / 18+“ direkt neben „Nur Charaktere“ (gleiche Einstellung wie unter Einstellungen). Manche Charakter-LoRAs zeigt Civitai nur unter „Normal“"
   ]
 }
