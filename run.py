@@ -402,7 +402,11 @@ def _window(args, url: str, webview):
             _job_add(job, state["proc"])
 
     api = WindowApi()
-    win = webview.create_window(TITLE, html=LOADING, width=1500, height=950, js_api=api, background_color="#0f1117")
+    opts = dict(html=LOADING, width=1500, height=950, js_api=api, background_color="#0f1117")
+    try:  # draggable=True: sonst blockiert pywebview das Ziehen von Bildern (Galerie → Album, Bild → Prompt)
+        win = webview.create_window(TITLE, draggable=True, **opts)
+    except TypeError:  # sehr alte pywebview-Version ohne den Schalter
+        win = webview.create_window(TITLE, **opts)
     api._win = win
 
     def on_closing():

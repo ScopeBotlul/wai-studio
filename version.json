@@ -1,7 +1,8 @@
 {
-  "version": "1.5.21",
+  "version": "1.5.22",
   "name": "WAI Studio",
   "changes": [
-    "Nach einem Update lädt der Browser jetzt immer die neuen Programmdateien – vorher konnte er beim Neuladen noch alte aus dem Zwischenspeicher nehmen, sodass neue Funktionen und Fehlerbehebungen fehlten"
+    "Behoben: Im WAI-Programmfenster ließen sich Bilder nicht greifen und in Alben ziehen – das Fenster (pywebview) hat das Ziehen von Bildern blockiert",
+    "Programmdateien werden nach einem Update nicht mehr veraltet aus dem Browser-Zwischenspeicher geladen"
   ]
 }

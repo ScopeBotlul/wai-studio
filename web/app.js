@@ -2055,6 +2055,7 @@ const GAL = {
     $$('#gal-albums .galb').forEach(el => {
       if (el.classList.contains('kid')) {  // Album ziehen: auf ein anderes Album (hinein) oder auf ↩ (eine Ebene höher)
         el.draggable = true;
+        $$('img', el).forEach(i => i.draggable = false);  // wie bei den Bildern: die Karte ziehen, nicht das Titelbild
         el.ondragstart = e => {
           e.dataTransfer.setData('text/wai-album', el.dataset.v.slice(2)); e.dataTransfer.effectAllowed = 'move';
           $('#gal-albums').classList.add('dragging', 'drag-album');
@@ -2173,6 +2174,8 @@ const GAL = {
       <div class="ginfo"><span>${esc(it.time.split(' ')[1] || it.time)}${it.w ? ` · ${it.w}×${it.h}` : ''}</span>
         ${it.loras?.length ? `<span class="gl" title="${esc(it.loras.join(', '))}">${esc(it.loras[0])}${it.loras.length > 1 ? ` +${it.loras.length - 1}` : ''}</span>` : ''}</div>`;
     d.draggable = true;  // auf ein Album in der Leiste ziehen (ausgewählte Bilder gleich mit)
+    // Gezogen wird die Kachel, nicht das <img>: Das App-Fenster (pywebview) blockiert sonst das Ziehen von Bildern
+    $('img', d).draggable = false;
     d.ondragstart = e => {
       const ps = this.sel.has(it.path) ? [...this.sel] : [it.path];
       e.dataTransfer.setData('text/wai-paths', JSON.stringify(ps)); e.dataTransfer.effectAllowed = 'copy';
