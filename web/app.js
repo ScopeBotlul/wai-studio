@@ -717,8 +717,9 @@ async function openLoraPicker(onPick) {
     <label class="chk sw" title="Nur Charakter-LoRAs anzeigen"><input type="checkbox" id="lp-chars" ${localStorage.getItem('wai-only-chars') === '1' ? 'checked' : ''}> 👤 Nur Charaktere</label>
     <select id="lp-sort" title="Reihenfolge">${[['fit', 'Passende zuerst'], ['new', 'Neueste zuerst'], ['old', 'Älteste zuerst'], ['az', 'A – Z'], ['za', 'Z – A']]
       .map(([k, t]) => `<option value="${k}" ${k === (localStorage.getItem('wai-lp-sort') || 'fit') ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <button class="btn small" id="lp-file" title="LoRA-Datei (.safetensors) vom PC installieren">📂 Datei importieren</button>
     <button class="btn small" id="lp-browse">Neue LoRAs im Browser suchen</button></div>
-    <div class="hint">Der Aktivierungs-Prompt (Trigger-Wörter, Outfit-Varianten, typisches Aussehen) wird automatisch ermittelt und in die passenden Prompt-Felder einsortiert.</div><br>
+    <div class="hint">Der Aktivierungs-Prompt (Trigger-Wörter, Outfit-Varianten, typisches Aussehen) wird automatisch ermittelt und in die passenden Prompt-Felder einsortiert. Neue LoRA-Dateien kannst du auch einfach aus dem Explorer ins Fenster ziehen.</div><br>
     <div class="picker-grid" id="lp-grid"></div>`);
   const draw = () => {
     const f = $('#lp-filter').value.toLowerCase();
@@ -737,6 +738,7 @@ async function openLoraPicker(onPick) {
   $('#lp-sort', body).onchange = e => { localStorage.setItem('wai-lp-sort', e.target.value); draw(); };
   $('#lp-chars', body).onchange = e => { localStorage.setItem('wai-only-chars', e.target.checked ? '1' : '0'); const c = $('#br-chars'); if (c) c.checked = e.target.checked; draw(); };
   $('#lp-browse', body).onclick = () => { closeModal(); showTab('browser'); };
+  $('#lp-file', body).onclick = () => { closeModal(); ModelDrop.pick(); };  // installiert und fügt die LoRA gleich ein
   draw();
 }
 
@@ -1659,8 +1661,10 @@ const BR = {
         + (noPrev.length ? ` · <b>${noPrev.length}</b> ohne Vorschau <button class="btn small" id="br-prev-all">🖼 Vorschau für alle erzeugen</button>` : '')
         + (upd.length ? ` · <b class="upd-txt">${upd.length} Update${upd.length > 1 ? 's' : ''} verfügbar</b>` : '')
         + ' <button class="btn small" id="br-upd-check" title="Auf Civitai nach neueren Versionen suchen">⬆ Nach Updates suchen</button>'
+        + ' <button class="btn small" id="br-file" title="LoRA-Datei (.safetensors) vom PC installieren – oder die Datei einfach ins Fenster ziehen">📂 Datei importieren</button>'
         + ' <button class="btn small" id="br-scan" title="Alle Laufwerke nach LoRAs durchsuchen, die mit WAI/NoobAI funktionieren – z. B. aus ComfyUI, Forge, Downloads">💻 PC durchsuchen</button>';
       $('#br-scan').onclick = () => SCAN.open();
+      $('#br-file').onclick = () => ModelDrop.pick();
       $('#br-fam').onchange = e => { this.famFilter = e.target.value; this.local(); };
       this.bindSort(() => this.local());
       if ($('#br-analyze')) $('#br-analyze').onclick = () => this.analyzeAll();

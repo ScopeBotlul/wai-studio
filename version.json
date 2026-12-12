@@ -1,9 +1,8 @@
 {
-  "version": "1.5.18",
+  "version": "1.5.19",
   "name": "WAI Studio",
   "changes": [
-    "Galerie: Ein geöffnetes Album zeigt zuerst „Unsortiert“ (Bilder, die in keinem Unteralbum liegen), dahinter alle Unteralben",
-    "Beim Wechsel in ein Unteralbum bleibt die Album-Leiste gleich – nur das aktive Album ist markiert",
-    "Behoben: Alte Alben in einer dritten Ebene ließen sich nicht mehr öffnen oder löschen"
+    "Neu: „📂 Datei importieren“ im LoRA-Browser (Installiert) und in der LoRA-Auswahl – LoRA-Dateien vom PC installieren",
+    "Hinweis in der LoRA-Auswahl: LoRA-Dateien lassen sich auch einfach aus dem Explorer ins Fenster ziehen"
   ]
 }

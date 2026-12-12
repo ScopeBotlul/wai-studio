@@ -187,6 +187,13 @@ const ModelDrop = {
       this.install(fs);
     }, true);
   },
+  /* Dateiauswahl als Alternative zum Ziehen */
+  pick() {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.safetensors'; inp.multiple = true;
+    inp.onchange = () => { const fs = [...inp.files].filter(f => /\.safetensors$/i.test(f.name)); if (fs.length) this.install(fs); };
+    inp.click();
+  },
   async install(fs) {
     for (const f of fs) {
       const mb = Math.round(f.size / 1048576);
