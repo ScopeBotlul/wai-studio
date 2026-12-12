@@ -1,7 +1,8 @@
 {
-  "version": "1.5.28",
+  "version": "1.5.29",
   "name": "WAI Studio",
   "changes": [
-    "Behoben: Zog man ein Unteralbum aus seinem Hauptalbum heraus, tauchten seine Bilder im Hauptalbum unter „Unsortiert“ auf – jetzt nimmt das Album seine Bilder mit"
+    "Comic Studio: „↺ Einstellungen wiederherstellen“ holt Prompt und Seed, mit denen ein Panel-Bild entstanden ist, zurück in die Panel-Felder",
+    "Comic Studio: „⤴ In Prompt → Bild“ übernimmt alle Einstellungen eines Panel-Bildes nach Prompt → Bild (wie in der Galerie)"
   ]
 }

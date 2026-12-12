@@ -461,7 +461,9 @@ const Comic = (() => {
       <div class="row wrap"><button class="btn primary" id="cmp-gen">${p.url ? 'Neu generieren' : 'Generieren'}</button>
         <input type="file" id="cmp-file" accept="image/*" hidden><button class="btn small" id="cmp-upload">Eigenes Bild</button>
         ${p.url ? '<button class="btn small" id="cmp-edit">→ Inpainting</button><button class="btn small" id="cmp-ref" title="Ausschnitt als IP-Adapter-Referenz für gleichbleibende Figuren">👤 Als Referenz</button><button class="btn small" id="cmp-clear">Bild entfernen</button>' : ''}</div>
-      ${p.url ? `<div class="slider"><span>Zoom</span><input type="range" id="cmp-zoom" min="1" max="3" step="0.02" value="${p.zoom}"><span></span></div>
+      ${p.url ? `<div class="row wrap"><button class="btn small" id="cmp-restore" title="Prompt und Seed, mit denen dieses Bild entstanden ist, zurück in die Panel-Felder holen">↺ Einstellungen wiederherstellen</button>
+        <button class="btn small" id="cmp-apply" title="Alle Einstellungen dieses Bildes in „Prompt → Bild“ übernehmen">⤴ In Prompt → Bild</button></div>
+      <div class="slider"><span>Zoom</span><input type="range" id="cmp-zoom" min="1" max="3" step="0.02" value="${p.zoom}"><span></span></div>
         <button class="btn small" id="cmp-reset">Position zurücksetzen</button>` : ''}
       <div class="hint">Format wird automatisch an die Panelgröße angepasst (${sizeFor(rects(page().layout)[i].w / rects(page().layout)[i].h).join('×')}).</div>`;
     PromptUI.write('cmp', panelFieldsOf(p));
@@ -499,6 +501,18 @@ const Comic = (() => {
       $('#cmp-ref').onclick = () => RefCrop.open(p.url, 'cm');
       $('#cmp-zoom').oninput = e => { p.zoom = +e.target.value; render(); };
       $('#cmp-reset').onclick = () => { Object.assign(p, { ox: 0, oy: 0, zoom: 1 }); render(); renderSel(); };
+      $('#cmp-restore').onclick = async () => {
+        const path = outPath(p.url);
+        if (!path || !await importParams(p, { path, restore: true })) return;
+        renderSel(); if (!p.url) render();
+      };
+      $('#cmp-apply').onclick = async () => {
+        const path = outPath(p.url);
+        let r; try { r = path && await api('/api/gallery/info?path=' + encodeURIComponent(path)); } catch { r = null; }
+        if (r?.params) { await applyParams('t2i', r.params); showTab('txt2img'); toast('Einstellungen des Panels übernommen', 'ok'); }
+        else if (r?.a1111 || r?.parameters) importA1111(r.a1111, r.parameters);
+        else toast('Keine Generierungsdaten im Bild.', 'err');
+      };
     }
   }
 
@@ -551,22 +565,32 @@ const Comic = (() => {
 
   /* Eingesetzte Bilder: eingebettete Generierungsdaten (WAI Studio, A1111, Forge) auf die Panel-Felder verteilen.
      Charakter-/Qualitäts-Tags, die ohnehin gemeinsam gesetzt sind, werden weggelassen. */
-  async function importParams(p, { image, path } = {}) {
+  const outPath = url => { const m = /^\/outputs\/(.+?)(\?.*)?$/.exec(url || ''); return m ? decodeURIComponent(m[1]) : null; };
+  /* restore: auf Knopfdruck – meldet fehlende Daten, setzt auch den Seed und fragt immer nach */
+  async function importParams(p, { image, path, restore = false } = {}) {
+    const fail = msg => { if (restore) toast(msg, 'err'); return false; };
     let r;
     try {
       r = path ? await api('/api/gallery/info?path=' + encodeURIComponent(path)) : await post('/api/pnginfo', { image });
-    } catch { return; }
+    } catch { return fail('Generierungsdaten konnten nicht gelesen werden.'); }
     let text = r?.params?.ui?.prompt || r?.params?.prompt || (r?.parameters || '').split('\nNegative prompt:')[0];
-    if (!text || !text.trim()) return;
+    if (!text || !text.trim()) return fail('Keine Generierungsdaten im Bild.');
     const skip = new Set([OPTIONS.default_positive, P.settings.character, P.settings.style, MONO]
       .flatMap(t => PromptUI.split(t || '')).map(t => t.toLowerCase()));
     const tags = PromptUI.split(text).filter(t => !skip.has(t.toLowerCase()) && !/^<lora:/i.test(t));
     const all = PromptUI.sort(tags.join(', '));
     const f = Object.fromEntries(PANEL_KEYS.map(k => [k, all[k] || '']));
-    if (!PANEL_KEYS.some(k => f[k].trim())) return;
-    if (hasText(p) && !p.prefill && !await ask('Das Bild enthält einen Prompt. Die Panel-Felder damit ersetzen?', { ok: 'Ersetzen' })) return;
+    // Figuren-Tags, die nicht im gemeinsamen Charakter stehen (z. B. zweite Figur), nicht verlieren
+    const extra = CHAR_KEYS.map(k => all[k] || '').filter(t => t.trim()).join(', ');
+    if (extra) f.sonstiges = [extra, f.sonstiges].filter(t => t.trim()).join(', ');
+    const seed = parseInt(r?.params?.seed ?? (/Seed:\s*(\d+)/.exec(r?.parameters || '') || [])[1]);
+    if (!PANEL_KEYS.some(k => f[k].trim())) return fail('Das Bild enthält keine panelspezifischen Tags.');
+    if (restore ? !await ask(`Panel-Felder${Number.isFinite(seed) ? ` und Seed (${seed})` : ''} durch die Einstellungen dieses Bildes ersetzen?`, { ok: 'Wiederherstellen' })
+      : hasText(p) && !p.prefill && !await ask('Das Bild enthält einen Prompt. Die Panel-Felder damit ersetzen?', { ok: 'Ersetzen' })) return false;
     p.fields = f; p.prompt = PromptUI.join(f, PANEL_KEYS); p.prefill = null; p.prefillDone = true;
-    toast('Prompt aus dem Bild in die Panel-Felder übernommen', 'ok');
+    if (restore && Number.isFinite(seed)) { p.seed = seed; p.lastSeed = seed; }
+    toast(restore ? 'Einstellungen des Bildes wiederhergestellt' : 'Prompt aus dem Bild in die Panel-Felder übernommen', 'ok');
+    return true;
   }
 
   /* Panel mit Bild auswählen (alle Seiten) */
@@ -862,8 +886,8 @@ const Comic = (() => {
     let i = sel.type === 'panel' ? sel.i : pg.panels.findIndex(p => !p.url);
     if (i < 0) i = 0;
     Object.assign(pg.panels[i], { url, ox: 0, oy: 0, zoom: 1, lastSeed: seed ?? null });
-    const m = /^\/outputs\/(.+?)(\?.*)?$/.exec(url);
-    if (m && !m[1].startsWith('comics/')) await importParams(pg.panels[i], { path: decodeURIComponent(m[1]) });
+    const op = outPath(url);
+    if (op && !op.startsWith('comics/')) await importParams(pg.panels[i], { path: op });
     sel = { type: 'panel', i };
     showTab('comic'); renderSel(); render();
     toast(`Bild in Panel ${i + 1} eingesetzt`, 'ok');
