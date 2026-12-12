@@ -555,6 +555,14 @@ details.older > summary { font-weight: 400; font-size: 12px; color: var(--accent
 .gal-albums.dragging.scrollable { mask-image: linear-gradient(to right, transparent 0, #000 36px, #000 calc(100% - 36px), transparent 100%); }
 .gal-albums.drag-album .galb.up { border-color: var(--line); border-style: dashed; }
 .galb.kid { cursor: grab; }
+/* Rechtsklick-Menü */
+.ctx-menu { position: fixed; z-index: 9600; min-width: 210px; padding: 5px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 30px #000a; display: flex; flex-direction: column; }
+.ctx-menu button { all: unset; padding: 6px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.ctx-menu button:hover:not([disabled]) { background: #7c6cff33; }
+.ctx-menu button.danger { color: var(--err); }
+.ctx-menu button[disabled] { opacity: .45; cursor: default; }
+.ctx-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
 /* Eigenes Ziehen der Galerie-Bilder: Vorschau am Zeiger, keine Textauswahl */
 .gal-ghost { position: fixed; left: 0; top: 0; z-index: 9500; pointer-events: none; width: 84px; height: 84px; border-radius: 10px; overflow: hidden;
   box-shadow: 0 8px 24px #000a; outline: 2px solid var(--accent); opacity: .92; }

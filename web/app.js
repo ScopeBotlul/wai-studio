@@ -1837,6 +1837,30 @@ const LPREV = {
   },
 };
 
+// ============================================================ Rechtsklick-Menü
+/* items: [{ label, act, danger?, off? } | '-' (Trennlinie)]. Schließt bei Klick daneben, Esc, Scrollen. */
+const CtxMenu = {
+  el: null,
+  open(x, y, items) {
+    this.close();
+    const list = items.filter(Boolean);
+    const m = this.el = document.createElement('div');
+    m.className = 'ctx-menu';
+    m.innerHTML = list.map((it, i) => it === '-' ? '<hr>'
+      : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}" ${it.off ? 'disabled' : ''}>${it.label}</button>`).join('');
+    document.body.appendChild(m);
+    $$('button', m).forEach(b => b.onclick = () => { this.close(); list[+b.dataset.i].act(); });
+    const r = m.getBoundingClientRect();
+    m.style.left = Math.min(x, innerWidth - r.width - 6) + 'px';
+    m.style.top = (y + r.height > innerHeight - 6 ? Math.max(6, y - r.height) : y) + 'px';
+  },
+  close() { if (this.el) this.el.remove(); this.el = null; },
+};
+document.addEventListener('pointerdown', e => { if (CtxMenu.el && !e.target.closest('.ctx-menu')) CtxMenu.close(); }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && CtxMenu.el) { CtxMenu.close(); e.stopPropagation(); } }, true);
+addEventListener('scroll', () => CtxMenu.close(), true);
+addEventListener('blur', () => CtxMenu.close());
+
 // ============================================================ Galerie
 const GAL = {
   offset: 0, loaded: false, folder: '', items: [], total: 0, selecting: false, sel: new Set(), compareA: null, cur: -1, collections: [],
@@ -2066,6 +2090,8 @@ const GAL = {
       el.addEventListener('dragleave', () => clearTimeout(this._spr));
     };
     $$('#gal-albums .galb').forEach(el => {
+      if (/^[co]:/.test(el.dataset.v || '') && !el.classList.contains('up'))
+        el.addEventListener('contextmenu', e => { e.preventDefault(); this.albumMenu(e, el.dataset.v.slice(2)); });
       if (el.classList.contains('kid')) {  // Album ziehen: auf ein anderes Album (hinein) oder auf ↩ (eine Ebene höher)
         el.draggable = true;
         $$('img', el).forEach(i => i.draggable = false);  // wie bei den Bildern: die Karte ziehen, nicht das Titelbild
@@ -2308,6 +2334,7 @@ const GAL = {
     // Mausrad dabei funktioniert und das App-Fenster (pywebview) nichts blockiert
     d.draggable = false; $('img', d).draggable = false;
     d.addEventListener('pointerdown', e => this.dragDown(e, it));
+    d.addEventListener('contextmenu', e => { e.preventDefault(); this.tileMenu(e, it); });
     $('img', d).onclick = e => {
       if (this._justDragged) return;
       if (this.selecting || e.shiftKey || e.ctrlKey || e.metaKey) this.pick(it, d, e); else this.view(it);
@@ -2322,6 +2349,92 @@ const GAL = {
     this.items.filter(i => paths.includes(i.path)).forEach(i => { i.fav = on; $('.gstar', i._el)?.classList.toggle('on', on); });
     if ($('#gal-col').value === '__fav' && !on) this.load(true);
     else if (paths.length > 1) toast(`${paths.length} Bilder als Favorit markiert`, 'ok');
+  },
+  /* ---- Rechtsklick auf ein Bild (bzw. auf die Auswahl, wenn das Bild dazugehört) ---- */
+  async infoOf(it) { return api('/api/gallery/info?path=' + encodeURIComponent(it.path)).catch(() => ({})); },
+  async copyText(text, msg) {
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
+      document.execCommand('copy'); document.body.removeChild(t);
+    }
+    toast(msg, 'ok');
+  },
+  tileMenu(e, it) {
+    const col = this.colName(), multi = this.sel.has(it.path) && this.sel.size > 1;
+    if (multi) {
+      const ps = [...this.sel], n = ps.length;
+      return CtxMenu.open(e.clientX, e.clientY, [
+        { label: `★ ${n} Bilder als Favorit`, act: () => this.favorite(ps, true) },
+        { label: '☆ Favorit entfernen', act: () => this.favorite(ps, false) },
+        { label: '▣ Zum Album …', act: () => $('#gal-sel-col').click() },
+        col && { label: `Aus „${esc(this.label(col))}“ entfernen`, act: () => $('#gal-sel-uncol').click() },
+        n === 2 && { label: '⇆ Vergleichen', act: () => $('#gal-sel-cmp').click() },
+        '-',
+        { label: 'Auswahl aufheben', act: () => this.setSelecting(false) },
+        { label: `🗑 ${n} Bilder löschen`, danger: true, act: () => $('#gal-sel-del').click() },
+      ]);
+    }
+    const withInfo = fn => async () => { const info = await this.infoOf(it); fn(info, info.params, info.params || info.a1111?.params); };
+    CtxMenu.open(e.clientX, e.clientY, [
+      { label: '🔍 Öffnen', act: () => this.view(it) },
+      { label: it.fav ? '☆ Favorit entfernen' : '★ Als Favorit', act: () => this.favorite([it.path], !it.fav) },
+      { label: '☑ Auswählen', act: () => { this._last = it.path; this.toggle(it, it._el); } },
+      '-',
+      { label: '⤴ Einstellungen übernehmen', act: withInfo(async (info, p) => {
+        if (p) { await applyParams('t2i', p); showTab('txt2img'); }
+        else if (info.a1111 || info.parameters) importA1111(info.a1111, info.parameters);
+        else toast('Keine Generierungsdaten im Bild.', 'err');
+      }) },
+      { label: '⧉ Prompt kopieren', act: withInfo((info, p, P) => P?.prompt ? this.copyText(P.prompt, 'Prompt kopiert') : toast('Kein Prompt im Bild.', 'err')) },
+      { label: '⧉ Seed kopieren', act: withInfo((info, p, P) => P?.seed != null ? this.copyText(String(P.seed), `Seed ${P.seed} kopiert`) : toast('Kein Seed im Bild.', 'err')) },
+      '-',
+      { label: 'Variation', act: withInfo((info, p) => I2I.fromURL(it.url, 'img2img', p)) },
+      { label: 'Hochskalieren', act: withInfo((info, p) => I2I.fromURL(it.url, 'upscale', p)) },
+      { label: '🎬 Video', act: () => toVideo(it.url) },
+      '-',
+      { label: '▣ Zum Album …', act: async () => {
+        const name = await this.pickCollection('Zum Album hinzufügen'); if (name) this.addTo(name, [it.path]);
+      } },
+      col && { label: `Aus „${esc(this.label(col))}“ entfernen`, act: async () => {
+        try { await post('/api/gallery/collection', { name: col, remove: [it.path] }); } catch (er) { return toast(er.message, 'err'); }
+        this.drop(it); this.refreshAlbums();
+      } },
+      col && { label: '🖼 Als Titelbild', act: async () => {
+        try { await post('/api/gallery/collection', { name: col, cover: it.path }); } catch (er) { return toast(er.message, 'err'); }
+        toast(`Titelbild von „${this.label(col)}“ gesetzt`, 'ok'); this.refreshAlbums();
+      } },
+      { label: '📁 Im Ordner zeigen', act: () => post('/api/gallery/reveal', { path: it.path }).catch(er => toast(er.message, 'err')) },
+      '-',
+      { label: '🗑 Löschen', danger: true, act: async () => {
+        if (!await ask('Bild löschen?', { ok: 'Löschen', danger: true })) return;
+        try { await del('/api/gallery?path=' + encodeURIComponent(it.path)); } catch (er) { return toast(er.message, 'err'); }
+        this.drop(it); this.refreshAlbums();
+      } },
+    ]);
+  },
+  /* ---- Rechtsklick auf ein Album ---- */
+  albumMenu(e, name) {
+    const sub = this.isSub(name), open = async () => { $('#gal-col').value = (sub ? 'c:' : 'o:') + name; await this.load(true); };
+    const n = this.collections.filter(k => k.startsWith(name + '/')).length;
+    CtxMenu.open(e.clientX, e.clientY, [
+      { label: '📂 Öffnen', act: open },
+      !sub && { label: '＋ Unteralbum anlegen', act: async () => { await open(); this.newAlbum(); } },
+      { label: '✎ Umbenennen / verschieben …', act: async () => { await open(); this.manageCollection(); } },
+      { label: '🖼 Titelbild automatisch', act: async () => {
+        try { await post('/api/gallery/collection', { name, cover: '' }); } catch (er) { return toast(er.message, 'err'); }
+        this.refreshAlbums();
+      } },
+      sub && { label: '⤴ Zum Hauptalbum machen', act: () => this.moveAlbum(name, '') },
+      '-',
+      { label: '🗑 Album löschen', danger: true, act: async () => {
+        if (!await ask(`Album „${this.label(name)}“${n ? ` samt ${n} Unteralb${n === 1 ? 'um' : 'en'}` : ''} löschen? Die Bilder bleiben erhalten.`, { ok: 'Album löschen', danger: true })) return;
+        try { await post('/api/gallery/collection', { name, delete: true }); } catch (er) { return toast(er.message, 'err'); }
+        const c = this.colName();
+        if (c === name || c.startsWith(name + '/')) { $('#gal-col').value = sub ? 'o:' + this.parentOf(name) : ''; this.load(true); }
+        else this.refreshAlbums();
+      } },
+    ]);
   },
   /* Umschalt+Klick: alles zwischen dem zuletzt angeklickten und diesem Bild auswählen; sonst einzeln umschalten */
   pick(it, d, e) {

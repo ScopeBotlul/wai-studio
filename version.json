@@ -1,8 +1,9 @@
 {
-  "version": "1.5.26",
+  "version": "1.5.27",
   "name": "WAI Studio",
   "changes": [
-    "Galerie: Beim Ziehen von Bildern scrollt jetzt auch das Mausrad die Album-Leiste (über der Leiste seitwärts, sonst die Seite)",
-    "Das Ziehen der Bilder ist neu gebaut: eine kleine Vorschau hängt am Mauszeiger, mehrere ausgewählte Bilder zeigen ihre Anzahl"
+    "Galerie: Rechtsklick-Menü auf Bildern – Öffnen, Favorit, Einstellungen übernehmen, Prompt/Seed kopieren, Variation, Hochskalieren, Video, Zum Album, Als Titelbild, Im Ordner zeigen, Löschen",
+    "Bei mehreren ausgewählten Bildern gilt das Menü für alle (Favorit, Zum Album, Aus Album entfernen, Vergleichen, Löschen)",
+    "Rechtsklick auf Alben – Öffnen, Unteralbum anlegen, Umbenennen/Verschieben, Titelbild automatisch, Zum Hauptalbum machen, Löschen"
   ]
 }
