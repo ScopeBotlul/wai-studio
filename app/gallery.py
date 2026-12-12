@@ -137,9 +137,12 @@ def clean_name(name: str) -> str:
     """Album-Pfad normalisieren: „Anime / Frieren“ → „Anime/Frieren“ (/ trennt Ober- und Unteralben)."""
     parts = [p.strip()[:60] for p in str(name or "").replace("\\", "/").split("/")]
     parts = [p for p in parts if p]
-    if len(parts) > 6:
-        raise ValueError("Höchstens 6 Ebenen von Alben ineinander.")
+    if len(parts) > MAX_DEPTH:
+        raise ValueError("Unteralben können keine weiteren Unteralben enthalten – nur Hauptalben.")
     return "/".join(parts)
+
+
+MAX_DEPTH = 2  # Hauptalbum → Unteralbum, nicht tiefer
 
 
 def _subtree(name: str, keys) -> list[str]:
@@ -184,6 +187,8 @@ def edit_collection(name: str, add: list[str] = (), remove: list[str] = (), dele
                     raise ValueError("Ein Album kann nicht in sein eigenes Unteralbum verschoben werden.")
                 if new in cols:
                     raise ValueError(f"Ein Album „{new}“ gibt es schon.")
+                if any((new + k[len(name):]).count("/") >= MAX_DEPTH for k in _subtree(name, cols)):
+                    raise ValueError("Ein Album mit Unteralben kann nur auf der obersten Ebene liegen.")
                 _ensure_parents(cols, new)
                 for k in _subtree(name, list(cols)):
                     nk = new + k[len(name):]

@@ -1914,6 +1914,7 @@ const GAL = {
   leaf: n => n.split('/').pop(),
   parentOf: n => n.includes('/') ? n.slice(0, n.lastIndexOf('/')) : '',
   label: n => n.split('/').join(' › '),
+  isSub: n => n.includes('/'),  // nur zwei Ebenen: Hauptalbum → Unteralbum
   sortedCols() { return [...this.collections].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase(), 'de')); },
   query() {
     const c = $('#gal-col').value;
@@ -2024,8 +2025,8 @@ const GAL = {
         + (all.length ? card('__none', 'Ohne Album', r.no_album ?? 0, null, '◌') : '');
     }
     $('#gal-albums').innerHTML = head + kids
-      + `<div class="galb new" data-new title="${C ? `Unteralbum in „${esc(this.label(C))}“ anlegen` : 'Neues Album anlegen'} – ausgewählte Bilder kommen gleich hinein">
-          <div class="galb-img"><span>＋</span></div><div class="galb-t"><b>${C ? 'Neues Unteralbum' : 'Neues Album'}</b><span class="hint">${all.length ? 'oder Bilder hierher ziehen' : 'Bilder hierher ziehen'}</span></div></div>`;
+      + (C && this.isSub(C) ? '' : `<div class="galb new" data-new title="${C ? `Unteralbum in „${esc(this.label(C))}“ anlegen` : 'Neues Album anlegen'} – ausgewählte Bilder kommen gleich hinein">
+          <div class="galb-img"><span>＋</span></div><div class="galb-t"><b>${C ? 'Neues Unteralbum' : 'Neues Album'}</b><span class="hint">${all.length ? 'oder Bilder hierher ziehen' : 'Bilder hierher ziehen'}</span></div></div>`);
     const isAlb = e => e.dataTransfer?.types?.includes('text/wai-album');
     // Beim Ziehen kurz über einem Album (oder ↩) halten → es klappt auf und zeigt seine Unteralben als Ziele
     const spring = (el, level) => {
@@ -2044,7 +2045,7 @@ const GAL = {
         };
         el.ondragend = () => this.endDrag();
       }
-      if (el.classList.contains('alb') && !el.classList.contains('up')) spring(el, el.dataset.v.slice(2));
+      if (el.classList.contains('alb') && !el.classList.contains('up') && !this.isSub(el.dataset.v.slice(2))) spring(el, el.dataset.v.slice(2));
       if (el.classList.contains('up')) {
         spring(el, el.dataset.up || '');
         el.ondragover = e => { e.preventDefault(); el.classList.add('drop'); };
@@ -2103,6 +2104,8 @@ const GAL = {
     this.endDrag();
     if (!src || src === target || this.parentOf(src) === target) return;
     if (target.startsWith(src + '/')) return toast('Ein Album kann nicht in sein eigenes Unteralbum.', 'err');
+    if (target && this.isSub(target)) return toast('Unteralben können keine weiteren Unteralben enthalten – nur Hauptalben.', 'err');
+    if (target && this.collections.some(k => k.startsWith(src + '/'))) return toast(`„${this.leaf(src)}“ hat selbst Unteralben und bleibt deshalb ein Hauptalbum.`, 'err');
     const nn = (target ? target + '/' : '') + this.leaf(src);
     try { await post('/api/gallery/collection', { name: src, rename: nn }); } catch (er) { return toast(er.message, 'err'); }
     toast(`„${this.leaf(src)}“ → ${target ? `„${this.label(target)}“` : 'oberste Ebene'}`, 'ok');
@@ -2131,7 +2134,9 @@ const GAL = {
       $('#na-name', body).onkeydown = e => { if (e.key === 'Enter') ok(); };
       $('#na-name', body).focus();
     });
-    const name = (C ? C + '/' : '') + leaf.split('/').map(x => x.trim()).filter(Boolean).join('/');
+    const parts = leaf.split('/').map(x => x.trim()).filter(Boolean);
+    if ((C ? 1 : 0) + parts.length > 2) return toast('Unteralben können keine weiteren Unteralben enthalten – nur Hauptalben.', 'err');
+    const name = (C ? C + '/' : '') + parts.join('/');
     if (this.collections.includes(name)) toast(`Album „${this.label(name)}“ gibt es schon – Bilder werden ergänzt.`);
     try { await post('/api/gallery/collection', { name, add: paths }); } catch (e) { return toast(e.message, 'err'); }
     if (paths.length) { toast(`Album „${this.label(name)}“ mit ${paths.length} Bild${paths.length > 1 ? 'ern' : ''} angelegt`, 'ok'); this.setSelecting(false); }
@@ -2226,13 +2231,14 @@ const GAL = {
     const name = this.colName(), parent = this.parentOf(name);
     const subs = this.collections.filter(k => k.startsWith(name + '/')).length;
     // als neues Oberalbum taugt alles außer dem Album selbst und seinen Unteralben
-    const targets = this.sortedCols().filter(k => k !== name && !k.startsWith(name + '/'));
+    // nur Hauptalben als Ziel; ein Album mit eigenen Unteralben bleibt selbst Hauptalbum
+    const targets = subs ? [] : this.sortedCols().filter(k => k !== name && !this.isSub(k));
     const body = modal(`<h3>Album „${esc(this.label(name))}“</h3>
       <div class="row"><label style="min-width:70px">Name</label><input id="gc-rename" data-guard value="${esc(this.leaf(name))}" style="flex:1"></div>
       <div class="row" style="margin-top:6px"><label style="min-width:70px">Liegt in</label><select id="gc-parent" style="flex:1">
         <option value="">– oberste Ebene –</option>${targets.map(k => `<option value="${esc(k)}" ${k === parent ? 'selected' : ''}>${'\u00a0\u00a0'.repeat(k.split('/').length - 1)}${esc(this.leaf(k))}</option>`).join('')}</select>
         <button class="btn" id="gc-rn">Übernehmen</button></div>
-      <div class="hint" style="margin-top:4px">So sortierst du z. B. das Album „Frieren“ in „Anime“ ein. Unteralben ziehen mit um.</div><br>
+      <div class="hint" style="margin-top:4px">${subs ? 'Dieses Album hat Unteralben und bleibt deshalb auf der obersten Ebene.' : 'So sortierst du z. B. das Album „Frieren“ in „Anime“ ein. Unteralben können keine weiteren Unteralben enthalten.'}</div><br>
       <div class="hint">Titelbild: In der Detailansicht eines Bildes „🖼 Als Titelbild“ wählen. <button class="btn small ghost" id="gc-cov0">Automatisch (neuestes Bild)</button></div><br>
       <button class="btn danger" id="gc-delcol">Album löschen</button> <span class="hint">${subs ? `Samt ${subs} Unteralb${subs === 1 ? 'um' : 'en'}. ` : ''}Die Bilder selbst bleiben erhalten.</span>`);
     $('#gc-rn', body).onclick = async () => {
