@@ -1,8 +1,7 @@
 {
-  "version": "1.5.29",
+  "version": "1.5.30",
   "name": "WAI Studio",
   "changes": [
-    "Comic Studio: „↺ Einstellungen wiederherstellen“ holt Prompt und Seed, mit denen ein Panel-Bild entstanden ist, zurück in die Panel-Felder",
-    "Comic Studio: „⤴ In Prompt → Bild“ übernimmt alle Einstellungen eines Panel-Bildes nach Prompt → Bild (wie in der Galerie)"
+    "Galerie: Fertige Comic-Seiten werden erkannt – statt „Keine Generierungsdaten“ gibt es „📖 Im Comic Studio öffnen“, das das Projekt auf der richtigen Seite lädt (auch über „Einstellungen übernehmen“ im Rechtsklick-Menü)"
   ]
 }

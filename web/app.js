@@ -2382,6 +2382,7 @@ const GAL = {
       { label: '☑ Auswählen', act: () => { this._last = it.path; this.toggle(it, it._el); } },
       '-',
       { label: '⤴ Einstellungen übernehmen', act: withInfo(async (info, p) => {
+        if (info.comic) { closeModal(); return Comic.open(info.comic.project, info.comic.page); }
         if (p) { await applyParams('t2i', p); showTab('txt2img'); }
         else if (info.a1111 || info.parameters) importA1111(info.a1111, info.parameters);
         else toast('Keine Generierungsdaten im Bild.', 'err');
@@ -2560,9 +2561,10 @@ const GAL = {
           ${P.regions?.length ? P.regions.map((r, k) => `<div class="gv-lab">Bereich ${k + 1}</div><div class="params">${esc(r.prompt || '')}</div>`).join('') : ''}
           ${P.negative ? `<details><summary>Negativ-Prompt</summary><div class="params">${esc(P.negative)}</div></details>` : ''}
           <details><summary>Alle Daten (A1111-Format)</summary><div class="params">${esc(info.parameters || '')}</div></details>`
-        : `<div class="params">${esc(info.parameters || 'Keine Generierungsdaten im Bild.')}</div>`}
+        : `<div class="params">${esc(info.parameters || (info.comic ? `Comic-Seite ${info.comic.page} von „${info.comic.project}“ – zusammengesetzt aus mehreren Panels. Prompt und Seed jedes Panels findest du im Comic Studio (Panel anklicken → „↺ Einstellungen wiederherstellen“).` : 'Keine Generierungsdaten im Bild.'))}</div>`}
         <div class="gv-acts">
           ${P ? '<button class="btn primary" data-a="apply">⤴ Einstellungen übernehmen</button>' : ''}
+          ${info.comic ? `<button class="btn primary" data-a="opencomic" title="Die Einstellungen stecken in den einzelnen Panels">📖 Im Comic Studio öffnen</button>` : ''}
           <div class="gv-group"><span class="hint">Weiter bearbeiten</span>
             <button class="btn small" data-a="img2img">Variation</button>
             <button class="btn small" data-a="inpaint">Inpainting</button>
@@ -2594,6 +2596,7 @@ const GAL = {
       if (a === 'full') return this.full();
       if (a === 'fav') { await this.favorite([it.path], !it.fav); b.classList.toggle('on', it.fav); return; }
       if (a === 'ref') return RefCrop.open(it.url, 't2i');
+      if (a === 'opencomic') { closeModal(); return Comic.open(info.comic.project, info.comic.page); }
       if (a === 'reveal') return post('/api/gallery/reveal', { path: it.path }).catch(e => toast(e.message, 'err'));
       if (a === 'cover') {
         try { await post('/api/gallery/collection', { name: this.colName(), cover: it.path }); } catch (e) { return toast(e.message, 'err'); }

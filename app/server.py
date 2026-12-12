@@ -1058,7 +1058,13 @@ def gallery_info(path: str):
     p = _inside(OUTPUT_DIR, path)
     if not p.exists():
         raise HTTPException(404)
-    return read_png_info(p.read_bytes())
+    info = read_png_info(p.read_bytes())
+    # Comic-Seite („<Projekt>_seiteN.png“): zusammengesetzt, ohne eigene Generierungsdaten –
+    # die stecken in den Panels des Projekts
+    m = re.fullmatch(r"(.+)_seite(\d+)\.png", p.name)
+    if m and p.parent == COMIC_DIR and (COMIC_DIR / f"{m.group(1)}.comic.json").exists():
+        info["comic"] = {"project": m.group(1), "page": int(m.group(2))}
+    return info
 
 
 @app.get("/api/gallery/nsfw")

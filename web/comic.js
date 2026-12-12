@@ -864,20 +864,22 @@ const Comic = (() => {
       P = newProject(); pageIdx = 0; sel = { type: 'panel', i: 0 };
       $('#cm-right').innerHTML = settingsHTML(); bindSettings(); refreshAll();
     };
-    $('#cm-open').onchange = async e => {
-      if (!e.target.value) return;
-      try {
-        P = await api('/api/comic/projects/' + encodeURIComponent(e.target.value));
-        P.loras = P.loras || []; P.ip = P.ip || [];
-        pageIdx = 0; sel = { type: 'panel', i: 0 };
-        $('#cm-right').innerHTML = settingsHTML(); bindSettings(); refreshAll();
-        toast('Projekt geladen', 'ok');
-      } catch (er) { toast(er.message, 'err'); }
-      e.target.value = '';
-    };
+    $('#cm-open').onchange = e => e.target.value && openProject(e.target.value);
     loadProjectList();
     refreshAll();
   }
+
+  async function openProject(name, pageNo = 1) {
+      try {
+        P = await api('/api/comic/projects/' + encodeURIComponent(name));
+        P.loras = P.loras || []; P.ip = P.ip || [];
+        pageIdx = Math.min(Math.max(0, pageNo - 1), P.pages.length - 1); sel = { type: 'panel', i: 0 };
+        $('#cm-right').innerHTML = settingsHTML(); bindSettings(); refreshAll();
+        toast('Projekt geladen', 'ok');
+      } catch (er) { toast(er.message, 'err'); }
+      $('#cm-open').value = '';
+  }
+  const open = (name, pageNo) => { showTab('comic'); return openProject(name, pageNo); };
 
   async function receiveImage(url, seed) {
     // ungespeichertes Bild: eigene Kopie fürs Comic, damit es beim Aufräumen nicht verschwindet
@@ -900,6 +902,6 @@ const Comic = (() => {
 
   const currentImage = () => (sel.type === 'panel' && page().panels[sel.i]?.url) || page().panels.find(p => p.url)?.url || null;
 
-  return { init, render, receiveImage, addLora: addCmLora, currentImage };
+  return { init, render, receiveImage, addLora: addCmLora, currentImage, open };
 })();
 window.Comic = Comic;
