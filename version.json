@@ -1,8 +1,7 @@
 {
-  "version": "1.5.24",
+  "version": "1.5.25",
   "name": "WAI Studio",
   "changes": [
-    "Galerie: „＋ Neues Album“ steht jetzt zwischen Favoriten und Ohne Album",
-    "Bilder, die man aus „Ohne Album“ in ein Album zieht, verschwinden dort sofort – kein Raus- und Reingehen mehr"
+    "Galerie: Bei vielen Alben scrollt die Album-Leiste beim Ziehen von Bildern von selbst, sobald man an ihren linken oder rechten Rand kommt – je näher am Rand, desto schneller"
   ]
 }

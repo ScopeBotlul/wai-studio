@@ -551,6 +551,8 @@ details.older > summary { font-weight: 400; font-size: 12px; color: var(--accent
 .gal-albums { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 10px; margin-bottom: 4px; scrollbar-width: thin; }
 /* Beim Ziehen bleibt die Album-Leiste oben sichtbar, auch wenn man weit nach unten gescrollt hat */
 .gal-albums.dragging { position: sticky; top: 0; z-index: 30; background: var(--bg); box-shadow: 0 6px 16px #0009; border-radius: 0 0 10px 10px; }
+/* Beim Ziehen: Ränder leicht ausgeblendet = hier scrollt die Leiste weiter */
+.gal-albums.dragging.scrollable { mask-image: linear-gradient(to right, transparent 0, #000 36px, #000 calc(100% - 36px), transparent 100%); }
 .gal-albums.drag-album .galb.up { border-color: var(--line); border-style: dashed; }
 .galb.kid { cursor: grab; }
 /* Unteralben, die beim Ziehen rechts neben ihrem Hauptalbum auftauchen */

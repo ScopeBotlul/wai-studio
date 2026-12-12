@@ -1868,6 +1868,20 @@ const GAL = {
       ['gal-q', 'gal-lora', 'gal-col', 'gal-from', 'gal-to', 'gal-mode'].forEach(i => $('#' + i).value = '');
       $('#gal-sort').value = 'new'; this.load(true);
     };
+    // Viele Alben: Beim Ziehen an den linken/rechten Rand der Leiste scrollt sie von selbst (je näher, desto schneller);
+    // das Mausrad scrollt sie seitwärts, falls das Fenster beim Ziehen Rad-Ereignisse liefert
+    const bar = $('#gal-albums');
+    bar.addEventListener('dragover', e => {
+      if (bar.scrollWidth <= bar.clientWidth) return;
+      const r = bar.getBoundingClientRect(), zone = Math.min(90, r.width / 5);
+      const dl = e.clientX - r.left, dr = r.right - e.clientX;
+      const v = dl < zone ? -(1 - dl / zone) : dr < zone ? 1 - dr / zone : 0;
+      if (v) bar.scrollLeft += Math.round(v * 28);
+    });
+    bar.addEventListener('wheel', e => {
+      if (!bar.classList.contains('dragging') || bar.scrollWidth <= bar.clientWidth) return;
+      e.preventDefault(); bar.scrollLeft += e.deltaY || e.deltaX;
+    }, { passive: false });
     $('#gal-select').onclick = () => this.setSelecting(!this.selecting);
     $('#gal-colmenu').onclick = () => this.manageCollection();
     $('#gal-sel-all').onclick = () => { this.items.forEach(it => this.sel.add(it.path)); $$('.gitem').forEach(d => d.classList.add('sel')); this.selbar(); };
@@ -2061,7 +2075,7 @@ const GAL = {
         $$('img', el).forEach(i => i.draggable = false);  // wie bei den Bildern: die Karte ziehen, nicht das Titelbild
         el.ondragstart = e => {
           e.dataTransfer.setData('text/wai-album', el.dataset.v.slice(2)); e.dataTransfer.effectAllowed = 'move';
-          $('#gal-albums').classList.add('dragging', 'drag-album');
+          this.startDrag(true);
         };
         el.ondragend = () => this.endDrag();
       }
@@ -2151,9 +2165,15 @@ const GAL = {
     if (c === src || c.startsWith(src + '/')) { $('#gal-col').value = (this.isSub(nn) ? 'c:' : pre) + nn + c.slice(src.length); this.load(true); }
     else this.refreshAlbums();
   },
+  startDrag(album = false) {
+    const bar = $('#gal-albums');
+    bar.classList.add('dragging');
+    bar.classList.toggle('drag-album', album);
+    bar.classList.toggle('scrollable', bar.scrollWidth > bar.clientWidth);
+  },
   endDrag() {
     clearTimeout(this._spr);
-    $('#gal-albums').classList.remove('dragging', 'drag-album');
+    $('#gal-albums').classList.remove('dragging', 'drag-album', 'scrollable');
     if (this.expanded) { this.expanded = null; if (this._albums) this.albums(this._albums); }
   },
   dragPaths(e) { try { return JSON.parse(e.dataTransfer.getData('text/wai-paths') || '[]'); } catch { return []; } },
@@ -2200,7 +2220,7 @@ const GAL = {
     d.ondragstart = e => {
       const ps = this.sel.has(it.path) ? [...this.sel] : [it.path];
       e.dataTransfer.setData('text/wai-paths', JSON.stringify(ps)); e.dataTransfer.effectAllowed = 'copy';
-      $('#gal-albums').classList.add('dragging');  // Leiste klebt beim Ziehen oben, auch wenn weit nach unten gescrollt
+      this.startDrag();  // Leiste klebt beim Ziehen oben, auch wenn weit nach unten gescrollt
     };
     d.ondragend = () => this.endDrag();
     $('img', d).onclick = e => { if (this.selecting || e.shiftKey || e.ctrlKey || e.metaKey) this.pick(it, d, e); else this.view(it); };
