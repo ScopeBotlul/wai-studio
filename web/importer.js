@@ -162,7 +162,10 @@ const Importer = {
       let data = null;
       if (f) data = await fileToDataURL(f);
       else {
-        const url = (e.dataTransfer.getData('text/uri-list') || '').split('\n')[0].trim();
+        const url = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').split('\n')[0].trim();
+        if (/^https?:\/\/[^/]*booru[^/]*\/(posts|index\.php)/i.test(url)) {  // Link zu einem Booru-Beitrag → Tag-Import
+          BooruImport.open(id); $('#bo-in').value = url; return BooruImport.load(id, url);
+        }
         if (url) try { data = await urlToDataURL(url); } catch { /* fremde Seite ohne Zugriff */ }
       }
       if (!data) return toast('Bitte eine Bilddatei (PNG) hierher ziehen.', 'err');

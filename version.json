@@ -1,8 +1,7 @@
 {
-  "version": "1.5.48",
+  "version": "1.5.49",
   "name": "WAI Studio",
   "changes": [
-    "Tags importieren: Bild einfach in den Dialog ziehen oder mit Strg+V einfügen – der Tagger öffnet sich mit den erkannten Tags",
-    "Ein in den Dialog gezogener Link (z. B. Danbooru-Beitrag) wird direkt geladen"
+    "Einen Danbooru-/Gelbooru-/Safebooru-Link direkt auf „Prompt → Bild“ ziehen öffnet den Tag-Import und lädt den Beitrag"
   ]
 }
