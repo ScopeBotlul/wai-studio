@@ -860,3 +860,7 @@ select.cat-sel { padding: 4px 26px 4px 10px; font-size: 12px; border-radius: 9px
 @media (max-width: 760px) { .tgr { grid-template-columns: 1fr; } .tg-img img { max-height: 30vh; width: auto; } }
 .bo-img { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin: 4px 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
 .bo-img .btn { flex: none; }
+.bo-wrap { position: relative; }
+.bo-wrap.bo-drag::after { content: "🏷  Bild ablegen – Tags erkennen"; position: absolute; inset: -8px; display: flex; align-items: center; justify-content: center;
+  border: 2px dashed var(--accent); border-radius: 12px; background: color-mix(in srgb, var(--panel) 88%, transparent); font-weight: 600; font-size: 15px; z-index: 5; pointer-events: none; }
+body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Import geht es ums Bild, nicht um LoRAs */

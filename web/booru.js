@@ -3,17 +3,48 @@
 
 const BooruImport = {
   open(id) {
-    const b = modal(`<h3>Tags importieren</h3>
+    const b = modal(`<div class="bo-wrap"><h3>Tags importieren</h3>
       <div class="bo-img"><button class="btn" data-tagimg="${id}">🏷 Aus Bild erkennen …</button>
-        <span class="hint">Ein Bild vom Rechner wählen – der lokale Tagger schlägt passende Tags vor. Geht auch: Bild ohne Generierungsdaten auf „Prompt → Bild“ ziehen.</span></div>
+        <span class="hint">Bild hierher ziehen, mit Strg+V einfügen oder vom Rechner wählen – der lokale Tagger schlägt passende Tags vor.</span></div>
       <div class="hint">Oder: Link zu einem Beitrag (Danbooru, AIBooru, Safebooru, Gelbooru), eine Danbooru-Nummer oder eine kopierte Tag-Liste einfügen.</div><br>
       <textarea id="bo-in" rows="2" data-noac placeholder="https://danbooru.donmai.us/posts/…"></textarea>
       <div class="row"><button class="btn primary" id="bo-go">Laden</button><span class="hint" id="bo-msg"></span></div>
-      <div id="bo-out"></div>`);
+      <div id="bo-out"></div></div>`);
     const inp = $('#bo-in', b);
+    this.bindDrop(id, $('.bo-wrap', b), inp);
     inp.focus();
     $('#bo-go', b).onclick = () => this.load(id, inp.value);
     inp.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.load(id, inp.value); } };
+  },
+
+  /* Bild in den Dialog ziehen oder einfügen → Tagger; ein gezogener Link (z. B. Danbooru-Beitrag) → Feld + Laden */
+  bindDrop(id, wrap, inp) {
+    const tagger = data => Tagger.open(data, { target: id === 'i2i' ? 'i2i' : 't2i' });
+    const imgFile = list => [...(list || [])].find(f => f.type.startsWith('image/'));
+    let depth = 0;
+    const off = () => { depth = 0; wrap.classList.remove('bo-drag'); };
+    wrap.addEventListener('dragenter', e => { e.preventDefault(); depth++; wrap.classList.add('bo-drag'); });
+    wrap.addEventListener('dragleave', () => { if (--depth <= 0) off(); });
+    wrap.addEventListener('dragover', e => e.preventDefault());
+    wrap.addEventListener('drop', async e => {
+      e.preventDefault(); e.stopPropagation(); off();
+      const f = imgFile(e.dataTransfer.files);
+      if (f) return tagger(await fileToDataURL(f));
+      if (e.dataTransfer.files.length) return toast('Bitte eine Bilddatei hierher ziehen.', 'err');
+      const url = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').split('\n')[0].trim();
+      if (!url) return;
+      if (/\.(png|jpe?g|webp|gif|avif)(\?|$)/i.test(url) || url.startsWith('data:image/')) {  // Bild aus dem Browser gezogen
+        try { return tagger(url.startsWith('data:') ? url : await urlToDataURL(url)); }
+        catch { return toast('Das Bild konnte von dieser Seite nicht geladen werden – erst speichern und dann die Datei hierher ziehen.', 'err'); }
+      }
+      inp.value = url; this.load(id, url);  // Link zu einem Beitrag
+    });
+    wrap.addEventListener('paste', async e => {
+      const f = imgFile([...(e.clipboardData?.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()));
+      if (!f) return;  // normaler Text → ganz normal ins Feld
+      e.preventDefault();
+      tagger(await fileToDataURL(f));
+    });
   },
 
   async load(id, source) {
