@@ -149,6 +149,10 @@ const Importer = {
     section.addEventListener('dragenter', e => { if (isImg(e)) { depth++; section.classList.add('imp-drag'); } });
     section.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; section.classList.remove('imp-drag'); } });
     section.addEventListener('dragover', e => { if (isImg(e)) e.preventDefault(); });
+    // Wer den Abwurf vorher abfängt (z. B. .safetensors → ModelDrop mit stopPropagation), darf den Overlay nicht stehen lassen
+    const reset = () => { depth = 0; section.classList.remove('imp-drag'); };
+    window.addEventListener('drop', reset, true);
+    window.addEventListener('dragend', reset, true);
     section.addEventListener('drop', async e => {
       depth = 0; section.classList.remove('imp-drag');
       if (e.defaultPrevented || !isImg(e)) return;  // eigene Ablageflächen (z. B. Referenzbild) haben Vorrang

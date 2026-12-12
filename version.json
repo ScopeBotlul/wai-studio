@@ -1,8 +1,7 @@
 {
-  "version": "1.5.31",
+  "version": "1.5.32",
   "name": "WAI Studio",
   "changes": [
-    "Comic Studio: „Speichern“ speichert jetzt auch die fertigen Seiten als Bild – vorher landete nur die Projektdatei auf der Platte und in der Galerie erschien nichts Neues",
-    "Comic Studio: Wird unter anderem Namen gespeichert (Name schon vergeben), zeigt die Meldung den tatsächlichen Namen"
+    "Behoben: Nach dem Ablegen einer LoRA-/Modelldatei in „Prompt → Bild“ blieb der Hinweis „Bild ablegen …“ stehen"
   ]
 }
