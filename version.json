@@ -1,7 +1,9 @@
 {
-  "version": "1.5.38",
+  "version": "1.5.39",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser → Installiert: Rechtsklick auf eine LoRA öffnet dasselbe Menü wie in der LoRA-Auswahl (→ Prompt, → Comic, Aktivierung, Vorschau, Trigger kopieren, Civitai-Info, Update, Löschen)"
+    "Einstellungen überarbeitet: Bereiche links (Civitai-Konto, Generieren, LoRA-Browser, Modell-Ordner, Aussehen, Updates, Fehlersuche), jede Einstellung mit kurzer Erklärung und Kippschalter",
+    "Einstellungen speichern jetzt automatisch – keine zwei „Speichern“-Knöpfe mehr, kurze Anzeige „✓ Gespeichert“",
+    "„18+-Vorschaubilder unscharf“ wird abgeblendet, solange 18+ aus ist; der zuletzt geöffnete Bereich wird gemerkt"
   ]
 }

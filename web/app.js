@@ -1428,7 +1428,7 @@ const BR = {
       if (on === !!CONFIG.show_nsfw) return;
       try { CONFIG = await post('/api/config', { show_nsfw: on }); } catch (e) { return toast('Nicht gespeichert: ' + e.message, 'err'); }
       if ($('#set-nsfw')) $('#set-nsfw').checked = on;
-      this.nsfwSeg(); this.search(true);
+      SET.dim?.(); this.nsfwSeg(); this.search(true);
     });
     $('#br-more').onclick = () => this.search(false);
     $$('#br-source button').forEach(b => b.onclick = () => {
@@ -3012,22 +3012,36 @@ const SET = {
   async init() {
     $('#set-login').onclick = () => this.login();
     $('#set-logout').onclick = async () => { await post('/api/civitai/logout'); toast('Abgemeldet'); this.load(); };
-    $('#set-save').onclick = $('#set-save2').onclick = () => this.save();
-    ['set-nsfw', 'set-blur', 'set-noobai', 'set-lowvram'].forEach(i => $('#' + i).onchange = () => this.save(true));
+    // Unternavigation: Bereich merken
+    const show = k => {
+      if (!$(`.set-page[data-s="${k}"]`)) k = 'account';
+      $$('#set-nav button').forEach(b => b.classList.toggle('active', b.dataset.s === k));
+      $$('.set-page').forEach(p => p.classList.toggle('active', p.dataset.s === k));
+      localStorage.setItem('wai-set-page', k);
+    };
+    $$('#set-nav button').forEach(b => b.onclick = () => show(b.dataset.s));
+    show(localStorage.getItem('wai-set-page') || 'account');
+    // Alles speichert automatisch: Schalter sofort, Textfelder kurz nach dem Tippen bzw. beim Verlassen
+    ['set-nsfw', 'set-blur', 'set-noobai', 'set-lowvram'].forEach(i => $('#' + i).onchange = () => { this.dim(); this.save(true); });
+    ['set-pos', 'set-neg'].forEach(i => {
+      $('#' + i).oninput = () => { clearTimeout(this._st); this._st = setTimeout(() => this.save(true), 700); };
+      $('#' + i).onchange = () => { clearTimeout(this._st); this.save(true); };
+    });
+    ['set-repo', 'set-appurl'].forEach(i => $('#' + i).onchange = () => this.save(true));
     $('#set-vae').onchange = async () => {
       const v = $('#set-vae').value;
       try { CONFIG = await post('/api/config', { vae: v, vae_fp16_fix: v === 'fp16fix' }); }
       catch (e) { toast(e.message, 'err'); return this.vaes(); }  // Auswahl auf den gespeicherten Stand zurück
-      toast(`VAE: ${$('#set-vae').selectedOptions[0].textContent} – gilt ab dem nächsten Bild`, 'ok');
+      toast(`VAE: ${$('#set-vae').selectedOptions[0].textContent} – gilt ab dem nächsten Bild`, 'ok'); this.flash();
       this.vaes();
     };
     // Fehlersuche: Konsole sofort ein-/ausblenden (gespeichert für den nächsten Start)
     $('#set-console').onchange = async e => {
       CONFIG = await post('/api/config', { show_console: e.target.checked });
-      toast(e.target.checked ? 'Konsole eingeblendet' : 'Konsole ausgeblendet', 'ok');
+      toast(e.target.checked ? 'Konsole eingeblendet' : 'Konsole ausgeblendet', 'ok'); this.flash();
     };
     $('#set-openlog').onclick = () => post('/api/console/openlog', {}).catch(e => toast(e.message, 'err'));
-    api('/api/console').then(c => { $('#set-console').checked = c.visible; $('#set-logpath').textContent = c.log; }).catch(() => {});
+    api('/api/console').then(c => { $('#set-console').checked = c.visible; if (c.log) $('#set-logpath').textContent = c.log; }).catch(() => {});
     $('#set-base').oninput = () => $('#key-link').href = $('#set-base').value.replace(/\/$/, '') + '/user/account';
     $('#fold-add').onclick = () => this.addFolder($('#fold-path').value, $('#fold-kind').value);
     $('#fold-detect').onclick = () => this.detect();
@@ -3039,13 +3053,14 @@ const SET = {
     $('#set-base').value = CONFIG.civitai_base_url; $('#set-base').oninput();
     $('#set-nsfw').checked = CONFIG.show_nsfw; $('#set-blur').checked = CONFIG.blur_nsfw;
     $('#set-noobai').checked = CONFIG.include_noobai; $('#set-lowvram').checked = CONFIG.low_vram;
+    this.dim();
     this.vaes();
     $('#set-pos').value = CONFIG.default_positive; $('#set-neg').value = CONFIG.default_negative;
     $('#set-appurl').value = CONFIG.app_update_url || '';
     $('#set-repo').value = CONFIG.github_repo || '';
     $('#login-state').innerHTML = CONFIG.has_api_key
       ? `<div class="chip ok" style="display:inline-block;margin-bottom:8px">✓ Angemeldet als ${esc(CONFIG.civitai_username)}</div>`
-      : '<div class="hint" style="margin-bottom:8px">Nicht angemeldet. Ohne Anmeldung funktionieren Suche & viele Downloads, für manche LoRAs (z. B. NSFW, Early Access) ist ein Login nötig.</div>';
+      : '<div class="chip" style="display:inline-block;margin-bottom:8px">Nicht angemeldet</div>';
     // Der Key wird aus Sicherheitsgründen nicht angezeigt – das leere Feld soll nicht wie „kein Key“ aussehen
     $('#set-key').placeholder = CONFIG.has_api_key ? '✓ Key gespeichert – nur zum Ändern neu eingeben' : 'Civitai API-Key';
     $('#set-login').textContent = CONFIG.has_api_key ? 'Key ändern' : 'Anmelden';
@@ -3119,7 +3134,15 @@ const SET = {
     OPTIONS.default_positive = CONFIG.default_positive; OPTIONS.default_negative = CONFIG.default_negative;
     BR.loaded = false; BR.nsfwSeg();
     if (!quiet) toast('Gespeichert', 'ok');
+    this.flash();
   },
+  /* kurzes „✓ Gespeichert“ in der Seitenleiste */
+  flash() {
+    const el = $('#set-saved'); if (!el) return;
+    el.classList.add('on'); clearTimeout(this._ft); this._ft = setTimeout(() => el.classList.remove('on'), 1600);
+  },
+  /* „unscharf“ ist nur bei eingeschalteten 18+-Inhalten von Bedeutung */
+  dim() { $('#set-blur-row')?.classList.toggle('off', !$('#set-nsfw').checked); },
 };
 
 // ============================================================ Modell-Auswahl (oben)

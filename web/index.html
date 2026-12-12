@@ -264,64 +264,110 @@
 
   <!-- ============ Einstellungen ============ -->
   <section class="tab" id="tab-settings">
-    <div class="upd-grid">
-      <div class="card">
-        <h3>Civitai-Anmeldung</h3>
-        <div id="login-state"></div>
-        <label>Civitai-Adresse <input id="set-base" value="https://civitai.red"></label>
-        <label>API-Key <input id="set-key" type="password" placeholder="Civitai API-Key"></label>
-        <div class="hint">Den API-Key erstellst du auf Civitai unter <a id="key-link" target="_blank">Konto → Einstellungen → API Keys</a>. Er wird nur lokal in <code>config.json</code> gespeichert.</div>
-        <div class="row"><button class="btn primary" id="set-login">Anmelden</button><button class="btn" id="set-logout">Abmelden</button></div>
-      </div>
-      <div class="card">
-        <h3>Inhalte & Kompatibilität</h3>
-        <label class="chk"><input type="checkbox" id="set-nsfw"> NSFW-Inhalte im LoRA-Browser anzeigen</label>
-        <label class="chk"><input type="checkbox" id="set-blur"> NSFW-Vorschaubilder unscharf (Klick zum Aufdecken)</label>
-        <label class="chk"><input type="checkbox" id="set-noobai"> Auch NoobAI-LoRAs zeigen (meist kompatibel)</label>
-        <div class="hint">Standard: Nur LoRAs mit Basismodell <b>Illustrious</b> – die Basis von WAI. Die Galerie hat eine eigene Auswahl: „Alles zeigen“, „18+ unscharf“ oder „Alle unscharf“.</div>
-      </div>
-      <div class="card">
-        <h3>Leistung</h3>
-        <label class="chk"><input type="checkbox" id="set-lowvram"> Wenig VRAM (Modell-Offloading, langsamer, ab ~6 GB)</label>
-        <label>VAE (wandelt das Ergebnis in Pixel um – beeinflusst Farben &amp; feine Details)
-          <select id="set-vae"></select></label>
-        <div class="hint" id="set-vae-hint"></div>
-        <div class="hint">„Wenig VRAM“ wirkt beim nächsten Modell-Laden, der VAE beim nächsten Generieren.</div>
-      </div>
-      <div class="card wide">
-        <h3>Farbschema</h3>
-        <div id="set-theme"></div>
-      </div>
-      <div class="card wide">
-        <h3>Vorhandene Modell-Ordner einbinden <span class="hint">(ComfyUI, Forge, A1111 …)</span></h3>
-        <div class="hint">Modelle, die du schon hast, müssen nicht doppelt heruntergeladen werden. Es werden nur WAI/SDXL-kompatible Checkpoints und LoRAs angezeigt – andere Architekturen (Flux, Anima, Z-Image, SD1.5 …) werden automatisch ausgeblendet.</div>
-        <div class="row wrap" style="margin-top:8px">
-          <input id="fold-path" placeholder="z. B. D:\ComfyUI\models  oder  D:\Forge\webui" style="flex:1;min-width:320px">
-          <select id="fold-kind"><option value="auto">Automatisch erkennen</option><option value="checkpoints">Nur Checkpoints</option><option value="loras">Nur LoRAs</option></select>
-          <button class="btn primary" id="fold-add">Einbinden</button>
-          <button class="btn" id="fold-detect">🔍 Laufwerke durchsuchen</button>
+    <div class="settings">
+      <nav class="set-nav" id="set-nav">
+        <button data-s="account"><i>👤</i>Civitai-Konto</button>
+        <button data-s="gen"><i>✨</i>Generieren</button>
+        <button data-s="browser"><i>🧩</i>LoRA-Browser</button>
+        <button data-s="folders"><i>📁</i>Modell-Ordner</button>
+        <button data-s="look"><i>🎨</i>Aussehen</button>
+        <button data-s="updates"><i>⬆</i>Updates</button>
+        <button data-s="debug"><i>🛠</i>Fehlersuche</button>
+        <div class="set-auto"><span id="set-saved">✓ Gespeichert</span><span class="hint">Änderungen werden automatisch gespeichert.</span></div>
+      </nav>
+
+      <div class="set-body">
+        <!-- Civitai-Konto -->
+        <div class="set-page" data-s="account">
+          <h2>Civitai-Konto</h2>
+          <p class="set-lead">Für die LoRA-Suche und Downloads. Ohne Anmeldung funktionieren Suche und viele Downloads, manche LoRAs (z. B. Early Access) brauchen ein Konto.</p>
+          <div class="set-card">
+            <div id="login-state"></div>
+            <div class="sfield"><b>Civitai-Adresse</b><input id="set-base" value="https://civitai.red"></div>
+            <div class="sfield"><b>API-Key</b><input id="set-key" type="password" placeholder="Civitai API-Key">
+              <span class="hint">Erstellen auf Civitai unter <a id="key-link" target="_blank">Konto → Einstellungen → API Keys</a>. Wird nur lokal in <code>config.json</code> gespeichert.</span></div>
+            <div class="row"><button class="btn primary" id="set-login">Anmelden</button><button class="btn" id="set-logout">Abmelden</button></div>
+          </div>
         </div>
-        <div id="fold-detected"></div>
-        <div id="fold-list"></div>
-      </div>
-      <div class="card">
-        <h3>Standard-Prompts</h3>
-        <label>Qualitäts-Tags (positiv) <textarea id="set-pos" rows="2"></textarea></label>
-        <label>Negativ-Prompt <textarea id="set-neg" rows="3"></textarea></label>
-        <button class="btn primary" id="set-save">Speichern</button>
-      </div>
-      <div class="card">
-        <h3>Programm-Updates</h3>
-        <label>GitHub-Repository <input id="set-repo" placeholder="name/wai-studio" data-noac></label>
-        <div class="hint">Öffentliches Repository, aus dem das Update-Center neue Versionen lädt (Releases oder version.json im Hauptzweig).</div>
-        <label>Update-URL (version.json, alternativ) <input id="set-appurl" placeholder="optional"></label>
-        <button class="btn primary" id="set-save2">Speichern</button>
-      </div>
-      <div class="card">
-        <h3>Fehlersuche</h3>
-        <label class="chk sw"><input type="checkbox" id="set-console"> Konsole anzeigen</label>
-        <div class="hint">Zeigt ein Konsolenfenster mit allen Meldungen des Programms – praktisch, wenn etwas nicht funktioniert. Wirkt sofort und bleibt beim nächsten Start erhalten. Alle Meldungen stehen außerdem immer in <code id="set-logpath">logs\wai.log</code>.</div>
-        <div class="row"><button class="btn small" id="set-openlog">📄 Log-Datei öffnen</button></div>
+
+        <!-- Generieren -->
+        <div class="set-page" data-s="gen">
+          <h2>Generieren</h2>
+          <p class="set-lead">Vorgaben für jedes neue Bild.</p>
+          <div class="set-card">
+            <h3>Standard-Prompts</h3>
+            <div class="sfield"><b>Qualitäts-Tags</b><span class="hint">Werden angehängt, wenn im Prompt „Qualitäts-Tags“ eingeschaltet ist.</span><textarea id="set-pos" rows="2"></textarea></div>
+            <div class="sfield"><b>Negativ-Prompt</b><span class="hint">Vorbelegung für neue Prompts und Comics.</span><textarea id="set-neg" rows="4"></textarea></div>
+          </div>
+          <div class="set-card">
+            <h3>Grafikkarte</h3>
+            <label class="srow"><span><b>Wenig VRAM</b><span class="hint">Modell-Offloading für Grafikkarten ab ~6 GB – langsamer. Wirkt beim nächsten Modell-Laden.</span></span>
+              <input type="checkbox" class="tgl" id="set-lowvram"></label>
+            <div class="srow"><span><b>VAE</b><span class="hint">Wandelt das Ergebnis in Pixel um – beeinflusst Farben &amp; feine Details. Wirkt beim nächsten Bild.</span></span>
+              <select id="set-vae"></select></div>
+            <div class="hint" id="set-vae-hint"></div>
+          </div>
+        </div>
+
+        <!-- LoRA-Browser -->
+        <div class="set-page" data-s="browser">
+          <h2>LoRA-Browser</h2>
+          <p class="set-lead">Was die Civitai-Suche anzeigt. Standard: nur LoRAs mit Basismodell <b>Illustrious</b> – die Basis von WAI.</p>
+          <div class="set-card">
+            <label class="srow"><span><b>18+-Inhalte anzeigen</b><span class="hint">Auch direkt im LoRA-Browser umschaltbar („Normal / 18+“). Civitai blendet im 18+-Modus Figuren aus, die es als minderjährig einstuft – die findest du unter „Normal“.</span></span>
+              <input type="checkbox" class="tgl" id="set-nsfw"></label>
+            <label class="srow" id="set-blur-row"><span><b>18+-Vorschaubilder unscharf</b><span class="hint">Klick aufs Bild deckt es auf.</span></span>
+              <input type="checkbox" class="tgl" id="set-blur"></label>
+            <label class="srow"><span><b>Auch NoobAI-LoRAs zeigen</b><span class="hint">Meist kompatibel mit WAI.</span></span>
+              <input type="checkbox" class="tgl" id="set-noobai"></label>
+          </div>
+          <p class="hint">Die Galerie hat eine eigene Auswahl: „Alles zeigen“, „18+ unscharf“ oder „Alle unscharf“.</p>
+        </div>
+
+        <!-- Modell-Ordner -->
+        <div class="set-page" data-s="folders">
+          <h2>Modell-Ordner</h2>
+          <p class="set-lead">Modelle aus ComfyUI, Forge oder A1111 einbinden, statt sie doppelt herunterzuladen. Es werden nur WAI/SDXL-kompatible Checkpoints und LoRAs angezeigt – andere Architekturen (Flux, Anima, Z-Image, SD 1.5 …) werden ausgeblendet.</p>
+          <div class="set-card">
+            <div class="row wrap">
+              <input id="fold-path" placeholder="z. B. D:\ComfyUI\models  oder  D:\Forge\webui" style="flex:1;min-width:260px">
+              <select id="fold-kind"><option value="auto">Automatisch erkennen</option><option value="checkpoints">Nur Checkpoints</option><option value="loras">Nur LoRAs</option></select>
+              <button class="btn primary" id="fold-add">Einbinden</button>
+              <button class="btn" id="fold-detect">🔍 Laufwerke durchsuchen</button>
+            </div>
+            <div id="fold-detected"></div>
+            <div id="fold-list"></div>
+          </div>
+        </div>
+
+        <!-- Aussehen -->
+        <div class="set-page" data-s="look">
+          <h2>Aussehen</h2>
+          <p class="set-lead">Farbschema der Oberfläche – wirkt sofort.</p>
+          <div class="set-card"><div id="set-theme"></div></div>
+        </div>
+
+        <!-- Updates -->
+        <div class="set-page" data-s="updates">
+          <h2>Updates</h2>
+          <p class="set-lead">Woher das Update-Center neue Versionen lädt.</p>
+          <div class="set-card">
+            <div class="sfield"><b>GitHub-Repository</b><span class="hint">Öffentliches Repository (Releases oder version.json im Hauptzweig).</span><input id="set-repo" placeholder="name/wai-studio" data-noac></div>
+            <div class="sfield"><b>Update-URL</b><span class="hint">Alternativ: direkte Adresse einer version.json.</span><input id="set-appurl" placeholder="optional"></div>
+          </div>
+        </div>
+
+        <!-- Fehlersuche -->
+        <div class="set-page" data-s="debug">
+          <h2>Fehlersuche</h2>
+          <p class="set-lead">Hilft, wenn etwas nicht funktioniert.</p>
+          <div class="set-card">
+            <label class="srow"><span><b>Konsole anzeigen</b><span class="hint">Konsolenfenster mit allen Meldungen des Programms. Wirkt sofort und bleibt beim nächsten Start erhalten.</span></span>
+              <input type="checkbox" class="tgl" id="set-console"></label>
+            <div class="srow"><span><b>Log-Datei</b><span class="hint">Alle Meldungen stehen immer in <code id="set-logpath">logs\wai.log</code>.</span></span>
+              <button class="btn small" id="set-openlog">📄 Öffnen</button></div>
+          </div>
+        </div>
       </div>
     </div>
   </section>

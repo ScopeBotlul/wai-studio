@@ -767,3 +767,49 @@ body.file-drag::before { content: "📦  LoRA- oder Checkpoint-Datei (.safetenso
 .size-warn { margin-top: 6px; padding: 6px 8px; border-radius: 6px; font-size: 12px; line-height: 1.5;
   background: color-mix(in srgb, var(--err) 12%, transparent); border: 1px solid color-mix(in srgb, var(--err) 35%, transparent); }
 .size-warn .btn { margin: 4px 6px 0 0; }
+
+/* ============================================================ Einstellungen */
+.settings { display: grid; grid-template-columns: 210px minmax(0, 860px); gap: 20px; align-items: start; }
+.set-nav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 8px; }
+.set-nav button { all: unset; cursor: pointer; padding: 9px 12px; border-radius: 8px; color: var(--muted); display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.set-nav button i { font-style: normal; width: 18px; text-align: center; }
+.set-nav button:hover { background: var(--panel2); color: var(--text); }
+.set-nav button.active { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); box-shadow: inset 3px 0 var(--accent); }
+.set-auto { margin-top: 8px; padding: 10px 12px 4px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+#set-saved { color: var(--ok); font-size: 12px; font-weight: 600; opacity: 0; transition: opacity .25s; }
+#set-saved.on { opacity: 1; }
+.set-page { display: none; }
+.set-page.active { display: flex; flex-direction: column; gap: 14px; animation: setfade .15s ease-out; }
+@keyframes setfade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.set-page h2 { margin: 2px 0 0; font-size: 20px; }
+.set-lead { margin: -6px 0 0; color: var(--muted); font-size: 13px; max-width: 720px; }
+.set-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 16px; }
+.set-card > h3 { margin: 10px 0 2px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+.set-card > .row, .set-card > #set-theme, .set-card > #fold-list, .set-card > #fold-detected { margin: 10px 0; }
+.set-card > #set-vae-hint { margin: -4px 0 12px; }
+/* Zeile: Text links, Bedienelement rechts */
+.srow { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 12px 0; margin: 0; border-top: 1px solid var(--line); color: var(--text); font-size: 13px; cursor: default; }
+label.srow { cursor: pointer; }
+.set-card > .srow:first-child, .set-card > h3 + .srow, .set-card > #login-state + .srow { border-top: 0; }
+.srow > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.srow b, .sfield b { font-weight: 600; color: var(--text); font-size: 13px; }
+.srow select { width: 300px; max-width: 45%; flex: none; }
+.srow.off { opacity: .45; }
+/* Feld: Titel, Hinweis, Eingabe untereinander */
+.sfield { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-top: 1px solid var(--line); }
+.set-card > .sfield:first-child, .set-card > h3 + .sfield, .set-card > #login-state + .sfield { border-top: 0; }
+.sfield input, .sfield textarea { width: 100%; margin-top: 2px; }
+#login-state { padding-top: 12px; }
+#login-state .chip { margin-bottom: 0 !important; }
+/* Kippschalter */
+input.tgl { appearance: none; -webkit-appearance: none; width: 40px; height: 22px; border-radius: 11px; background: var(--line); border: 0; padding: 0; margin: 0;
+  position: relative; cursor: pointer; flex: none; transition: background .15s; }
+input.tgl::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px #0006; }
+input.tgl:checked { background: var(--accent); }
+input.tgl:checked::after { transform: translateX(18px); }
+input.tgl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 980px) {
+  .settings { grid-template-columns: 1fr; }
+  .set-nav { position: static; flex-direction: row; flex-wrap: wrap; }
+  .set-auto { border-top: 0; margin: 0 0 0 auto; padding: 6px 8px; }
+}
