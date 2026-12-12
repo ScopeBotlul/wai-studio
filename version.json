@@ -1,7 +1,7 @@
 {
-  "version": "1.5.34",
+  "version": "1.5.35",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser: Umschalter „Normal / 18+“ direkt neben „Nur Charaktere“ (gleiche Einstellung wie unter Einstellungen). Manche Charakter-LoRAs zeigt Civitai nur unter „Normal“"
+    "LoRA-Browser: „👤 Nur Charaktere“ sieht jetzt aus wie der Normal-/18+-Umschalter, beide bleiben immer nebeneinander"
   ]
 }
