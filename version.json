@@ -1,8 +1,7 @@
 {
-  "version": "1.5.20",
+  "version": "1.5.21",
   "name": "WAI Studio",
   "changes": [
-    "Behoben: Hielt man ein Bild beim Ziehen kurz über einem Album mit Unteralben, sprang die Album-Leiste um und das Bild landete nicht im gewünschten Album",
-    "Jetzt erscheinen die Unteralben rechts neben dem Album – das Album unter dem Mauszeiger bleibt an seiner Stelle"
+    "Nach einem Update lädt der Browser jetzt immer die neuen Programmdateien – vorher konnte er beim Neuladen noch alte aus dem Zwischenspeicher nehmen, sodass neue Funktionen und Fehlerbehebungen fehlten"
   ]
 }

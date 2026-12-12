@@ -1500,6 +1500,17 @@ def video_delete(path: str):
     return {"ok": True}
 
 
+@app.middleware("http")
+async def _no_stale_ui(request: Request, call_next):
+    """Programmdateien (HTML/JS/CSS) immer beim Server nachfragen lassen – sonst nimmt der Browser beim Neuladen
+    teils noch die alte Version aus dem Zwischenspeicher und neue Funktionen fehlen. Dank ETag kostet das kaum etwas."""
+    resp = await call_next(request)
+    p = request.url.path
+    if p == "/" or p.endswith((".js", ".css", ".html")):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 app.mount("/train-img", StaticFiles(directory=trainer.TRAIN_DIR), name="train-img")
 app.mount("/outputs", StaticFiles(directory=OUTPUT_DIR), name="outputs")
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
