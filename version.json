@@ -1,7 +1,8 @@
 {
-  "version": "1.5.25",
+  "version": "1.5.26",
   "name": "WAI Studio",
   "changes": [
-    "Galerie: Bei vielen Alben scrollt die Album-Leiste beim Ziehen von Bildern von selbst, sobald man an ihren linken oder rechten Rand kommt – je näher am Rand, desto schneller"
+    "Galerie: Beim Ziehen von Bildern scrollt jetzt auch das Mausrad die Album-Leiste (über der Leiste seitwärts, sonst die Seite)",
+    "Das Ziehen der Bilder ist neu gebaut: eine kleine Vorschau hängt am Mauszeiger, mehrere ausgewählte Bilder zeigen ihre Anzahl"
   ]
 }

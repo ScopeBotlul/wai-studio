@@ -2061,12 +2061,8 @@ const GAL = {
     const isAlb = e => e.dataTransfer?.types?.includes('text/wai-album');
     // Beim Ziehen kurz über einem Hauptalbum halten → seine Unteralben kommen rechts dazu (nichts verrutscht)
     const spring = (el, name) => {
-      el.addEventListener('dragenter', () => { clearTimeout(this._spr); if (this.expanded === name) return; this._spr = setTimeout(() => {
-        const bar = $('#gal-albums');
-        if (!bar.classList.contains('dragging')) return;
-        const keep = bar.className, sl = bar.scrollLeft;
-        this.expanded = name; this.albums(this._albums); bar.className = keep; bar.scrollLeft = sl;
-      }, 500); });
+      el.dataset.spring = name;  // auch für das eigene Ziehen der Bilder (dragMove)
+      el.addEventListener('dragenter', () => this.springLater(name));
       el.addEventListener('dragleave', () => clearTimeout(this._spr));
     };
     $$('#gal-albums .galb').forEach(el => {
@@ -2165,6 +2161,100 @@ const GAL = {
     if (c === src || c.startsWith(src + '/')) { $('#gal-col').value = (this.isSub(nn) ? 'c:' : pre) + nn + c.slice(src.length); this.load(true); }
     else this.refreshAlbums();
   },
+  /* Beim Ziehen kurz über einem Hauptalbum: seine Unteralben rechts daneben einblenden (nichts verrutscht) */
+  springLater(name) {
+    clearTimeout(this._spr);
+    if (this.expanded === name) return;
+    this._spr = setTimeout(() => {
+      const bar = $('#gal-albums');
+      if (!bar.classList.contains('dragging')) return;
+      const keep = bar.className, sl = bar.scrollLeft;
+      this.expanded = name; this.albums(this._albums); bar.className = keep; bar.scrollLeft = sl;
+    }, 500);
+  },
+  /* ---- Eigenes Ziehen der Bilder (Zeiger-Ereignisse statt HTML-Drag&Drop) ---- */
+  dragDown(e, it) {
+    if (e.button !== 0 || e.target.closest('.gstar, .gcheck')) return;
+    const x0 = e.clientX, y0 = e.clientY;
+    const move = ev => {
+      if (!this._drag) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 7) return;
+        this.dragBegin(it, ev);
+      }
+      this.dragMove(ev);
+    };
+    const up = ev => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      if (this._drag) this.dragEnd(ev.type === 'pointerup' ? ev : null);
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  },
+  dragBegin(it, ev) {
+    const paths = this.sel.has(it.path) ? [...this.sel] : [it.path];
+    const g = document.createElement('div');
+    g.className = 'gal-ghost';
+    g.innerHTML = `<img src="${it.thumb}" alt="">${paths.length > 1 ? `<b>${paths.length}</b>` : ''}`;
+    document.body.appendChild(g);
+    this._drag = { paths, ghost: g, x: ev.clientX, y: ev.clientY, over: null };
+    document.body.classList.add('gal-dragging');
+    this.startDrag();
+    const bar = $('#gal-albums');
+    // Rand-Scrollen läuft weiter, auch wenn die Maus stillsteht
+    this._drag.timer = setInterval(() => {
+      const d = this._drag; if (!d || bar.scrollWidth <= bar.clientWidth) return;
+      const r = bar.getBoundingClientRect();
+      if (d.y < r.top || d.y > r.bottom) return;
+      const zone = Math.min(90, r.width / 5), dl = d.x - r.left, dr = r.right - d.x;
+      const v = dl < zone ? -(1 - dl / zone) : dr < zone ? 1 - dr / zone : 0;
+      if (v) { bar.scrollLeft += Math.round(v * 24); this.dragHover(); }
+    }, 30);
+    // Mausrad: über der Album-Leiste seitwärts scrollen, sonst wie gewohnt die Seite
+    this._drag.wheel = e => {
+      const r = bar.getBoundingClientRect();
+      if (e.clientY >= r.top && e.clientY <= r.bottom && bar.scrollWidth > bar.clientWidth) {
+        e.preventDefault(); bar.scrollLeft += e.deltaY || e.deltaX; this.dragHover();
+      } else requestAnimationFrame(() => this.dragHover());
+    };
+    addEventListener('wheel', this._drag.wheel, { passive: false });
+  },
+  dragMove(ev) {
+    const d = this._drag; if (!d) return;
+    d.x = ev.clientX; d.y = ev.clientY;
+    d.ghost.style.transform = `translate(${d.x + 14}px, ${d.y + 14}px)`;
+    this.dragHover();
+  },
+  /* Welche Album-Karte liegt unter dem Zeiger? Hervorheben und ggf. Unteralben einblenden */
+  dragHover() {
+    const d = this._drag; if (!d) return;
+    const el = document.elementFromPoint(d.x, d.y)?.closest('#gal-albums .galb');
+    const ok = el && this.dropTarget(el) ? el : null;
+    if (ok !== d.over) {
+      d.over?.classList.remove('drop'); ok?.classList.add('drop'); d.over = ok;
+      if (ok?.dataset.spring) this.springLater(ok.dataset.spring); else clearTimeout(this._spr);
+    }
+  },
+  /* Ziel einer Karte: Album-Name, '__fav', '__new' – oder null, wenn dort nichts abgelegt werden kann */
+  dropTarget(el) {
+    const v = el.dataset.v;
+    if (el.dataset.new != null) return '__new';
+    if (el.classList.contains('up')) return el.dataset.up ? 'c:' + el.dataset.up : null;
+    if (v === '__fav' || /^[co]:/.test(v || '')) return v;
+    return null;
+  },
+  dragEnd(ev) {
+    const d = this._drag; this._drag = null;
+    clearInterval(d.timer); removeEventListener('wheel', d.wheel);
+    d.ghost.remove(); document.body.classList.remove('gal-dragging');
+    d.over?.classList.remove('drop');
+    this._justDragged = true; setTimeout(() => { this._justDragged = false; }, 0);  // kein Klick → Detailansicht
+    let el = d.over;
+    if (ev) { d.x = ev.clientX; d.y = ev.clientY; el = document.elementFromPoint(d.x, d.y)?.closest('#gal-albums .galb'); }
+    const t = el && this.dropTarget(el);
+    if (!t) return this.endDrag();
+    if (t === '__new') { this.endDrag(); return this.newAlbum(d.paths); }
+    if (t === '__fav') { this.endDrag(); return this.favorite(d.paths, true); }
+    this.addTo(t.slice(2), d.paths);
+  },
   startDrag(album = false) {
     const bar = $('#gal-albums');
     bar.classList.add('dragging');
@@ -2214,16 +2304,14 @@ const GAL = {
       ${MODE[it.mode] ? `<span class="gmode">${MODE[it.mode]}</span>` : ''}
       <div class="ginfo"><span>${esc(it.time.split(' ')[1] || it.time)}${it.w ? ` · ${it.w}×${it.h}` : ''}</span>
         ${it.loras?.length ? `<span class="gl" title="${esc(it.loras.join(', '))}">${esc(it.loras[0])}${it.loras.length > 1 ? ` +${it.loras.length - 1}` : ''}</span>` : ''}</div>`;
-    d.draggable = true;  // auf ein Album in der Leiste ziehen (ausgewählte Bilder gleich mit)
-    // Gezogen wird die Kachel, nicht das <img>: Das App-Fenster (pywebview) blockiert sonst das Ziehen von Bildern
-    $('img', d).draggable = false;
-    d.ondragstart = e => {
-      const ps = this.sel.has(it.path) ? [...this.sel] : [it.path];
-      e.dataTransfer.setData('text/wai-paths', JSON.stringify(ps)); e.dataTransfer.effectAllowed = 'copy';
-      this.startDrag();  // Leiste klebt beim Ziehen oben, auch wenn weit nach unten gescrollt
+    // Auf ein Album ziehen (ausgewählte Bilder gleich mit) – eigenes Ziehen statt Windows-Drag&Drop, damit das
+    // Mausrad dabei funktioniert und das App-Fenster (pywebview) nichts blockiert
+    d.draggable = false; $('img', d).draggable = false;
+    d.addEventListener('pointerdown', e => this.dragDown(e, it));
+    $('img', d).onclick = e => {
+      if (this._justDragged) return;
+      if (this.selecting || e.shiftKey || e.ctrlKey || e.metaKey) this.pick(it, d, e); else this.view(it);
     };
-    d.ondragend = () => this.endDrag();
-    $('img', d).onclick = e => { if (this.selecting || e.shiftKey || e.ctrlKey || e.metaKey) this.pick(it, d, e); else this.view(it); };
     $('.gstar', d).onclick = e => { e.stopPropagation(); this.favorite([it.path], !it.fav); };
     $('.gcheck', d).onclick = e => { e.stopPropagation(); this.pick(it, d, e); };
     it._el = d;
