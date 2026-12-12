@@ -248,6 +248,7 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
     loras = sorted({l for _, e in items for l in e.get("loras", []) if l})
     mt = {_rel(p): e["mtime"] for p, e in items}
     albums = []
+    ent = {_rel(p): e for p, e in items}
     for k in cols:
         have = list(dict.fromkeys(r for sk in _subtree(k, cols) for r in cols[sk] if r in mt))
         cov = st["covers"].get(k)
@@ -255,8 +256,13 @@ def query(folder="", q="", fav=False, collection="", lora="", date_from="", date
             own = [r for r in cols[k] if r in mt]
             cov = max(own or have, key=mt.get) if have else None
         in_sub = {r for sk in _subtree(k, cols) if sk != k for r in cols[sk]}
-        albums.append({"name": k, "n": len(have), "own": sum(1 for r in dict.fromkeys(cols[k]) if r in mt and r not in in_sub), "subs": sum(1 for x in cols if x.startswith(k + "/") and "/" not in x[len(k) + 1:]), "cover": "/thumb/" + cov if cov else None,
-                       "cover_nsfw": bool(cov) and _nsfw_entry(next(e for p, e in items if _rel(p) == cov)),
+        unsorted = [r for r in dict.fromkeys(cols[k]) if r in mt and r not in in_sub]
+        # Vorschau für „Unsortiert“ nur aus Bildern, die wirklich noch unsortiert sind
+        own_cov = st["covers"].get(k) if st["covers"].get(k) in unsorted else (max(unsorted, key=mt.get) if unsorted else None)
+        albums.append({"name": k, "n": len(have), "own": len(unsorted),
+                       "own_cover": "/thumb/" + own_cov if own_cov else None, "own_cover_nsfw": bool(own_cov) and _nsfw_entry(ent[own_cov]),
+                       "subs": sum(1 for x in cols if x.startswith(k + "/") and "/" not in x[len(k) + 1:]), "cover": "/thumb/" + cov if cov else None,
+                       "cover_nsfw": bool(cov) and _nsfw_entry(ent[cov]),
                        "last": max((mt[r] for r in have), default=0)})
     albums.sort(key=lambda a: a["name"].lower())
     return {"total": len(res), "loras": loras, "collections": {a["name"]: a["n"] for a in albums}, "albums": albums,

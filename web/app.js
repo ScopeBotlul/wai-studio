@@ -2031,7 +2031,8 @@ const GAL = {
       const up = this.parentOf(C), me = all.find(a => a.name === C) || { name: C, n: 0, own: 0, subs: 0 };
       head = `<div class="galb up ${up ? 'alb' : ''}" data-v="${up ? 'c:' + esc(up) : ''}" data-up="${esc(up)}" title="Eine Ebene zurück – Album hierher ziehen legt es eine Ebene höher">
           <div class="galb-img"><span>↩</span></div><div class="galb-t"><b>${up ? esc(this.leaf(up)) : 'Alle Bilder'}</b><span class="hint">zurück</span></div></div>`
-        + card('o:' + C, me.subs ? 'Unsortiert' : this.leaf(C), me.subs ? (me.own ?? me.n) : me.n, me.cover, '▣', 'alb own' + (me.cover_nsfw ? ' nsfw' : ''), 0,
+        + card('o:' + C, me.subs ? 'Unsortiert' : this.leaf(C), me.subs ? (me.own ?? me.n) : me.n, me.subs ? me.own_cover : me.cover, '▣',
+          'alb own' + ((me.subs ? me.own_cover_nsfw : me.cover_nsfw) ? ' nsfw' : ''), 0,
           me.subs ? `${this.label(C)} – Bilder, die in keinem Unteralbum liegen` : this.label(C), me.subs ? this.leaf(C) : '');
     } else {
       head = card('', 'Alle Bilder', r.all ?? r.total, null, '▦')
@@ -2110,10 +2111,27 @@ const GAL = {
     const g = this.days?.[it.day];
     if (g) { g.n--; $('.gday-n', g.sec).textContent = g.n; if (!g.n) { g.sec.remove(); delete this.days[it.day]; } }
   },
+  /* Bilder auf ein Album gezogen. Innerhalb desselben Hauptalbums wird verschoben (aus dem bisherigen Unteralbum
+     heraus), in ein anderes Album nur hinzugefügt – ein Bild darf in mehreren Alben sein. */
   async addTo(name, paths) {
-    try { await post('/api/gallery/collection', { name, add: paths }); } catch (er) { return toast(er.message, 'err'); }
-    toast(`${paths.length} Bild${paths.length > 1 ? 'er' : ''} → „${this.label(name)}“`, 'ok');
-    this.items.filter(i => paths.includes(i.path)).forEach(i => { if (!i.cols.includes(name)) i.cols.push(name); });
+    const cur = $('#gal-col').value, curName = this.colName(), L = this.level();
+    const inside = L && (name === L || this.parentOf(name) === L);
+    const from = inside && cur.startsWith('c:') && this.isSub(curName) && curName !== name ? curName : null;
+    if (inside && !from && name === L && cur === 'o:' + L) return this.endDrag();  // auf sich selbst
+    try {
+      await post('/api/gallery/collection', { name, add: paths });
+      if (from) await post('/api/gallery/collection', { name: from, remove: paths });
+    } catch (er) { return toast(er.message, 'err'); }
+    const n = `${paths.length} Bild${paths.length > 1 ? 'er' : ''}`;
+    toast(from || (cur === 'o:' + L && inside) ? `${n} verschoben → „${this.leaf(name) === this.leaf(L) && name === L ? 'Unsortiert' : this.label(name)}“` : `${n} → „${this.label(name)}“`, 'ok');
+    // Ansicht gleich anpassen: Bilder, die nicht mehr hierher gehören, verschwinden sofort
+    const gone = from || (cur === 'o:' + L && this.parentOf(name) === L);
+    this.items.filter(i => paths.includes(i.path)).forEach(i => {
+      if (!i.cols.includes(name)) i.cols.push(name);
+      if (from) i.cols = i.cols.filter(c => c !== from);
+      if (gone) this.drop(i);
+    });
+    if (gone && !this.sel.size) this.setSelecting(false);
     this.endDrag(); this.refreshAlbums();
   },
   /* Album samt Unteralben in ein anderes Album legen ('' = oberste Ebene) */
