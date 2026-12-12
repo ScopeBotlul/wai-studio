@@ -736,7 +736,37 @@ async function openLoraPicker(onPick) {
         <div class="thumb">${l.preview ? `<img src="${l.preview}" loading="lazy">` : ''}</div>
         <div class="meta"><div class="title">${esc(l.title)}</div><div class="sub">${loraCompat(l).html} ${esc(l.version || '')} · ${l.size_mb} MB</div></div>
       </div>`).join('') : '<span class="hint">Noch keine LoRAs installiert. Im LoRA-Browser kannst du welche herunterladen.</span>';
-    $$('#lp-grid .lcard').forEach(c => c.onclick = () => { onPick(list.find(l => l.name === c.dataset.n)); closeModal(); });
+    $$('#lp-grid .lcard').forEach(c => {
+      c.onclick = () => { onPick(list.find(l => l.name === c.dataset.n)); closeModal(); };
+      c.oncontextmenu = e => { e.preventDefault(); menu(list.find(l => l.name === c.dataset.n), e); };
+    });
+  };
+  // Rechtsklick auf eine LoRA: dieselben Aktionen wie unter LoRA-Browser → Installiert
+  const reopen = () => openLoraPicker(onPick);
+  const menu = (l, e) => {
+    if (!l) return;
+    const trig = [...(l.activation?.trigger || []), ...(l.activation?.core || [])].filter(Boolean);
+    CtxMenu.open(e.clientX, e.clientY, [
+      { label: '＋ Einfügen', act: () => { onPick(l); closeModal(); } },
+      '-',
+      { label: '✎ Aktivierung bearbeiten', act: () => editActivation(l.name, reopen) },
+      { label: l.preview ? '🖼 Neue Vorschau erzeugen' : '🖼 Vorschau erzeugen', act: async () => {
+        if (l.preview && !await ask('Ein neues Testbild als Vorschau erzeugen? Das bisherige Vorschaubild wird ersetzt.', { ok: 'Vorschau erzeugen' })) return;
+        LPREV.make(l.name); toast(`Vorschau für „${l.title}“ wird erzeugt`, 'ok');
+      } },
+      trig.length && { label: '⧉ Trigger-Wörter kopieren', act: () => GAL.copyText(trig.join(', '), 'Trigger-Wörter kopiert') },
+      l.modelId && { label: 'ℹ Civitai-Info', act: async () => {
+        try { BR.blur = CONFIG.blur_nsfw; BR.detail(await api('/api/civitai/model/' + l.modelId)); } catch (er) { toast(er.message, 'err'); }
+      } },
+      !l.external && '-',
+      !l.external && { label: '🗑 Löschen', danger: true, act: async () => {
+        if (!await ask(`LoRA „${l.title}“ löschen?`, { ok: 'Löschen', danger: true })) return;
+        try { await del('/api/loras/' + encodeURIComponent(l.name)); } catch (er) { return toast(er.message, 'err'); }
+        list = list.filter(x => x !== l); draw();
+        if (BR.src === 'local') BR.local?.();
+        toast(`„${l.title}“ gelöscht`, 'ok');
+      } },
+    ]);
   };
   $('#lp-filter', body).oninput = draw;
   $('#lp-sort', body).onchange = e => { localStorage.setItem('wai-lp-sort', e.target.value); draw(); };

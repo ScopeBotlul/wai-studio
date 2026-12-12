@@ -1,7 +1,7 @@
 {
-  "version": "1.5.35",
+  "version": "1.5.36",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser: „👤 Nur Charaktere“ sieht jetzt aus wie der Normal-/18+-Umschalter, beide bleiben immer nebeneinander"
+    "LoRA-Auswahl: Rechtsklick auf eine LoRA öffnet ein Menü – Einfügen, Aktivierung bearbeiten, Vorschau erzeugen, Trigger-Wörter kopieren, Civitai-Info und Löschen"
   ]
 }
