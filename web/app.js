@@ -1840,6 +1840,7 @@ const DL = {
       + (done.length ? `<div class="hint" style="margin-top:8px">Zuletzt fertig:</div>${done.slice(0, 3).map(dlHTML).join('')}` : '')
       + (done.length > 3 ? `<details class="older" ${wasOpen ? 'open' : ''}><summary>${done.length - 3} weitere erledigte</summary>${done.slice(3).map(dlHTML).join('')}</details>` : '');
     $$('[data-c]', el).forEach(b => b.onclick = () => post(`/api/downloads/${b.dataset.c}/cancel`).catch(e => toast(e.message, 'err')));
+    UPD.nav();
   },
   /* Ladekreis mit Fortschritt auf allen Vorschauen, deren Datei gerade geladen wird */
   paint() {
@@ -2738,8 +2739,10 @@ const GAL = {
 
 // ============================================================ Update-Center
 const UPD = {
-  flags: { ckpt: false, noob: false, lora: 0, app: false }, loraState: null, lorasLoaded: false, checking: false, updPending: new Set(),
+  flags: { ckpt: false, noob: false, lora: 0, app: false }, famDone: 0, appInfo: null, py: null, video: null, loraState: null, lorasLoaded: false, checking: false, updPending: new Set(),
   init() {
+    $$('#upd-nav button').forEach(b => b.onclick = () => this.show(b.dataset.s));
+    this.show(localStorage.getItem('wai-upd-page') || 'overview');
     $('#upd-clear').onclick = async () => { try { await post('/api/downloads/clear'); } catch (e) { return toast(e.message, 'err'); } DL.poll(); };
     $('#upd-unload').onclick = async () => { try { await post('/api/unload'); toast('Modell wird entladen'); } catch (e) { toast(e.message, 'err'); } };
     $('#upd-pkg-check').onclick = () => this.packages();
@@ -2754,11 +2757,12 @@ const UPD = {
   async checkApp() {
     try { const r = await api('/api/updates/app'); this.flags.app = !!r.update_available; this.badge(); } catch { /* egal */ }
   },
-  async refresh() { this.checkpoint(); this.local(); this.app(); this.renderLoras(); this.python(); },
+  async refresh() { this.checkpoint(); this.local(); this.app(); this.renderLoras(); this.python(); if (typeof VIDUPD !== 'undefined') VIDUPD.render(); },
   /* Python-Version + fehlende/zu alte Pakete (aus requirements.txt) – mit einem Knopf alles reparieren */
   async python() {
     const el = $('#upd-python'); if (!el) return;
     let r; try { r = await api('/api/updates/python'); } catch (e) { el.innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
+    this.py = r; this.nav();
     const bad = r.problems.length;
     el.innerHTML = `<div class="py-info">
         <span class="chip ${r.python_ok ? 'ok' : 'bad'}">Python ${esc(r.python)}</span>
@@ -2811,6 +2815,46 @@ const UPD = {
     const n = (this.flags.ckpt ? 1 : 0) + (this.flags.noob ? 1 : 0) + (this.flags.app ? 1 : 0) + this.flags.lora;
     $('#upd-badge').textContent = n > 1 ? n : '!';
     $('#upd-badge').classList.toggle('hidden', !n);
+    this.nav();
+  },
+  /* Bereich im Update-Center öffnen (auch von außen, z. B. „Video-Modelle laden“) */
+  show(k) {
+    if (!$(`#tab-updates .set-page[data-s="${k}"]`)) k = 'overview';
+    $$('#upd-nav button').forEach(b => b.classList.toggle('active', b.dataset.s === k));
+    $$('#tab-updates .set-page').forEach(p => p.classList.toggle('active', p.dataset.s === k));
+    localStorage.setItem('wai-upd-page', k);
+    if (k === 'video' && typeof VIDUPD !== 'undefined') VIDUPD.render();
+    this.nav();
+  },
+  /* Zähler in der Bereichsleiste + Kacheln der Übersicht */
+  nav() {
+    const dl = DL.list.filter(d => !DONE.includes(d.status)).length;
+    const py = this.py, pyBad = py ? py.problems.length + (py.python_ok ? 0 : 1) : 0;
+    const counts = { app: this.flags.app ? 1 : 0, models: (this.flags.ckpt ? 1 : 0) + (this.flags.noob ? 1 : 0), loras: this.flags.lora, downloads: dl, system: pyBad };
+    $$('#upd-nav [data-nb]').forEach(el => {
+      const n = counts[el.dataset.nb] || 0;
+      el.textContent = n; el.classList.toggle('hidden', !n);
+      el.classList.toggle('busy', el.dataset.nb === 'downloads');
+    });
+    const box = $('#upd-tiles'); if (!box || !box.offsetParent) return;
+    const a = this.appInfo, ls = this.loraState, v = this.video;
+    const last = ls?.last ? new Date(ls.last * 1000).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : null;
+    const tiles = [
+      ['app', '⬆', 'Programm', !a ? ['', 'Prüfe …'] : a.update_available ? ['warn', `Update ${a.latest} verfügbar`] : a.error ? ['', 'Prüfung fehlgeschlagen'] : ['ok', '✓ Aktuell'],
+        a ? `Installiert: Version ${a.current}` : ''],
+      ['models', '🧠', 'Modelle', this.famDone < 2 ? ['', 'Prüfe …'] : counts.models ? ['warn', 'Neue Version verfügbar'] : ['ok', '✓ Aktuell'],
+        MODELS.current ? `Aktiv: ${MODELS.current}` : 'Kein Modell aktiv'],
+      ['loras', '🧩', 'LoRA-Updates', !ls ? ['', this.checking ? 'Prüfe …' : 'Noch nicht geprüft'] : ls.updates.length ? ['warn', `${ls.updates.length} Update${ls.updates.length > 1 ? 's' : ''} verfügbar`] : ['ok', '✓ Alle aktuell'],
+        last ? `Zuletzt geprüft: ${last}` : 'Automatisch einmal täglich'],
+      ['video', '🎬', 'Video-Modelle', !v ? ['', '–'] : v.installed ? ['ok', `✓ ${v.installed} von ${v.total} installiert`] : ['', 'Nicht installiert'],
+        'Wan 2.2 für Bild → Video'],
+      ['downloads', '⬇', 'Downloads', dl ? ['busy', dl > 1 ? `${dl} Downloads laufen` : '1 Download läuft'] : ['', 'Keine aktiven Downloads'], ''],
+      ['system', '🐍', 'Python & Pakete', !py ? ['', 'Prüfe …'] : pyBad ? ['warn', py.python_ok ? `${py.problems.length} Paket${py.problems.length > 1 ? 'e' : ''} fehlen / zu alt` : `Python ${py.python} passt nicht`] : ['ok', '✓ Alles vorhanden'],
+        py ? `Python ${py.python}${py.torch ? ' · PyTorch ' + py.torch.split('+')[0] : ''}` : ''],
+    ];
+    box.innerHTML = tiles.map(([k, ic, t, [cls, st], sub]) => `<button class="upd-tile ${cls}" data-go="${k}">
+        <span class="ic">${ic}</span><span class="tx"><b>${esc(t)}</b><span class="st">${esc(st)}</span>${sub ? `<span class="hint">${esc(sub)}</span>` : ''}</span></button>`).join('');
+    $$('[data-go]', box).forEach(b => b.onclick = () => this.show(b.dataset.go));
   },
   /* LoRA-Updates: force = jetzt bei Civitai prüfen, sonst höchstens 1× pro Tag automatisch */
   async checkLoras(force) {
@@ -2865,7 +2909,7 @@ const UPD = {
     } catch (e) { toast(e.message, 'err'); this.renderLoras(false); }
     finally { this.updPending.delete(l.name); }
   },
-  async checkpoint() { return Promise.all([this.family('wai'), this.family('noobai')]); },
+  async checkpoint() { this.famDone = 0; const r = await Promise.all([this.family('wai'), this.family('noobai')]); this.famDone = 2; this.nav(); return r; },
   async family(fam) {
     const el = $(fam === 'wai' ? '#upd-ckpt' : '#upd-noob');
     const BR_NAME = { eps: 'Epsilon', vpred: 'V-Pred', main: '' };
@@ -2936,6 +2980,7 @@ const UPD = {
     const el = $('#upd-app');
     el.innerHTML = '<span class="hint">Prüfe …</span>';
     let r; try { r = await api('/api/updates/app'); } catch (e) { el.innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
+    this.appInfo = r;
     const src = r.repo ? `<div class="hint">Quelle: <a href="https://github.com/${esc(r.repo)}" target="_blank">github.com/${esc(r.repo)}</a></div>` : '';
     let state;
     if (!r.repo && !r.url) state = '<div class="hint">Keine Update-Quelle eingetragen (Einstellungen → GitHub-Repository).</div>';
@@ -3014,9 +3059,9 @@ const SET = {
     $('#set-logout').onclick = async () => { await post('/api/civitai/logout'); toast('Abgemeldet'); this.load(); };
     // Unternavigation: Bereich merken
     const show = k => {
-      if (!$(`.set-page[data-s="${k}"]`)) k = 'account';
+      if (!$(`#tab-settings .set-page[data-s="${k}"]`)) k = 'account';
       $$('#set-nav button').forEach(b => b.classList.toggle('active', b.dataset.s === k));
-      $$('.set-page').forEach(p => p.classList.toggle('active', p.dataset.s === k));
+      $$('#tab-settings .set-page').forEach(p => p.classList.toggle('active', p.dataset.s === k));
       localStorage.setItem('wai-set-page', k);
     };
     $$('#set-nav button').forEach(b => b.onclick = () => show(b.dataset.s));

@@ -150,7 +150,7 @@ const VID = {
     $('#vid-nomodel').innerHTML = inst.length ? '' : `<b>Noch kein Video-Modell installiert.</b>
       <div class="hint" style="margin:6px 0 10px">Im Update-Center unter „Video-Modelle“ auswählen und herunterladen (14B: beste Qualität, ca. 32 GB · 5B Turbo: schnell, ca. 20 GB).</div>
       <button class="btn primary" id="vid-goupd">Zum Update-Center</button>`;
-    if ($('#vid-goupd')) $('#vid-goupd').onclick = () => { showTab('updates'); $('#upd-video')?.scrollIntoView({ behavior: 'smooth' }); };
+    if ($('#vid-goupd')) $('#vid-goupd').onclick = () => { showTab('updates'); UPD.show('video'); };
     const dp = $('#vid-deps');
     if (dp) { dp.innerHTML = VIDDEPS.html(this.status); dp.classList.toggle('hidden', !dp.innerHTML); VIDDEPS.bind(dp, this.status); }
     this.modelUI();
@@ -381,7 +381,7 @@ const VIDDEPS = {
     const b = $('[data-depsfix]', root);
     if (b) b.onclick = async () => { b.disabled = true; try { await post('/api/video/deps/fix', {}); } catch (e) { toast(e.message, 'err'); } this.poll(); };
     const g = $('[data-goupd]', root);
-    if (g) g.onclick = () => { showTab('updates'); setTimeout(() => $('#upd-python')?.scrollIntoView({ behavior: 'smooth' }), 300); };
+    if (g) g.onclick = () => { showTab('updates'); UPD.show('system'); };
     if (s.fix?.running) this.poll();
   },
   poll() {
@@ -396,6 +396,7 @@ const VIDUPD = {
     const el = $('#upd-video-list'); if (!el) return;
     let s; try { s = await api('/api/video/models'); } catch (e) { el.innerHTML = `<span class="hint">${esc(e.message)}</span>`; return; }
     const running = s.models.some(m => ['lädt', 'startet'].includes(m.download?.status));
+    UPD.video = { installed: s.models.filter(m => m.installed).length, total: s.models.length }; UPD.nav();
     el.innerHTML = VIDDEPS.html(s) + s.models.map(m => {
       const d = m.download || {};
       const busy = ['lädt', 'startet'].includes(d.status);
@@ -440,9 +441,8 @@ function vidBoot() {
   if (!$('#tab-video') || VID._booted) return;
   VID._booted = true;
   VID.init();
-  // Update-Center: Video-Modelle aktualisieren, sobald der Bereich geöffnet wird
+  // Update-Center: Video-Modelle lädt UPD.refresh() beim Öffnen des Bereichs
   $$('#nav button').forEach(b => b.addEventListener('click', () => {
-    if (b.dataset.tab === 'updates') VIDUPD.render();
     if (b.dataset.tab === 'video') { VID.refresh(); VID.history(); }
   }));
   if (location.hash === '#updates') VIDUPD.render();

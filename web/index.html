@@ -221,43 +221,75 @@
 
   <!-- ============ Update-Center ============ -->
   <section class="tab" id="tab-updates">
-    <div class="upd-grid">
-      <div class="card">
-        <h3>WAI-illustrious-SDXL <span class="hint">Checkpoint</span></h3>
-        <div id="upd-ckpt">Lade …</div>
-      </div>
-      <div class="card">
-        <h3>NoobAI-XL <span class="hint">Checkpoint · Epsilon &amp; V-Pred</span></h3>
-        <div id="upd-noob">Lade …</div>
-      </div>
-      <div class="card" id="upd-video">
-        <h3>Video-Modelle <span class="hint">für Bild → Video (Wan 2.2)</span></h3>
-        <div id="upd-video-list">Lade …</div>
-      </div>
-      <div class="card">
-        <h3>Downloads</h3>
-        <div id="upd-downloads" class="dl-list"><span class="hint">Keine aktiven Downloads.</span></div>
-        <button class="btn small" id="upd-clear">Erledigte entfernen</button>
-      </div>
-      <div class="card">
-        <h3>LoRA-Updates <button class="btn small" id="upd-lora-check">Jetzt prüfen</button>
-          <button class="btn small primary hidden" id="upd-lora-all">Alle aktualisieren</button></h3>
-        <div id="upd-loras"><span class="hint">Prüfe …</span></div>
-      </div>
-      <div class="card">
-        <h3>Installierte Checkpoints</h3>
-        <div id="upd-local"></div>
-        <button class="btn small" id="upd-unload">Modell aus VRAM entladen</button>
-      </div>
-      <div class="card">
-        <h3>Programm</h3>
-        <div id="upd-app"></div>
-      </div>
-      <div class="card wide">
-        <h3>Python &amp; Pakete <button class="btn small" id="upd-pkg-check">Neueste Versionen prüfen</button></h3>
-        <div id="upd-python"><span class="hint">Lade …</span></div>
-        <div id="upd-packages"><span class="hint">„Neueste Versionen prüfen“ vergleicht die wichtigsten Pakete mit PyPI – einzeln aktualisieren nur bei Bedarf.</span></div>
-        <pre id="upd-pip-log" class="log hidden"></pre>
+    <div class="settings">
+      <nav class="set-nav" id="upd-nav">
+        <button data-s="overview"><i>🏠</i>Übersicht</button>
+        <button data-s="app"><i>⬆</i>Programm<span class="nb hidden" data-nb="app"></span></button>
+        <button data-s="models"><i>🧠</i>Modelle<span class="nb hidden" data-nb="models"></span></button>
+        <button data-s="loras"><i>🧩</i>LoRA-Updates<span class="nb hidden" data-nb="loras"></span></button>
+        <button data-s="video"><i>🎬</i>Video-Modelle</button>
+        <button data-s="downloads"><i>⬇</i>Downloads<span class="nb hidden" data-nb="downloads"></span></button>
+        <button data-s="system"><i>🐍</i>Python &amp; Pakete<span class="nb hidden" data-nb="system"></span></button>
+      </nav>
+
+      <div class="set-body">
+        <div class="set-page" data-s="overview">
+          <h2>Übersicht</h2>
+          <p class="set-lead">Stand von Programm, Modellen und LoRAs auf einen Blick – ein Klick öffnet den Bereich.</p>
+          <div class="upd-tiles" id="upd-tiles"></div>
+        </div>
+
+        <div class="set-page" data-s="app">
+          <h2>Programm</h2>
+          <p class="set-lead">WAI Studio selbst. Bei einem Update bleiben Einstellungen, Modelle, LoRAs und Bilder erhalten.</p>
+          <div class="set-card pad"><div id="upd-app"></div></div>
+        </div>
+
+        <div class="set-page" data-s="models">
+          <h2>Modelle</h2>
+          <p class="set-lead">Checkpoints für Bilder – neue Versionen von WAI und NoobAI kommen direkt von Civitai.</p>
+          <div class="set-card pad"><h3>WAI-illustrious-SDXL</h3><div id="upd-ckpt">Lade …</div></div>
+          <div class="set-card pad"><h3>NoobAI-XL · Epsilon &amp; V-Pred</h3><div id="upd-noob">Lade …</div></div>
+          <div class="set-card pad"><h3>Installierte Checkpoints</h3><div id="upd-local"></div>
+            <div class="row"><button class="btn small" id="upd-unload">Modell aus VRAM entladen</button></div></div>
+        </div>
+
+        <div class="set-page" data-s="loras">
+          <h2>LoRA-Updates</h2>
+          <p class="set-lead">Neue Versionen deiner LoRAs von Civitai. Wird automatisch einmal täglich geprüft, die alte Version bleibt erhalten.</p>
+          <div class="row"><button class="btn" id="upd-lora-check">Jetzt prüfen</button>
+            <button class="btn primary hidden" id="upd-lora-all">Alle aktualisieren</button></div>
+          <div class="set-card pad"><div id="upd-loras"><span class="hint">Prüfe …</span></div></div>
+        </div>
+
+        <div class="set-page" data-s="video" id="upd-video">
+          <h2>Video-Modelle</h2>
+          <p class="set-lead">Wan 2.2 für Bild → Video.</p>
+          <div class="set-card pad"><div id="upd-video-list">Lade …</div></div>
+        </div>
+
+        <div class="set-page" data-s="downloads">
+          <h2>Downloads</h2>
+          <p class="set-lead">Laufende und zuletzt fertige Downloads von Modellen und LoRAs.</p>
+          <div class="set-card pad">
+            <div id="upd-downloads" class="dl-list"><span class="hint">Keine aktiven Downloads.</span></div>
+            <div class="row"><button class="btn small" id="upd-clear">Erledigte entfernen</button></div>
+          </div>
+        </div>
+
+        <div class="set-page" data-s="system">
+          <h2>Python &amp; Pakete</h2>
+          <p class="set-lead">Die Programmumgebung. Nur nötig, wenn etwas fehlt oder nach einem Update nicht startet.</p>
+          <div class="set-card pad">
+            <div id="upd-python"><span class="hint">Lade …</span></div>
+          </div>
+          <div class="set-card pad">
+            <h3>Pakete im Detail</h3>
+            <div id="upd-packages"><span class="hint">Vergleicht die wichtigsten Pakete mit PyPI – einzeln aktualisieren nur bei Bedarf.</span></div>
+            <div class="row"><button class="btn small" id="upd-pkg-check">Neueste Versionen prüfen</button></div>
+            <pre id="upd-pip-log" class="log hidden"></pre>
+          </div>
+        </div>
       </div>
     </div>
   </section>

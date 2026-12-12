@@ -1,7 +1,9 @@
 {
-  "version": "1.5.40",
+  "version": "1.5.41",
   "name": "WAI Studio",
   "changes": [
-    "„✕ Prompt leeren“ lässt die Tags der aktiven LoRAs stehen (Trigger und von der LoRA eingefügte Tags, auch mit Gewichtung) – die Rückfrage sagt, wie viele bleiben"
+    "Update-Center überarbeitet: Bereiche links (Übersicht, Programm, Modelle, LoRA-Updates, Video-Modelle, Downloads, Python & Pakete) mit Zählern für anstehende Updates und laufende Downloads",
+    "Neue Übersicht: Kacheln zeigen auf einen Blick, was aktuell ist und wo ein Update wartet – ein Klick öffnet den Bereich",
+    "Behoben: Video-Modelle blieben im Update-Center manchmal bei „Lade …“ stehen"
   ]
 }
