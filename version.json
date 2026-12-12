@@ -1,9 +1,7 @@
 {
-  "version": "1.5.41",
+  "version": "1.5.42",
   "name": "WAI Studio",
   "changes": [
-    "Update-Center überarbeitet: Bereiche links (Übersicht, Programm, Modelle, LoRA-Updates, Video-Modelle, Downloads, Python & Pakete) mit Zählern für anstehende Updates und laufende Downloads",
-    "Neue Übersicht: Kacheln zeigen auf einen Blick, was aktuell ist und wo ein Update wartet – ein Klick öffnet den Bereich",
-    "Behoben: Video-Modelle blieben im Update-Center manchmal bei „Lade …“ stehen"
+    "Behoben: Nach dem Verschieben ausgewählter Bilder in ein Album blieben sie ausgewählt und landeten beim nächsten „＋ Neues Album“ mit darin – verschobene Bilder verlassen jetzt die Auswahl"
   ]
 }

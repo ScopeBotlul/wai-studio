@@ -2242,7 +2242,10 @@ const GAL = {
       if (from) i.cols = i.cols.filter(c => c !== from);
       if (gone) this.drop(i);
     });
-    if (gone && !this.sel.size) this.setSelecting(false);
+    // Verschobene Bilder sind erledigt: aus der Auswahl nehmen – sonst landen sie z. B. beim nächsten „＋ Neues Album“ mit drin
+    paths.forEach(p => this.sel.delete(p));
+    this.items.filter(i => paths.includes(i.path)).forEach(i => i._el?.classList.remove('sel'));
+    if (!this.sel.size) this.setSelecting(false); else this.selbar();
     this.endDrag(); this.refreshAlbums();
   },
   /* Album samt Unteralben in ein anderes Album legen ('' = oberste Ebene) */
