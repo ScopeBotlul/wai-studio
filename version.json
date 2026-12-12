@@ -1,8 +1,7 @@
 {
-  "version": "1.5.37",
+  "version": "1.5.38",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Vorschaubild erzeugen: Fortschrittskreis auch in der LoRA-Auswahl (bisher nur im LoRA-Browser)",
-    "Das fertige Vorschaubild erscheint sofort – im LoRA-Browser, in der LoRA-Auswahl und bei den aktiven LoRAs im Prompt – ohne neu laden"
+    "LoRA-Browser → Installiert: Rechtsklick auf eine LoRA öffnet dasselbe Menü wie in der LoRA-Auswahl (→ Prompt, → Comic, Aktivierung, Vorschau, Trigger kopieren, Civitai-Info, Update, Löschen)"
   ]
 }

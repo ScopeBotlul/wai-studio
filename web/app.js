@@ -713,6 +713,33 @@ function loraMatches(l, q) {
   return words.every(w => hay.includes(w));
 }
 
+/* Rechtsklick auf eine installierte LoRA (LoRA-Auswahl und LoRA-Browser → Installiert).
+   top: Einträge ganz oben (z. B. Einfügen), afterEdit: nach „Aktivierung bearbeiten“, onDeleted: nach dem Löschen. */
+function loraMenu(l, e, { top = [], extra = [], afterEdit = null, onDeleted = null } = {}) {
+  const trig = [...(l.activation?.trigger || []), ...(l.activation?.core || [])].filter(Boolean);
+  CtxMenu.open(e.clientX, e.clientY, [
+    ...top,
+    '-',
+    { label: '✎ Aktivierung bearbeiten', act: () => editActivation(l.name, afterEdit) },
+    { label: LPREV.url(l) ? '🖼 Neue Vorschau erzeugen' : '🖼 Vorschau erzeugen', off: LPREV.busy(l.name), act: async () => {
+      if (LPREV.url(l) && !await ask('Ein neues Testbild als Vorschau erzeugen? Das bisherige Vorschaubild wird ersetzt.', { ok: 'Vorschau erzeugen' })) return;
+      LPREV.make(l.name);
+    } },
+    trig.length && { label: '⧉ Trigger-Wörter kopieren', act: () => GAL.copyText(trig.join(', '), 'Trigger-Wörter kopiert') },
+    l.modelId && { label: 'ℹ Civitai-Info', act: async () => {
+      try { BR.blur = CONFIG.blur_nsfw; BR.detail(await api('/api/civitai/model/' + l.modelId)); } catch (er) { toast(er.message, 'err'); }
+    } },
+    ...extra,
+    !l.external && '-',
+    !l.external && { label: '🗑 Löschen', danger: true, act: async () => {
+      if (!await ask(`LoRA „${l.title}“ löschen?`, { ok: 'Löschen', danger: true })) return;
+      try { await del('/api/loras/' + encodeURIComponent(l.name)); } catch (er) { return toast(er.message, 'err'); }
+      toast(`„${l.title}“ gelöscht`, 'ok');
+      onDeleted && onDeleted();
+    } },
+  ]);
+}
+
 async function openLoraPicker(onPick) {
   let list = [];
   try { list = await api('/api/loras'); } catch (e) { return toast(e.message, 'err'); }
@@ -742,33 +769,11 @@ async function openLoraPicker(onPick) {
       LPREV.attach(c.dataset.n, $('.thumb', c));
     });
   };
-  // Rechtsklick auf eine LoRA: dieselben Aktionen wie unter LoRA-Browser → Installiert
-  const reopen = () => openLoraPicker(onPick);
-  const menu = (l, e) => {
-    if (!l) return;
-    const trig = [...(l.activation?.trigger || []), ...(l.activation?.core || [])].filter(Boolean);
-    CtxMenu.open(e.clientX, e.clientY, [
-      { label: '＋ Einfügen', act: () => { onPick(l); closeModal(); } },
-      '-',
-      { label: '✎ Aktivierung bearbeiten', act: () => editActivation(l.name, reopen) },
-      { label: l.preview ? '🖼 Neue Vorschau erzeugen' : '🖼 Vorschau erzeugen', act: async () => {
-        if (l.preview && !await ask('Ein neues Testbild als Vorschau erzeugen? Das bisherige Vorschaubild wird ersetzt.', { ok: 'Vorschau erzeugen' })) return;
-        LPREV.make(l.name);
-      } },
-      trig.length && { label: '⧉ Trigger-Wörter kopieren', act: () => GAL.copyText(trig.join(', '), 'Trigger-Wörter kopiert') },
-      l.modelId && { label: 'ℹ Civitai-Info', act: async () => {
-        try { BR.blur = CONFIG.blur_nsfw; BR.detail(await api('/api/civitai/model/' + l.modelId)); } catch (er) { toast(er.message, 'err'); }
-      } },
-      !l.external && '-',
-      !l.external && { label: '🗑 Löschen', danger: true, act: async () => {
-        if (!await ask(`LoRA „${l.title}“ löschen?`, { ok: 'Löschen', danger: true })) return;
-        try { await del('/api/loras/' + encodeURIComponent(l.name)); } catch (er) { return toast(er.message, 'err'); }
-        list = list.filter(x => x !== l); draw();
-        if (BR.src === 'local') BR.local?.();
-        toast(`„${l.title}“ gelöscht`, 'ok');
-      } },
-    ]);
-  };
+  const menu = (l, e) => l && loraMenu(l, e, {
+    top: [{ label: '＋ Einfügen', act: () => { onPick(l); closeModal(); } }],
+    afterEdit: () => openLoraPicker(onPick),
+    onDeleted: () => { list = list.filter(x => x !== l); draw(); if (BR.src === 'local') BR.local?.(); },
+  });
   $('#lp-filter', body).oninput = draw;
   $('#lp-sort', body).onchange = e => { localStorage.setItem('wai-lp-sort', e.target.value); draw(); };
   $('#lp-chars', body).onchange = e => { localStorage.setItem('wai-only-chars', e.target.checked ? '1' : '0'); const c = $('#br-chars'); if (c) c.checked = e.target.checked; draw(); };
@@ -1748,6 +1753,17 @@ const BR = {
       $$('#br-grid .lcard[data-n]').forEach(c => {
         const l = list.find(x => x.name === c.dataset.n);
         LPREV.attach(l.name, $('.thumb', c));
+        c.oncontextmenu = e => {
+          if (e.target.closest('select, input')) return;
+          e.preventDefault();
+          loraMenu(l, e, {
+            top: [{ label: '→ Prompt → Bild', act: () => { addLora('t2i', l); showTab('txt2img'); } },
+              { label: '→ Comic', act: () => { Comic.addLora(l); showTab('comic'); } }],
+            extra: l.update ? [{ label: `⬆ ${esc(l.update.versionName)} laden`, act: () => UPD.updateLora(l) }] : [],
+            afterEdit: () => this.local(),
+            onDeleted: () => this.local(),
+          });
+        };
         $('[data-a=compat]', c).onclick = e => e.stopPropagation();
         $('[data-a=compat]', c).onchange = async e => {
           try { await post('/api/loras/compat', { name: l.name, compat: e.target.value }); toast('Markierung gespeichert', 'ok'); this.local(); }
