@@ -1,9 +1,7 @@
 {
-  "version": "1.5.39",
+  "version": "1.5.40",
   "name": "WAI Studio",
   "changes": [
-    "Einstellungen überarbeitet: Bereiche links (Civitai-Konto, Generieren, LoRA-Browser, Modell-Ordner, Aussehen, Updates, Fehlersuche), jede Einstellung mit kurzer Erklärung und Kippschalter",
-    "Einstellungen speichern jetzt automatisch – keine zwei „Speichern“-Knöpfe mehr, kurze Anzeige „✓ Gespeichert“",
-    "„18+-Vorschaubilder unscharf“ wird abgeblendet, solange 18+ aus ist; der zuletzt geöffnete Bereich wird gemerkt"
+    "„✕ Prompt leeren“ lässt die Tags der aktiven LoRAs stehen (Trigger und von der LoRA eingefügte Tags, auch mit Gewichtung) – die Rückfrage sagt, wie viele bleiben"
   ]
 }

@@ -352,7 +352,20 @@ const PromptUI = (() => {
       else write(id, sortFields(read(id), { triggers: triggersOf(id), keys: fieldKeys(id) }));
       refine(id).then(n => toast('Prompt nach Kategorien sortiert' + (n ? ` (${n} über die Tag-Datenbank zugeordnet)` : ''), 'ok'));
     };
-    $(`#${id}-pclear`).onclick = async () => { if (await ask('Prompt leeren?', { ok: 'Leeren', danger: true })) setText(id, ''); };
+    $(`#${id}-pclear`).onclick = async () => {
+      const keep = loraSets(id), tas = mode(id) === 'free' ? [$(`#${id}-prompt`)] : $$(`#${id}-pgrid textarea`);
+      const n = tas.reduce((s, ta) => s + spans(ta.value).filter(sp => keep.has(norm(sp.text))).length, 0);
+      if (!await ask(n ? `Prompt leeren?\nDie ${n} Tags der aktiven LoRAs (farbig markiert) bleiben stehen.` : 'Prompt leeren?', { ok: 'Leeren', danger: true })) return;
+      // LoRA-Trigger und von LoRAs eingefügte Tags bleiben – sie gehören zur LoRA, nicht zum eigenen Prompt
+      const ac = typeof TagAC !== 'undefined' ? TagAC : null;  // keine Tag-Vorschläge für die stehengebliebenen Tags
+      if (ac) ac.mute = true;
+      try {
+        tas.forEach(ta => {
+          const v = spans(ta.value).filter(sp => keep.has(norm(sp.text))).map(sp => sp.text).join(', ');
+          if (v !== ta.value) { ta.value = v; ta.dispatchEvent(new Event('input', { bubbles: true })); }
+        });
+      } finally { if (ac) ac.mute = false; }
+    };
     const sIn = $(`#${id}-psearch`);
     if (sIn) {
       sIn.oninput = () => { hlQuery[id] = sIn.value; delete hlQuery['_pos' + id]; searchAll(id); };
