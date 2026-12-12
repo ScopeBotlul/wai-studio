@@ -2081,6 +2081,9 @@ const GAL = {
   async load(reset) {
     if (reset) { this.offset = 0; this.items = []; this.days = {}; $('#gal-grid').innerHTML = ''; }
     this.loaded = true; this.busy = true;
+    // Von wo aus wurde ein Album geöffnet? „zurück“ führt wieder dorthin (Alle Bilder, Favoriten oder Ohne Album)
+    const cv = $('#gal-col').value;
+    if (!/^[co]:/.test(cv)) this.origin = cv;
     const req = this.req = (this.req || 0) + 1;  // nur die zuletzt angeforderte Ansicht zählt
     const qs = this.query(); qs.set('offset', this.offset); qs.set('limit', 80);
     let r;
@@ -2141,8 +2144,10 @@ const GAL = {
     let head;
     if (C) {  // in einem Album (oder einem seiner Unteralben): zurück · Unsortiert · alle Unteralben
       const up = this.parentOf(C), me = all.find(a => a.name === C) || { name: C, n: 0, own: 0, subs: 0 };
-      head = `<div class="galb up ${up ? 'alb' : ''}" data-v="${up ? 'c:' + esc(up) : ''}" data-up="${esc(up)}" title="Eine Ebene zurück – Album hierher ziehen legt es eine Ebene höher">
-          <div class="galb-img"><span>↩</span></div><div class="galb-t"><b>${up ? esc(this.leaf(up)) : 'Alle Bilder'}</b><span class="hint">zurück</span></div></div>`
+      const back = ['', '__fav', '__none'].includes(this.origin) ? this.origin : '';
+      const backName = { '': 'Alle Bilder', __fav: '★ Favoriten', __none: 'Ohne Album' }[back];
+      head = `<div class="galb up ${up ? 'alb' : ''}" data-v="${up ? 'c:' + esc(up) : back}" data-up="${esc(up)}" title="Eine Ebene zurück – Album hierher ziehen legt es eine Ebene höher">
+          <div class="galb-img"><span>↩</span></div><div class="galb-t"><b>${up ? esc(this.leaf(up)) : backName}</b><span class="hint">zurück</span></div></div>`
         + card('o:' + C, me.subs ? 'Unsortiert' : this.leaf(C), me.subs ? (me.own ?? me.n) : me.n, me.subs ? me.own_cover : me.cover, '▣',
           'alb own' + ((me.subs ? me.own_cover_nsfw : me.cover_nsfw) ? ' nsfw' : ''), 0,
           me.subs ? `${this.label(C)} – Bilder, die in keinem Unteralbum liegen` : this.label(C), me.subs ? this.leaf(C) : '');
@@ -2507,7 +2512,7 @@ const GAL = {
         if (!await ask(`Album „${this.label(name)}“${n ? ` samt ${n} Unteralb${n === 1 ? 'um' : 'en'}` : ''} löschen? Die Bilder bleiben erhalten.`, { ok: 'Album löschen', danger: true })) return;
         try { await post('/api/gallery/collection', { name, delete: true }); } catch (er) { return toast(er.message, 'err'); }
         const c = this.colName();
-        if (c === name || c.startsWith(name + '/')) { $('#gal-col').value = sub ? 'o:' + this.parentOf(name) : ''; this.load(true); }
+        if (c === name || c.startsWith(name + '/')) { $('#gal-col').value = sub ? 'o:' + this.parentOf(name) : (this.origin || ''); this.load(true); }
         else this.refreshAlbums();
       } },
     ]);
@@ -2593,7 +2598,7 @@ const GAL = {
     $('#gc-delcol', body).onclick = async () => {
       if (!await ask(`Album „${this.label(name)}“${subs ? ` samt ${subs} Unteralb${subs === 1 ? 'um' : 'en'}` : ''} löschen? Die Bilder bleiben erhalten.`, { ok: 'Album löschen', danger: true })) return;
       try { await post('/api/gallery/collection', { name, delete: true }); } catch (e) { return toast(e.message, 'err'); }
-      closeModal(); $('#gal-col').value = parent ? 'o:' + parent : ''; this.load(true);
+      closeModal(); $('#gal-col').value = parent ? 'o:' + parent : (this.origin || ''); this.load(true);
     };
   },
   step(d) {

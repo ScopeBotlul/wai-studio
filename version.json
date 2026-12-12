@@ -1,7 +1,7 @@
 {
-  "version": "1.5.42",
+  "version": "1.5.43",
   "name": "WAI Studio",
   "changes": [
-    "Behoben: Nach dem Verschieben ausgewählter Bilder in ein Album blieben sie ausgewählt und landeten beim nächsten „＋ Neues Album“ mit darin – verschobene Bilder verlassen jetzt die Auswahl"
+    "Galerie: „↩ zurück“ aus einem Album führt dorthin, von wo aus du es geöffnet hast – Alle Bilder, Favoriten oder Ohne Album (auch nach dem Löschen des geöffneten Albums)"
   ]
 }
