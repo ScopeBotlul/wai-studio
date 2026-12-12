@@ -740,12 +740,31 @@ function loraMenu(l, e, { top = [], extra = [], afterEdit = null, onDeleted = nu
   ]);
 }
 
+/* LoRA-Arten: [Wert, Bezeichnung, Civitai-Tag, erkannte Art bei installierten LoRAs, Vorsilbe für „… LoRAs“] */
+const LORA_CATS = [
+  ['', 'Alle Arten', null, null, ''], ['charakter', '👤 Charaktere', 'character', 'charakter', 'Charakter-'],
+  ['stil', '🎨 Stil', 'style', 'stil', 'Stil-'], ['kleidung', '👗 Kleidung', 'clothing', 'kleidung', 'Kleidungs-'],
+  ['pose', '🧍 Posen', 'poses', 'pose', 'Posen-'], ['konzept', '💡 Konzept & Sonstiges', 'concept', 'sonstiges', 'Konzept-'],
+  ['ort', '🏞 Hintergrund', 'background', 'ort', 'Hintergrund-'],
+];
+const loraCat = {
+  get() {
+    let v = localStorage.getItem('wai-lora-cat');
+    if (v == null) v = localStorage.getItem('wai-only-chars') === '1' ? 'charakter' : '';  // alter Schalter „Nur Charaktere“
+    return LORA_CATS.some(c => c[0] === v) ? v : '';
+  },
+  set(v) { localStorage.setItem('wai-lora-cat', v); },
+  def(v = this.get()) { return LORA_CATS.find(c => c[0] === v) || LORA_CATS[0]; },
+  options(v = this.get()) { return LORA_CATS.map(([k, t]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${t}</option>`).join(''); },
+  ok(l, v = this.get()) { const k = this.def(v)[3]; return !k || (l.activation?.kind || 'sonstiges') === k; },
+};
+
 async function openLoraPicker(onPick) {
   let list = [];
   try { list = await api('/api/loras'); } catch (e) { return toast(e.message, 'err'); }
   const body = modal(`<h3>LoRA aus Sammlung wählen</h3>
     <div class="row"><input id="lp-filter" placeholder="Suchen: Name, Trigger, Aussehen (z. B. fox ears), Outfit, Stil …" style="flex:1" data-noac>
-    <label class="chk sw" title="Nur Charakter-LoRAs anzeigen"><input type="checkbox" id="lp-chars" ${localStorage.getItem('wai-only-chars') === '1' ? 'checked' : ''}> 👤 Nur Charaktere</label>
+    <select id="lp-cat" class="cat-sel" title="Nach Art der LoRA filtern">${loraCat.options()}</select>
     <select id="lp-sort" title="Reihenfolge">${[['fit', 'Passende zuerst'], ['new', 'Neueste zuerst'], ['old', 'Älteste zuerst'], ['az', 'A – Z'], ['za', 'Z – A']]
       .map(([k, t]) => `<option value="${k}" ${k === (localStorage.getItem('wai-lp-sort') || 'fit') ? 'selected' : ''}>${t}</option>`).join('')}</select>
     <button class="btn small" id="lp-file" title="LoRA-Datei (.safetensors) vom PC installieren">📂 Datei importieren</button>
@@ -755,8 +774,8 @@ async function openLoraPicker(onPick) {
   const draw = () => {
     const f = $('#lp-filter').value.toLowerCase();
     const rank = { ok: 0, mid: 1, unk: 2, bad: 3 };
-    const oc = $('#lp-chars').checked;
-    const sv = $('#lp-sort').value, hits = list.filter(l => loraMatches(l, f) && (!oc || l.activation?.kind === 'charakter'));
+    const cat = $('#lp-cat').value;
+    const sv = $('#lp-sort').value, hits = list.filter(l => loraMatches(l, f) && loraCat.ok(l, cat));
     const items = sv === 'fit' ? hits.sort((a, b) => rank[loraCompat(a).cls] - rank[loraCompat(b).cls]) : BR.sorted(hits, sv);
     $('#lp-grid').innerHTML = items.length ? items.map((l, i) => `
       <div class="lcard" data-n="${esc(l.name)}">
@@ -776,7 +795,7 @@ async function openLoraPicker(onPick) {
   });
   $('#lp-filter', body).oninput = draw;
   $('#lp-sort', body).onchange = e => { localStorage.setItem('wai-lp-sort', e.target.value); draw(); };
-  $('#lp-chars', body).onchange = e => { localStorage.setItem('wai-only-chars', e.target.checked ? '1' : '0'); const c = $('#br-chars'); if (c) c.checked = e.target.checked; draw(); };
+  $('#lp-cat', body).onchange = e => { loraCat.set(e.target.value); const c = $('#br-cat'); if (c) c.value = e.target.value; draw(); };
   $('#lp-browse', body).onclick = () => { closeModal(); showTab('browser'); };
   $('#lp-file', body).onclick = () => { closeModal(); ModelDrop.pick(); };  // installiert und fügt die LoRA gleich ein
   draw();
@@ -1419,8 +1438,8 @@ const BR = {
     // „Installiert“: schon beim Tippen filtern
     $('#br-query').oninput = () => { if (this.src === 'local') { clearTimeout(this._qt); this._qt = setTimeout(() => this.local(), 200); } };
     $('#br-sort').onchange = $('#br-period').onchange = () => this.search(true);
-    $('#br-chars').checked = localStorage.getItem('wai-only-chars') === '1';
-    $('#br-chars').onchange = e => { localStorage.setItem('wai-only-chars', e.target.checked ? '1' : '0'); this.search(true); };
+    $('#br-cat').innerHTML = loraCat.options();
+    $('#br-cat').onchange = e => { loraCat.set(e.target.value); this.search(true); };
     // Normal / 18+: dieselbe Einstellung wie „NSFW-Inhalte im LoRA-Browser anzeigen“
     this.nsfwSeg();
     $$('#br-nsfw button').forEach(b => b.onclick = async () => {
@@ -1443,7 +1462,7 @@ const BR = {
   setVideo(v) {
     this.video = v || '';
     $$('#br-kind button').forEach(x => x.classList.toggle('active', (x.dataset.kind === 'video') === !!this.video));
-    $('#br-chars').closest('label').classList.toggle('hidden', !!this.video);
+    $('#br-cat').classList.toggle('hidden', !!this.video);
     $('#tab-browser').classList.toggle('video-mode', !!this.video);
     this.search(true);
   },
@@ -1502,7 +1521,8 @@ const BR = {
       const qs = new URLSearchParams({ query, sort: $('#br-sort').value, period: $('#br-period').value });
       if (this.cursor) qs.set('cursor', this.cursor);
       if (this.creator) qs.set('username', this.creator);
-      if ($('#br-chars').checked && !this.video) qs.set('tag', 'character');
+      const ctag = loraCat.def($('#br-cat').value)[2];
+      if (ctag && !this.video) qs.set('tag', ctag);
       if (this.video) qs.set('video', this.video);
       const r = await api('/api/civitai/loras?' + qs);
       if (req !== this.req || this.src !== 'online') return;
@@ -1511,7 +1531,7 @@ const BR = {
       r.items.forEach(m => $('#br-grid').appendChild(this.card(m)));
       $('#br-info').innerHTML = (this.creator ? `<span class="creator-filter">${this.isFav(this.creator) ? '★' : '👤'} Nur von <b>${esc(this.creator)}</b> <button class="btn small" id="br-cr-x" title="Filter aufheben">✕</button></span> ` : '')
         + (this.video ? `${this.items.length} Video-LoRAs für Bild → Video (Basis: ${esc(r.bases.join(', '))}) – High/Low-Paare werden zusammen geladen`
-          : `${this.items.length} ${$('#br-chars').checked ? 'Charakter-' : ''}LoRAs · nur kompatibel mit WAI (Basis: ${esc(r.bases.join(', '))})`);
+          : `${this.items.length} ${loraCat.def($('#br-cat').value)[4]}LoRAs · nur kompatibel mit WAI (Basis: ${esc(r.bases.join(', '))})`);
       if ($('#br-cr-x')) $('#br-cr-x').onclick = () => this.showCreator('');
       $('#br-more').classList.toggle('hidden', !this.cursor);
     } catch (e) { if (req === this.req) { $('#br-info').textContent = ''; toast(e.message, 'err'); } }
@@ -1699,14 +1719,14 @@ const BR = {
       const ff = this.famFilter || '';
       const famOk = l => !ff || (ff === 'passend' ? loraCompat(l).cls !== 'bad'
         : (l.compat || l.family) === ff || (l.compat === 'beide' && ['wai', 'noobai'].includes(ff)));
-      const onlyChars = $('#br-chars').checked;
-      const items = this.sorted(list.filter(l => loraMatches(l, f) && famOk(l) && (!onlyChars || l.activation?.kind === 'charakter')));
+      const cat = $('#br-cat').value;
+      const items = this.sorted(list.filter(l => loraMatches(l, f) && famOk(l) && loraCat.ok(l, cat)));
       const missing = list.filter(l => !l.activation).length;
       const noPrev = list.filter(l => !l.preview && !LPREV.busy(l.name));
       const upd = list.filter(l => l.update);
       const famSel = `<select id="br-fam" title="Nach Modellfamilie filtern">${[['', 'Alle Familien'], ['passend', `Passend zu ${FAM_NAME[MODELS.fam] || 'aktivem Modell'}`], ['wai', 'WAI'], ['noobai', 'NoobAI'], ['beide', 'WAI + NoobAI'], ['unbekannt', 'unbekannt']]
         .map(([v, t]) => `<option value="${v}" ${v === ff ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select> `;
-      $('#br-info').innerHTML = this.sortSel() + famSel + `${items.length} installierte ${onlyChars ? 'Charakter-' : ''}LoRAs` + (missing
+      $('#br-info').innerHTML = this.sortSel() + famSel + `${items.length} installierte ${loraCat.def(cat)[4]}LoRAs` + (missing
         ? ` · <b>${missing}</b> ohne ermittelte Aktivierung <button class="btn small primary" id="br-analyze">Aktivierung für alle ermitteln</button>` : ' · Aktivierung für alle ermittelt ✓')
         + (noPrev.length ? ` · <b>${noPrev.length}</b> ohne Vorschau <button class="btn small" id="br-prev-all">🖼 Vorschau für alle erzeugen</button>` : '')
         + (upd.length ? ` · <b class="upd-txt">${upd.length} Update${upd.length > 1 ? 's' : ''} verfügbar</b>` : '')

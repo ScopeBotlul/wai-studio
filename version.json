@@ -1,7 +1,8 @@
 {
-  "version": "1.5.43",
+  "version": "1.5.44",
   "name": "WAI Studio",
   "changes": [
-    "Galerie: „↩ zurück“ aus einem Album führt dorthin, von wo aus du es geöffnet hast – Alle Bilder, Favoriten oder Ohne Album (auch nach dem Löschen des geöffneten Albums)"
+    "LoRA-Browser und LoRA-Auswahl: Statt „Nur Charaktere“ gibt es eine Arten-Auswahl – Alle, Charaktere, Stil, Kleidung, Posen, Konzept & Sonstiges, Hintergrund",
+    "Die Auswahl filtert die Civitai-Suche (Kategorie-Tags), die installierten LoRAs (erkannte Art) und die LoRA-Auswahl gleich und wird gemerkt"
   ]
 }

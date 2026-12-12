@@ -834,3 +834,6 @@ input.tgl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
 .upd-tile.warn .st { color: var(--accent2); }
 .upd-tile.busy .st { color: var(--accent); }
 #upd-py-fix { flex: none; white-space: nowrap; }
+
+/* Arten-Auswahl (LoRA-Browser, LoRA-Auswahl) im Stil der kleinen Umschalter */
+select.cat-sel { padding: 4px 26px 4px 10px; font-size: 12px; border-radius: 9px; height: 29.4px; align-self: center; flex: none; width: auto; }
