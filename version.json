@@ -1,8 +1,8 @@
 {
-  "version": "1.5.19",
+  "version": "1.5.20",
   "name": "WAI Studio",
   "changes": [
-    "Neu: „📂 Datei importieren“ im LoRA-Browser (Installiert) und in der LoRA-Auswahl – LoRA-Dateien vom PC installieren",
-    "Hinweis in der LoRA-Auswahl: LoRA-Dateien lassen sich auch einfach aus dem Explorer ins Fenster ziehen"
+    "Behoben: Hielt man ein Bild beim Ziehen kurz über einem Album mit Unteralben, sprang die Album-Leiste um und das Bild landete nicht im gewünschten Album",
+    "Jetzt erscheinen die Unteralben rechts neben dem Album – das Album unter dem Mauszeiger bleibt an seiner Stelle"
   ]
 }

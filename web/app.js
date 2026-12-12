@@ -2022,8 +2022,10 @@ const GAL = {
       <div class="galb-img">${cover ? `<img src="${cover}" loading="lazy" alt="">` : `<span>${icon}</span>`}</div>
       <div class="galb-t"><b>${esc(name)}</b><span class="hint">${pre ? pre + ' · ' : ''}${n} Bild${n === 1 ? '' : 'er'}${subs ? ` · ${subs} Unteralb${subs === 1 ? 'um' : 'en'}` : ''}</span></div>
       ${/^[co]:/.test(v) && cur === v ? '<button class="galb-set" title="Album umbenennen, verschieben, Titelbild, löschen">⚙</button>' : ''}</div>`;
-    const alb = (a, kid) => card('c:' + a.name, this.leaf(a.name), a.n, a.cover, '▣', 'alb' + (kid ? ' kid' : '') + (a.cover_nsfw ? ' nsfw' : ''), a.subs, this.label(a.name));
-    const kids = all.filter(a => this.parentOf(a.name) === C).map(a => alb(a, true)).join('');
+    const alb = (a, kid, peek) => card('c:' + a.name, this.leaf(a.name), a.n, a.cover, '▣', 'alb' + (kid ? ' kid' : '') + (peek ? ' peek' : '') + (a.cover_nsfw ? ' nsfw' : ''), a.subs, this.label(a.name));
+    // Beim Ziehen über ein Hauptalbum: seine Unteralben erscheinen rechts daneben – die Karte unter dem Mauszeiger bleibt, wo sie ist
+    const kids = all.filter(a => this.parentOf(a.name) === C).map(a => alb(a, true)
+      + (this.expanded === a.name ? all.filter(s => this.parentOf(s.name) === a.name).map(s => alb(s, false, true)).join('') : '')).join('');
     let head;
     if (C) {  // in einem Album (oder einem seiner Unteralben): zurück · Unsortiert · alle Unteralben
       const up = this.parentOf(C), me = all.find(a => a.name === C) || { name: C, n: 0, own: 0, subs: 0 };
@@ -2040,12 +2042,14 @@ const GAL = {
       + (C && this.isSub(C) ? '' : `<div class="galb new" data-new title="${C ? `Unteralbum in „${esc(this.label(C))}“ anlegen` : 'Neues Album anlegen'} – ausgewählte Bilder kommen gleich hinein">
           <div class="galb-img"><span>＋</span></div><div class="galb-t"><b>${C ? 'Neues Unteralbum' : 'Neues Album'}</b><span class="hint">${all.length ? 'oder Bilder hierher ziehen' : 'Bilder hierher ziehen'}</span></div></div>`);
     const isAlb = e => e.dataTransfer?.types?.includes('text/wai-album');
-    // Beim Ziehen kurz über einem Album (oder ↩) halten → es klappt auf und zeigt seine Unteralben als Ziele
-    const spring = (el, level) => {
-      el.addEventListener('dragenter', () => { clearTimeout(this._spr); this._spr = setTimeout(() => {
-        if (!$('#gal-albums').classList.contains('dragging')) return;
-        this.barLevel = level; this.albums(this._albums); $('#gal-albums').classList.add('dragging');
-      }, 750); });
+    // Beim Ziehen kurz über einem Hauptalbum halten → seine Unteralben kommen rechts dazu (nichts verrutscht)
+    const spring = (el, name) => {
+      el.addEventListener('dragenter', () => { clearTimeout(this._spr); if (this.expanded === name) return; this._spr = setTimeout(() => {
+        const bar = $('#gal-albums');
+        if (!bar.classList.contains('dragging')) return;
+        const keep = bar.className, sl = bar.scrollLeft;
+        this.expanded = name; this.albums(this._albums); bar.className = keep; bar.scrollLeft = sl;
+      }, 500); });
       el.addEventListener('dragleave', () => clearTimeout(this._spr));
     };
     $$('#gal-albums .galb').forEach(el => {
@@ -2057,9 +2061,8 @@ const GAL = {
         };
         el.ondragend = () => this.endDrag();
       }
-      if (el.classList.contains('alb') && !el.classList.contains('up') && !el.classList.contains('own') && !this.isSub(el.dataset.v.slice(2))) spring(el, el.dataset.v.slice(2));
+      if (el.classList.contains('kid') && !C && all.find(a => a.name === el.dataset.v.slice(2))?.subs) spring(el, el.dataset.v.slice(2));
       if (el.classList.contains('up')) {
-        spring(el, el.dataset.up || '');
         el.ondragover = e => { e.preventDefault(); el.classList.add('drop'); };
         el.ondragleave = () => el.classList.remove('drop');
         el.ondrop = async e => {
@@ -2129,7 +2132,7 @@ const GAL = {
   endDrag() {
     clearTimeout(this._spr);
     $('#gal-albums').classList.remove('dragging', 'drag-album');
-    if (this.barLevel != null) { this.barLevel = null; if (this._albums) this.albums(this._albums); }
+    if (this.expanded) { this.expanded = null; if (this._albums) this.albums(this._albums); }
   },
   dragPaths(e) { try { return JSON.parse(e.dataTransfer.getData('text/wai-paths') || '[]'); } catch { return []; } },
   async refreshAlbums() {
