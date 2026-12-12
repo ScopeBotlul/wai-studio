@@ -1,7 +1,8 @@
 {
-  "version": "1.5.36",
+  "version": "1.5.37",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Auswahl: Rechtsklick auf eine LoRA öffnet ein Menü – Einfügen, Aktivierung bearbeiten, Vorschau erzeugen, Trigger-Wörter kopieren, Civitai-Info und Löschen"
+    "LoRA-Vorschaubild erzeugen: Fortschrittskreis auch in der LoRA-Auswahl (bisher nur im LoRA-Browser)",
+    "Das fertige Vorschaubild erscheint sofort – im LoRA-Browser, in der LoRA-Auswahl und bei den aktiven LoRAs im Prompt – ohne neu laden"
   ]
 }

@@ -519,7 +519,7 @@ function renderLoraChips(id) {
     const lt = a ? activationTags(lookFlags(l)) : { body: [], outfit: [] };
     return `
     <div class="lora-chip" data-i="${i}" style="--lc:${PromptUI.loraColor(i)}">
-      ${l.preview ? `<img src="${l.preview}">` : '<div class="noimg"></div>'}
+      ${LPREV.url(l) ? `<img src="${LPREV.url(l)}">` : '<div class="noimg"></div>'}
       <div class="nm" title="${esc(l.name)}">${esc(l.title || l.name)} ${loraCompat(l).html}</div>
       <input type="range" min="-1" max="2" step="0.05" value="${l.weight}">
       <input type="number" min="-2" max="3" step="0.05" value="${l.weight}">
@@ -733,12 +733,13 @@ async function openLoraPicker(onPick) {
     const items = sv === 'fit' ? hits.sort((a, b) => rank[loraCompat(a).cls] - rank[loraCompat(b).cls]) : BR.sorted(hits, sv);
     $('#lp-grid').innerHTML = items.length ? items.map((l, i) => `
       <div class="lcard" data-n="${esc(l.name)}">
-        <div class="thumb">${l.preview ? `<img src="${l.preview}" loading="lazy">` : ''}</div>
+        <div class="thumb">${LPREV.url(l) ? `<img src="${LPREV.url(l)}" loading="lazy">` : ''}</div>
         <div class="meta"><div class="title">${esc(l.title)}</div><div class="sub">${loraCompat(l).html} ${esc(l.version || '')} · ${l.size_mb} MB</div></div>
       </div>`).join('') : '<span class="hint">Noch keine LoRAs installiert. Im LoRA-Browser kannst du welche herunterladen.</span>';
     $$('#lp-grid .lcard').forEach(c => {
       c.onclick = () => { onPick(list.find(l => l.name === c.dataset.n)); closeModal(); };
       c.oncontextmenu = e => { e.preventDefault(); menu(list.find(l => l.name === c.dataset.n), e); };
+      LPREV.attach(c.dataset.n, $('.thumb', c));
     });
   };
   // Rechtsklick auf eine LoRA: dieselben Aktionen wie unter LoRA-Browser → Installiert
@@ -752,7 +753,7 @@ async function openLoraPicker(onPick) {
       { label: '✎ Aktivierung bearbeiten', act: () => editActivation(l.name, reopen) },
       { label: l.preview ? '🖼 Neue Vorschau erzeugen' : '🖼 Vorschau erzeugen', act: async () => {
         if (l.preview && !await ask('Ein neues Testbild als Vorschau erzeugen? Das bisherige Vorschaubild wird ersetzt.', { ok: 'Vorschau erzeugen' })) return;
-        LPREV.make(l.name); toast(`Vorschau für „${l.title}“ wird erzeugt`, 'ok');
+        LPREV.make(l.name);
       } },
       trig.length && { label: '⧉ Trigger-Wörter kopieren', act: () => GAL.copyText(trig.join(', '), 'Trigger-Wörter kopiert') },
       l.modelId && { label: 'ℹ Civitai-Info', act: async () => {
@@ -1727,7 +1728,7 @@ const BR = {
           <div class="meta"><div class="title">${esc(d.title || d.name)}</div><div class="sub">${esc(d.name)}</div></div></div>`).join('')
         + (items.map(l => `
         <div class="lcard" data-n="${esc(l.name)}">
-          <div class="thumb ring-host" data-files="${esc(JSON.stringify(l.update?.file ? [l.update.file] : []))}">${l.preview ? `<img src="${l.preview}" loading="lazy">`
+          <div class="thumb ring-host" data-files="${esc(JSON.stringify(l.update?.file ? [l.update.file] : []))}">${LPREV.url(l) ? `<img src="${LPREV.url(l)}" loading="lazy">`
             : `<button class="btn small mkprev" data-a="prev">🖼 Vorschau erzeugen</button>`}<span class="tagb">${esc(l.baseModel || '?')}</span>${l.external ? '<span class="tagb r" style="background:#555">eingebunden</span>' : ''}
             ${l.update ? `<span class="tagb upd" title="Neue Version auf Civitai: ${esc(l.update.versionName)}">⬆ Update</span>` : ''}</div>
           <div class="meta"><div class="title">${esc(l.title)}</div><div class="sub">${esc(l.version || '')} · ${l.size_mb} MB</div>
@@ -1849,35 +1850,45 @@ const DL = {
 
 // ============================================================ LoRA-Vorschau erzeugen (Testbild)
 const LPREV = {
-  jobs: {}, // name -> letzter Job-Status
+  jobs: {},   // name -> letzter Job-Status
+  fresh: {},  // name -> URL des gerade erzeugten Vorschaubilds (bis die LoRA-Liste neu geladen wird)
   busy(name) { return name in this.jobs; },
-  host(name) { return $(`#br-grid .lcard[data-n="${CSS.escape(name)}"] .thumb`); },
+  // Karten im LoRA-Browser („Installiert“) und in der LoRA-Auswahl
+  hosts(name) { return $$(`#br-grid .lcard[data-n="${CSS.escape(name)}"] .thumb, #lp-grid .lcard[data-n="${CSS.escape(name)}"] .thumb`); },
+  url(l) { return this.fresh[l.name] || l.preview; },
   attach(name, host) {
     if (!this.busy(name) || !host) return;
     host.dataset.busy = '1';
     setRing(host, jobRingState(this.jobs[name]));
   },
+  paint(name) { this.hosts(name).forEach(h => this.attach(name, h)); },
   async make(name) {
     if (this.busy(name)) return;
     this.jobs[name] = null;
-    this.attach(name, this.host(name));
+    this.paint(name);
     let jobId;
     try { jobId = (await post('/api/loras/preview', { name })).job_id; }
     catch (e) { delete this.jobs[name]; toast(e.message, 'err'); return this.release(name); }
-    const j = await pollJob(jobId, j => { this.jobs[name] = j; this.attach(name, this.host(name)); });
+    const j = await pollJob(jobId, j => { this.jobs[name] = j; this.paint(name); });
     delete this.jobs[name];
     if (j.status === 'fehler') toast(`Vorschau für ${name}: ${j.error}`, 'err');
-    const h = this.release(name);
-    if (j.images?.length && h) {
-      const old = $('img', h), btn = $('.mkprev', h);
-      if (old) old.src = j.images[0].url; else { btn?.remove(); h.insertAdjacentHTML('afterbegin', `<img src="${j.images[0].url}">`); }
+    const hs = this.release(name);
+    if (j.images?.length) {
+      const url = j.images[0].url;
+      this.fresh[name] = url;
+      hs.forEach(h => {
+        const old = $('img', h);
+        if (old) old.src = url; else { $('.mkprev', h)?.remove(); h.insertAdjacentHTML('afterbegin', `<img src="${url}">`); }
+      });
+      // aktive LoRA-Chips im Prompt (Prompt → Bild, Bild → Bild, Comic) mit neuem Bild
+      Object.keys(GEN).forEach(id => { if (GEN[id].loras?.some(l => l.name === name) && $('#' + id + '-loras')) renderLoraChips(id); });
     }
     if (!Object.keys(this.jobs).length && BR.src === 'local' && activeTab() === 'browser') BR.local();
   },
   release(name) {
-    const h = this.host(name);
-    if (h) { delete h.dataset.busy; setRing(h, null); }
-    return h;
+    const hs = this.hosts(name);
+    hs.forEach(h => { delete h.dataset.busy; setRing(h, null); });
+    return hs;
   },
 };
 
