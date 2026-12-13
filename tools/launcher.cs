@@ -20,15 +20,15 @@ static class Launcher
         return s.IndexOfAny(new[] { ' ', '"', '\t' }) < 0 && s.Length > 0 ? s : "\"" + s.Replace("\"", "\\\"") + "\"";
     }
 
-    static bool Works(string py, string dir)
+    static bool Works(string py, string dir, string code, int ms)
     {
         try
         {
-            var psi = new ProcessStartInfo(py, "-c \"import sys\"")
+            var psi = new ProcessStartInfo(py, "-c \"" + code + "\"")
             { WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true };
             using (var p = Process.Start(psi))
             {
-                return p.WaitForExit(20000) && p.ExitCode == 0;
+                return p.WaitForExit(ms) && p.ExitCode == 0;
             }
         }
         catch { return false; }
@@ -50,8 +50,15 @@ static class Launcher
         string pyw = Path.Combine(venv, "pythonw.exe");
         try
         {
-            if (!viaBat && File.Exists(pyw) && File.Exists(Path.Combine(dir, ".venv\\.wai-installiert"))
-                && Works(Path.Combine(venv, "python.exe"), dir))
+            string py = Path.Combine(venv, "python.exe");
+            string marker = Path.Combine(dir, ".venv\\.wai-installiert");
+            if (!viaBat && File.Exists(pyw) && !File.Exists(marker)
+                && Works(py, dir, "import torch, fastapi, webview, diffusers", 120000))
+            {
+                // Installation von vor 1.5.55 (ohne Merker): einmal unsichtbar geprüft – alles da
+                try { File.WriteAllText(marker, "ok\r\n"); } catch { }
+            }
+            if (!viaBat && File.Exists(pyw) && File.Exists(marker) && Works(py, dir, "import sys", 20000))
             {
                 Process.Start(new ProcessStartInfo(pyw, "run.py --window" + rest) { WorkingDirectory = dir, UseShellExecute = false });
                 return 0;
