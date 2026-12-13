@@ -1510,7 +1510,9 @@ const BR = {
     const req = this.req = (this.req || 0) + 1; // nur die zuletzt angeforderte Ansicht zählt
     this.busy = true; this.loaded = true;
     this.selPaint();  // Auswahl-Leiste gehört nur zu „Installiert“
-    if (reset) { this.cursor = null; this.items = []; $('#br-grid').innerHTML = ''; }
+    if (reset) { this.cursor = null; this.items = []; $('#br-grid').innerHTML = '<div class="br-loading"><span class="spin"></span> Suche auf Civitai …</div>'; }
+    const more = $('#br-more');
+    if (!reset) { more.disabled = true; more.classList.add('loading'); more.innerHTML = '<span class="spin"></span> Lade weitere …'; }
     $('#br-info').textContent = 'Lade …';
     try {
       if (this.src === 'local') return await (this.video ? this.localVideo() : this.local());
@@ -1530,14 +1532,18 @@ const BR = {
       if (req !== this.req || this.src !== 'online') return;
       this.cursor = r.nextCursor; this.blur = r.blur;
       this.items.push(...r.items);
+      $('#br-grid .br-loading')?.remove();
       r.items.forEach(m => $('#br-grid').appendChild(this.card(m)));
       $('#br-info').innerHTML = (this.creator ? `<span class="creator-filter">${this.isFav(this.creator) ? '★' : '👤'} Nur von <b>${esc(this.creator)}</b> <button class="btn small" id="br-cr-x" title="Filter aufheben">✕</button></span> ` : '')
         + (this.video ? `${this.items.length} Video-LoRAs für Bild → Video (Basis: ${esc(r.bases.join(', '))}) – High/Low-Paare werden zusammen geladen`
           : `${this.items.length} ${loraCat.def($('#br-cat').value)[4]}LoRAs · nur kompatibel mit WAI (Basis: ${esc(r.bases.join(', '))})`);
       if ($('#br-cr-x')) $('#br-cr-x').onclick = () => this.showCreator('');
       $('#br-more').classList.toggle('hidden', !this.cursor);
-    } catch (e) { if (req === this.req) { $('#br-info').textContent = ''; toast(e.message, 'err'); } }
-    finally { if (req === this.req) this.busy = false; }
+    } catch (e) { if (req === this.req) { $('#br-info').textContent = ''; $('#br-grid .br-loading')?.remove(); toast(e.message, 'err'); } }
+    finally {
+      if (req === this.req) this.busy = false;
+      if (!reset) { more.disabled = false; more.classList.remove('loading'); more.textContent = 'Mehr laden'; }
+    }
   },
   media(img, cls = '') {
     const blur = this.blur && img.nsfwLevel > 1;
