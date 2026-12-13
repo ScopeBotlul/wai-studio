@@ -12,12 +12,64 @@ import torch
 
 MAX_RANK = 256
 # Faltungen im SDXL-UNet (ldm-Namen): 3×3-Kernel bzw. 1×1-Kernel
-_CONV3 = re.compile(r"(in_layers_2|out_layers_3|_op|_conv|conv_in|conv_out)$")
+_CONV3 = re.compile(r"(in_layers_2|out_layers_3|_op|_conv|conv_in|conv_out|^lora_unet_input_blocks_0_0|^lora_unet_out_2)$")
 _CONV1 = re.compile(r"skip_connection$")
 
 
 def is_lycoris(keys) -> bool:
     return any(".hada_" in k or ".lokr_" in k for k in keys)
+
+
+def is_sgm(keys) -> bool:
+    """LoRA mit Original-UNet-Namen („diffusion_model.input_blocks…“, z. B. aus ComfyUI/OneTrainer)."""
+    return any(k.startswith("diffusion_model.") for k in keys)
+
+
+def needs_convert(keys) -> bool:
+    return is_lycoris(keys) or is_sgm(keys)
+
+
+def _from_sgm(sd: dict) -> dict:
+    """„diffusion_model.a.b.c.lora_down.weight“ -> „lora_unet_a_b_c.lora_down.weight“. Voll gespeicherte
+    Änderungen an Normalisierung/Bias (.diff, .diff_b) kann diffusers nicht laden – sie fallen weg (geringe Wirkung)."""
+    out = {}
+    for k, v in sd.items():
+        if not k.startswith("diffusion_model."):
+            out[k] = v
+            continue
+        rest = k[len("diffusion_model."):]
+        for suf in (".lora_down.weight", ".lora_up.weight", ".lora_mid.weight", ".alpha") + tuple(
+                "." + s for s in ("hada_w1_a", "hada_w1_b", "hada_w2_a", "hada_w2_b", "hada_t1", "hada_t2", "lokr_w1", "lokr_w1_a",
+                                  "lokr_w1_b", "lokr_w2", "lokr_w2_a", "lokr_w2_b", "lokr_t2")):
+            if rest.endswith(suf):
+                out["lora_unet_" + rest[: -len(suf)].replace(".", "_") + suf] = v
+                break
+    return out
+
+
+def _conv_shapes(sd: dict) -> dict:
+    """Flach gespeicherte Faltungs-LoRAs (down: r × in·k·k) in die 4D-Form bringen, die diffusers erwartet."""
+    for k in [k for k in sd if k.endswith(".lora_down.weight")]:
+        d = sd[k]
+        if d.dim() != 2:
+            continue
+        mod = k[: -len(".lora_down.weight")]
+        kk = _kernel(mod, d.shape[1])
+        if kk:
+            sd[k] = d.reshape(d.shape[0], d.shape[1] // (kk * kk), kk, kk)
+            up = sd.get(mod + ".lora_up.weight")
+            if up is not None and up.dim() == 2:
+                sd[mod + ".lora_up.weight"] = up.reshape(up.shape[0], up.shape[1], 1, 1)
+    return sd
+
+
+def prepare(sd: dict) -> dict:
+    """Alles, was diffusers nicht direkt lädt, in eine normale kohya-LoRA umwandeln."""
+    if is_sgm(sd.keys()):
+        sd = _conv_shapes(_from_sgm(sd))
+    if is_lycoris(sd.keys()):
+        sd = convert(sd)
+    return sd
 
 
 def _kernel(mod: str, in_flat: int) -> int:

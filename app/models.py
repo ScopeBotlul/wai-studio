@@ -278,6 +278,9 @@ def _lora_arch_of(keys: list[str], meta: dict) -> str:
     if any("lora_te2_" in k or "text_encoder_2." in k or "lora_unet_input_blocks" in k
            or "lora_unet_output_blocks" in k or "lora_unet_middle_block" in k for k in keys):
         return "SDXL"
+    if any(k.startswith("diffusion_model.") and ("input_blocks." in k or "output_blocks." in k or "middle_block." in k) for k in keys):
+        # Original-UNet-Namen (ComfyUI/OneTrainer): SDXL hat eine Klassen-Einbettung und mehrere Transformer-Blöcke
+        return "SDXL" if any(".label_emb." in k or "transformer_blocks.2." in k for k in keys) else "SD1.x"
     if any("double_blocks" in k or "single_blocks" in k or "single_transformer_blocks" in k for k in keys):
         return "andere"  # Flux (auch im Kohya-Format „lora_unet_double_blocks_…“)
     if any(k.startswith(("unet.", "lora_unet_")) for k in keys):

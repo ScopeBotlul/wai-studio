@@ -494,6 +494,11 @@ function updateSums(id) {
    LoRAs funktionieren meist in beide Richtungen, am besten aber auf dem Modell, für das sie trainiert wurden. */
 const FAM_NAME = { wai: 'WAI', noobai: 'NoobAI', beide: 'WAI + NoobAI', pony: 'Pony', sdxl: 'SDXL', unbekannt: '?' };
 function loraCompat(l) {
+  if (l.foreign) {  // andere Bauart oder kaputte Datei – mit WAI gar nicht nutzbar
+    const label = { 'SD1.x': 'SD 1.5', defekt: 'defekt', andere: 'kein SDXL' }[l.arch] || l.arch;
+    const tip = l.arch === 'defekt' ? 'Datei ist beschädigt oder unvollständig' : `Andere Bauart (${label}, z. B. Flux) – funktioniert mit WAI nicht`;
+    return { cls: 'bad', tip, label, html: `<span class="fam bad" title="${esc(tip)}">✗ ${esc(label)}</span>` };
+  }
   const eff = l.compat || l.family || 'unbekannt';
   const ck = MODELS.fam || null;
   const label = FAM_NAME[eff] || eff;
@@ -1750,34 +1755,47 @@ const BR = {
     if (this.video) return this.localVideo();
     const req = this.req;
     try {
-      const list = await api('/api/loras');
+      // auch fremde Bauarten (SD 1.5, Flux …) und defekte Dateien holen – sie erscheinen nur unter „Unpassend“
+      const every = await api('/api/loras?all=true');
+      const usable = l => ['SDXL', 'unbekannt'].includes(l.arch);
+      const list = every.filter(usable), foreign = every.filter(l => !usable(l)).map(l => ({ ...l, foreign: true }));
+      const pool = [...list, ...foreign];
+      const unfit = [...foreign, ...list.filter(l => ['pony', 'sdxl'].includes(l.compat || l.family))];
+      const unfitDel = unfit.filter(l => !l.external);
       if (this.src !== 'local' || this.video || req !== this.req) return;
       const f = $('#br-query').value.toLowerCase();
       const ff = this.famFilter || '';
-      const famOk = l => !ff || (ff === 'passend' ? loraCompat(l).cls !== 'bad'
+      const famOk = l => !ff || ff === 'unpassend' || (ff === 'passend' ? loraCompat(l).cls !== 'bad'
         : (l.compat || l.family) === ff || (l.compat === 'beide' && ['wai', 'noobai'].includes(ff)));
       const cat = $('#br-cat').value;
-      const items = this.sorted(list.filter(l => loraMatches(l, f) && famOk(l) && loraCat.ok(l, cat)));
+      const items = this.sorted((ff === 'unpassend' ? unfit : list).filter(l => loraMatches(l, f) && famOk(l) && (ff === 'unpassend' || loraCat.ok(l, cat))));
       const missing = list.filter(l => !l.activation).length;
       const noPrev = list.filter(l => !l.preview && !LPREV.busy(l.name));
       const upd = list.filter(l => l.update);
-      const famSel = `<select id="br-fam" title="Nach Modellfamilie filtern">${[['', 'Alle Familien'], ['passend', `Passend zu ${FAM_NAME[MODELS.fam] || 'aktivem Modell'}`], ['wai', 'WAI'], ['noobai', 'NoobAI'], ['beide', 'WAI + NoobAI'], ['unbekannt', 'unbekannt']]
+      const famSel = `<select id="br-fam" title="Nach Modellfamilie filtern">${[['', 'Alle Familien'], ['passend', `Passend zu ${FAM_NAME[MODELS.fam] || 'aktivem Modell'}`], ['wai', 'WAI'], ['noobai', 'NoobAI'], ['beide', 'WAI + NoobAI'], ['unbekannt', 'unbekannt'], ['unpassend', `Unpassend (Pony, SDXL, andere)${unfit.length ? ' · ' + unfit.length : ''}`]]
         .map(([v, t]) => `<option value="${v}" ${v === ff ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select> `;
-      $('#br-info').innerHTML = this.sortSel() + famSel + `${items.length} installierte ${loraCat.def(cat)[4]}LoRAs` + (missing
+      $('#br-info').innerHTML = this.sortSel() + famSel + (ff === 'unpassend' ? `${items.length} unpassende LoRAs (eingebundene lassen sich hier nicht löschen)` : `${items.length} installierte ${loraCat.def(cat)[4]}LoRAs`) + (missing
         ? ` · <b>${missing}</b> ohne ermittelte Aktivierung <button class="btn small primary" id="br-analyze">Aktivierung für alle ermitteln</button>` : ' · Aktivierung für alle ermittelt ✓')
         + (noPrev.length ? ` · <b>${noPrev.length}</b> ohne Vorschau <button class="btn small" id="br-prev-all">🖼 Vorschau für alle erzeugen</button>` : '')
         + (upd.length ? ` · <b class="upd-txt">${upd.length} Update${upd.length > 1 ? 's' : ''} verfügbar</b>` : '')
         + ' <button class="btn small" id="br-upd-check" title="Auf Civitai nach neueren Versionen suchen">⬆ Nach Updates suchen</button>'
         + ' <button class="btn small" id="br-file" title="LoRA-Datei (.safetensors) vom PC installieren – oder die Datei einfach ins Fenster ziehen">📂 Datei importieren</button>'
         + ' <button class="btn small" id="br-scan" title="Alle Laufwerke nach LoRAs durchsuchen, die mit WAI/NoobAI funktionieren – z. B. aus ComfyUI, Forge, Downloads">💻 PC durchsuchen</button>'
-        + ' <button class="btn small" id="br-select" title="Mehrere LoRAs auswählen, z. B. zum Löschen (auch Strg/Shift+Klick auf eine Karte)">☑ Auswählen</button>';
+        + ' <button class="btn small" id="br-select" title="Mehrere LoRAs auswählen, z. B. zum Löschen (auch Strg/Shift+Klick auf eine Karte)">☑ Auswählen</button>'
+        + (unfitDel.length ? ` <button class="btn small danger" id="br-unfit" title="LoRAs, die nicht zu WAI passen: für Pony oder reines SDXL trainiert, andere Bauart (SD 1.5, Flux …) oder defekt – zeigen und zum Löschen auswählen">🧹 ${unfitDel.length} unpassende</button>` : '');
       $('#br-scan').onclick = () => SCAN.open();
       $('#br-select').onclick = () => this.selMode(!this.lselOn);
+      if ($('#br-unfit')) $('#br-unfit').onclick = () => {
+        this.famFilter = 'unpassend'; $('#br-query').value = '';
+        this.lsel = new Set(unfitDel.map(l => l.name)); this.lselOn = true;
+        toast(`${unfitDel.length} unpassende LoRA${unfitDel.length > 1 ? 's' : ''} ausgewählt – prüfen und dann „🗑 Löschen“`);
+        this.local();
+      };
       $('#br-sel-all').onclick = () => { items.filter(l => !l.external).forEach(l => this.lsel.add(l.name)); this.selPaint(); };
       $('#br-sel-none').onclick = () => { this.lsel.clear(); this.selPaint(); };
       $('#br-sel-x').onclick = () => this.selMode(false);
-      $('#br-sel-del').onclick = () => this.selDelete(list);
-      const known = new Set(list.filter(l => !l.external).map(l => l.name));
+      $('#br-sel-del').onclick = () => this.selDelete(pool);
+      const known = new Set(pool.filter(l => !l.external).map(l => l.name));
       [...this.lsel].forEach(n => { if (!known.has(n)) this.lsel.delete(n); });  // gelöschte / verschwundene LoRAs
       $('#br-file').onclick = () => ModelDrop.pick();
       $('#br-fam').onchange = e => { this.famFilter = e.target.value; this.local(); };
@@ -1799,7 +1817,7 @@ const BR = {
         + (items.map(l => `
         <div class="lcard${l.external ? ' ext' : ''}" data-n="${esc(l.name)}">
           <div class="thumb ring-host" data-files="${esc(JSON.stringify(l.update?.file ? [l.update.file] : []))}">${LPREV.url(l) ? `<img src="${LPREV.url(l)}" loading="lazy">`
-            : `<button class="btn small mkprev" data-a="prev">🖼 Vorschau erzeugen</button>`}<span class="tagb">${esc(l.baseModel || '?')}</span>${l.external ? '<span class="tagb r" style="background:#555">eingebunden</span>' : ''}
+            : l.foreign ? '' : `<button class="btn small mkprev" data-a="prev">🖼 Vorschau erzeugen</button>`}<span class="tagb">${esc(l.baseModel || '?')}</span>${l.external ? '<span class="tagb r" style="background:#555">eingebunden</span>' : ''}
             ${l.update ? `<span class="tagb upd" title="Neue Version auf Civitai: ${esc(l.update.versionName)}">⬆ Update</span>` : ''}</div>
           <div class="meta"><div class="title">${esc(l.title)}</div><div class="sub">${esc(l.version || '')} · ${l.size_mb} MB</div>
           <div class="sub famrow">${loraCompat(l).html}
@@ -1817,7 +1835,7 @@ const BR = {
         </div>`).join('') || (loading.length ? '' : '<span class="hint">Noch keine LoRAs installiert.</span>'));
       this.selPaint();
       $$('#br-grid .lcard[data-n]').forEach(c => {
-        const l = list.find(x => x.name === c.dataset.n);
+        const l = pool.find(x => x.name === c.dataset.n);
         LPREV.attach(l.name, $('.thumb', c));
         // Auswahlmodus bzw. Strg/Shift+Klick: Karte an-/abwählen statt die Knöpfe auszulösen
         c.addEventListener('click', e => {
@@ -1830,7 +1848,7 @@ const BR = {
           e.preventDefault();
           if (this.lsel.size > 1 && this.lsel.has(l.name)) {  // Rechtsklick in eine Auswahl → Menü für alle
             return CtxMenu.open(e.clientX, e.clientY, [
-              { label: `🗑 ${this.lsel.size} LoRAs löschen`, danger: true, act: () => this.selDelete(list) },
+              { label: `🗑 ${this.lsel.size} LoRAs löschen`, danger: true, act: () => this.selDelete(pool) },
               { label: 'Auswahl aufheben', act: () => this.selMode(false) }]);
           }
           loraMenu(l, e, {

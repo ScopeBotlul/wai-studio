@@ -125,17 +125,17 @@ def adapter_name(fname: str, path: Path) -> str:
 
 
 def _lora_source(path: Path):
-    """LyCORIS-Dateien (LoHa/LoKr) als umgewandeltes state_dict, sonst None (Datei direkt laden)."""
+    """LyCORIS-Dateien (LoHa/LoKr) und LoRAs mit Original-UNet-Namen als umgewandeltes state_dict, sonst None."""
     if path.suffix.lower() != ".safetensors":
         return None
     from safetensors import safe_open
     with safe_open(str(path), "pt") as f:
         keys = list(f.keys())
-    from .lycoris import convert, is_lycoris
-    if not is_lycoris(keys):
+    from .lycoris import needs_convert, prepare
+    if not needs_convert(keys):
         return None
     from safetensors.torch import load_file
-    return convert(load_file(str(path)))
+    return prepare(load_file(str(path)))
 
 
 def resolve_wildcards(text: str, rng: random.Random) -> str:
