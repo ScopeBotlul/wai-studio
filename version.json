@@ -1,7 +1,7 @@
 {
-  "version": "1.5.53",
+  "version": "1.5.54",
   "name": "WAI Studio",
   "changes": [
-    "Behoben: Der Download-Kreis im LoRA-Browser drehte sich seit 1.5.52 verschoben um einen Punkt neben der Karte (Namenskonflikt mit dem neuen Ladekreis)"
+    "Neu: Im LoRA-Browser per Rechtsklick auf ein Beispielbild einer installierten LoRA „Als Vorschau festlegen“ – das Bild wird zum Vorschaubild der LoRA (Karte, LoRA-Auswahl)"
   ]
 }

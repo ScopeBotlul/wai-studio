@@ -1611,8 +1611,26 @@ const BR = {
       if (b && im.type !== 'video' && b.tagName === 'IMG') b.src = im.full;
       $('.blur', d)?.classList.remove('blur'); $('.nsfw-cover', d)?.remove();
     });
+    // Rechtsklick auf ein Beispielbild → als Vorschau der installierten LoRA übernehmen
+    const prevMenu = (e, im) => {
+      if (!im || this.video) return;
+      e.preventDefault();
+      CtxMenu.open(e.clientX, e.clientY, [v.installed
+        ? { label: '🖼 Als Vorschau festlegen', act: () => this.setPreview(v, im) }
+        : { label: '🖼 Als Vorschau festlegen (erst installieren)', off: true, act: () => {} }]);
+    };
+    $$('.detail-imgs > div', body).forEach(d => d.oncontextmenu = e => prevMenu(e, v.images[+d.dataset.i]));
+    const big = $('#ld-big', body);
+    if (big) big.oncontextmenu = e => prevMenu(e, v.images.find(im => im.full === big.getAttribute('src')) || v.images[0]);
     this.renderActions(m, v);
     DL.paint();
+  },
+  async setPreview(v, im) {
+    try {
+      const r = await post('/api/loras/set-preview', { name: v.file.name, url: im.full || im.url });
+      toast('Vorschau festgelegt');
+      $$(`#br-grid .lcard[data-n="${CSS.escape(v.file.name)}"] .thumb img`).forEach(i => i.src = r.preview);
+    } catch (e) { toast('Vorschau: ' + e.message, 'err'); }
   },
   /* Knöpfe nur neu zeichnen, wenn genau diese LoRA-Version noch offen ist – ein Download kann fertig werden,
      während längst eine andere LoRA angezeigt wird. */

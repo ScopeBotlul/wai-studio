@@ -532,6 +532,37 @@ def lora_make_preview(body: dict):
         "batch": 1, "loras": [{"name": name, "weight": float(body.get("weight", 0.9))}], "lora_preview": name})}
 
 
+@app.post("/api/loras/set-preview")
+def lora_set_preview(body: dict):
+    """Ein Beispielbild (Civitai-URL) als Vorschau einer installierten LoRA übernehmen."""
+    import io
+    import requests
+    from PIL import Image
+    from .downloads import _still
+    p = models.find_lora(body.get("name", ""))
+    if not p:
+        raise HTTPException(404, "LoRA ist nicht installiert")
+    url = str(body.get("url") or "")
+    if not re.match(r"^https://[^/]*civitai\.[a-z]+/", url) and not re.match(r"^https://image\.civitai\.com/", url):
+        raise HTTPException(400, "Nur Civitai-Bilder")
+    try:
+        r = requests.get(_still(url), timeout=30, headers={"User-Agent": "WAI-Studio/1.0"})
+        r.raise_for_status()
+        im = Image.open(io.BytesIO(r.content)).convert("RGB")
+    except Exception as e:
+        raise HTTPException(502, f"Bild konnte nicht geladen werden: {str(e).splitlines()[0][:150]}")
+    im.thumbnail((640, 860))
+    if not lora_info._is_own(p) and models.lora_preview(p):
+        raise HTTPException(400, "Eingebundene LoRA hat schon eine eigene Vorschaudatei (Ordner wird nicht verändert)")
+    dst = lora_info.preview_path(p)  # eigene LoRAs: name.preview.jpg – hat Vorrang vor allen anderen Vorschaudateien
+    im.save(dst, quality=90)
+    meta = lora_info.load_meta(p)
+    if meta.get("preview_generated"):
+        meta["preview_generated"] = False
+        lora_info.save_meta(p, meta)
+    return {"preview": f"/lora-preview/{quote(body['name'])}?v={int(dst.stat().st_mtime)}"}
+
+
 @app.get("/lora-preview/{name:path}")
 def lora_preview(name: str):
     p = models.find_lora(name)
