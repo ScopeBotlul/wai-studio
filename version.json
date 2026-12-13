@@ -1,8 +1,8 @@
 {
-  "version": "1.5.50",
+  "version": "1.5.51",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser → Installiert: „☑ Auswählen“ (oder Strg/Shift+Klick auf eine Karte) wählt mehrere LoRAs aus und löscht sie auf einmal – mit Rückfrage, die die Namen auflistet",
-    "Rechtsklick in eine Auswahl bietet „Löschen“ für alle ausgewählten; LoRAs aus eingebundenen Ordnern sind nicht wählbar"
+    "LoRA-Browser → Installiert: Knopf „🧹 unpassende“ zeigt LoRAs, die nicht zu WAI passen (für Pony oder reines SDXL trainiert, andere Bauart wie SD 1.5/Flux, defekte Dateien), und wählt sie zum Löschen aus; dazu der Filter „Unpassend“",
+    "LoRAs mit Original-UNet-Namen („diffusion_model.…“, z. B. aus ComfyUI/OneTrainer) werden jetzt als SDXL erkannt und geladen – vorher wurden sie fälschlich als fremde Bauart ausgeblendet"
   ]
 }
