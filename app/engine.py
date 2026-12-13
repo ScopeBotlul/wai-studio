@@ -363,11 +363,8 @@ class Engine:
              "device": self.device, "loras_in_memory": list(dict(self.loaded_loras).values()),
              "ip_adapter": self.ip_variant, "queue": self.q.qsize(), "gpu": None}
         if importlib.util.find_spec("torch"):
-            import torch
-            if torch.cuda.is_available():
-                free, total = torch.cuda.mem_get_info()
-                d["gpu"] = {"name": torch.cuda.get_device_name(0),
-                            "vram_used_gb": round((total - free) / 1e9, 1), "vram_total_gb": round(total / 1e9, 1)}
+            from . import gpu
+            d["gpu"] = gpu.info()
         from .sysinfo import memory
         d["ram"] = memory()
         return d
@@ -457,12 +454,8 @@ class Engine:
                 for k in ("ip", "controlnet"):
                     if isinstance(pp.get(k), dict):
                         pp[k] = {kk: vv for kk, vv in pp[k].items() if kk not in ("images", "image")}
-                try:
-                    import torch
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()
-                except Exception:
-                    pass
+                from . import gpu
+                gpu.empty_cache()
 
     # ---------------------------------------------------- Modell
     def _free(self):
@@ -486,11 +479,8 @@ class Engine:
         except Exception:
             pass
         gc.collect()
-        try:
-            import torch
-            torch.cuda.empty_cache()
-        except Exception:
-            pass
+        from . import gpu
+        gpu.empty_cache()
 
     def _ensure_model(self, job: dict, wanted: str | None):
         cfg = load_config()
@@ -787,12 +777,8 @@ class Engine:
             self.depth_estimator = None
         import gc
         gc.collect()
-        try:
-            import torch
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception:
-            pass
+        from . import gpu
+        gpu.empty_cache()
 
     def preprocess_control(self, img: Image.Image, mode: str) -> Image.Image:
         if mode == "canny":
@@ -814,7 +800,8 @@ class Engine:
                     import torch
                     from transformers import pipeline as hf_pipeline
                     self.depth_estimator = hf_pipeline("depth-estimation", model="depth-anything/Depth-Anything-V2-Small-hf",
-                                                       device=0 if torch.cuda.is_available() else -1)
+                                                       device=0 if torch.cuda.is_available() else
+                                                       "mps" if self.device == "mps" else -1)
                 return self.depth_estimator(img)["depth"].convert("RGB")
             finally:
                 self._gpu.release()
@@ -1190,7 +1177,7 @@ class Engine:
             try:
                 from ultralytics import YOLO
             except ImportError as e:
-                raise RuntimeError("Gesichts-Fix braucht das Paket 'ultralytics' – bitte install.bat erneut ausführen "
+                raise RuntimeError("Gesichts-Fix braucht das Paket 'ultralytics' – bitte die Start-Datei mit „install“ starten (Windows: start.bat install) "
                                    "oder 'pip install ultralytics' in der .venv.") from e
             from .config import MODELS_DIR
             path = MODELS_DIR / "adetailer" / "face_yolov8n.pt"

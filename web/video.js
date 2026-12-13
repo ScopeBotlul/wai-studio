@@ -366,6 +366,8 @@ const VID = {
 const VIDDEPS = {
   html(s) {
     const f = s.fix || {};
+    if (s.no_gpu) return `<div class="vid-deps"><b>⚠ Bild → Video braucht eine NVIDIA-Grafikkarte.</b>
+      <div class="hint">${CONFIG?.platform === 'mac' ? 'Auf dem Mac (Apple-Chip) ist Wan 2.2 viel zu langsam und braucht zu viel Speicher – Videos sind dort abgeschaltet. Bilder funktionieren normal.' : 'Es wurde keine NVIDIA-Grafikkarte gefunden (oder PyTorch ohne CUDA installiert).'}</div></div>`;
     if (f.done && f.ok) return `<div class="vid-deps ok"><b>✓ Video-Pakete installiert.</b> Bitte WAI Studio einmal schließen und neu starten.</div>`;
     if (!s.deps?.length && !f.running) return '';
     return `<div class="vid-deps"><b>⚠ Für Videos fehlen Python-Pakete oder sind zu alt:</b>

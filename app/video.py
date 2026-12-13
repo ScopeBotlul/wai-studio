@@ -194,7 +194,8 @@ def status() -> dict:
                     "size_gb": round(disk_size(mid) / 1e9, 1), "download": {k: v for k, v in d.items() if k != "cancel"}})
     common = VIDEO_DIR / COMMON["dir"]
     import sys
-    return {"deps": deps(), "python_old": sys.version_info < (3, 11), "fix": dict(_fix), "models": out, "common_gb": round(sum(p.stat().st_size for p in common.rglob("*") if p.is_file()) / 1e9, 1)
+    from . import gpu
+    return {"deps": deps(), "python_old": sys.version_info < (3, 11), "no_gpu": gpu.IS_MAC or not gpu.cuda_ok(), "fix": dict(_fix), "models": out, "common_gb": round(sum(p.stat().st_size for p in common.rglob("*") if p.is_file()) / 1e9, 1)
             if common.exists() else 0, "loras": list_loras()}
 
 
@@ -423,11 +424,8 @@ def unload():
     _loras_loaded.clear()
     _emb_cache.clear()
     gc.collect()
-    try:
-        import torch
-        torch.cuda.empty_cache()
-    except Exception:
-        pass
+    from . import gpu
+    gpu.empty_cache()
 
 
 def _load(mid: str, job: dict):
@@ -803,6 +801,10 @@ def _size_for(img: Image.Image, spec: dict) -> tuple[int, int]:
 def run(engine, job: dict, p: dict):
     """Video-Job (aus dem Engine-Worker): Bild-Modell entladen, Video erzeugen, als MP4 (+ optional GIF) speichern."""
     import sys
+    from . import gpu
+    if not gpu.cuda_ok():
+        raise RuntimeError("Bild → Video braucht eine NVIDIA-Grafikkarte (Wan 2.2). Auf dem Mac (Apple-Chip) "
+                           "wäre es viel zu langsam und bräuchte zu viel Speicher – dort ist es abgeschaltet.")
     bad = deps()
     if _fix["done"] and _fix["ok"]:
         raise RuntimeError("Die Video-Pakete wurden gerade aktualisiert – bitte WAI Studio einmal neu starten.")

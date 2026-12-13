@@ -191,6 +191,8 @@ def _install(info: dict):
             dst = ROOT / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src / rel, dst)
+            if os.name != "nt" and rel.endswith((".command", ".sh")):  # Mac: Startdatei muss ausführbar bleiben
+                dst.chmod(0o755)
         gone = 0
         for d in PRUNE:  # Dateien, die es im neuen Stand nicht mehr gibt (nur Programmordner, nie Nutzerdaten)
             if (ROOT / d).is_dir() and (src / d).is_dir():

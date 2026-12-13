@@ -16,7 +16,7 @@ from .config import app_version, load_config
 from .models import autov1, list_checkpoints, remember_family, sha256_cached
 
 PACKAGES = ["diffusers", "transformers", "accelerate", "peft", "compel", "safetensors",
-            "huggingface_hub", "onnxruntime-gpu", "fastapi", "uvicorn", "gguf", "ultralytics", "pywebview", "torch"]
+            "huggingface_hub", "onnxruntime" if sys.platform == "darwin" else "onnxruntime-gpu", "fastapi", "uvicorn", "gguf", "ultralytics", "pywebview", "torch"]
 PY_OK = ((3, 10), (3, 12))  # unterstützte Python-Versionen (torch/CUDA-Pakete gibt es nicht für jede)
 NO_AUTO_UPGRADE = {"torch"}  # torch hängt an der CUDA-Version – nur manuell aktualisieren
 
@@ -170,15 +170,18 @@ def python_info() -> dict:
         if need and _parse(have) < _parse(need):
             problems.append({"name": name, "need": need, "have": have})
     torch_v = cuda = None
+    mps = False
     try:
         torch_v = metadata.version("torch")
         import torch
         cuda = torch.version.cuda if torch.cuda.is_available() else None
+        mps = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
     except Exception:  # noqa: BLE001
         pass
     return {"python": f"{v.major}.{v.minor}.{v.micro}", "python_ok": PY_OK[0] <= (v.major, v.minor) <= PY_OK[1],
             "python_video_ok": (v.major, v.minor) >= (3, 11),
-            "python_range": "3.10 – 3.12", "problems": problems, "torch": torch_v, "cuda": cuda}
+            "python_range": "3.10 – 3.12", "problems": problems, "torch": torch_v, "cuda": cuda, "mps": mps,
+            "mac": sys.platform == "darwin"}
 
 
 def pip_requirements() -> bool:

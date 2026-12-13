@@ -2897,9 +2897,11 @@ const UPD = {
     const bad = r.problems.length;
     el.innerHTML = `<div class="py-info">
         <span class="chip ${r.python_ok ? 'ok' : 'bad'}">Python ${esc(r.python)}</span>
-        ${r.torch ? `<span class="chip ok">PyTorch ${esc(r.torch.split('+')[0])}${r.cuda ? ' · CUDA ' + esc(r.cuda) : ' · ohne CUDA'}</span>` : '<span class="chip bad">PyTorch fehlt</span>'}
+        ${r.torch ? `<span class="chip ok">PyTorch ${esc(r.torch.split('+')[0])}${r.cuda ? ' · CUDA ' + esc(r.cuda) : r.mps ? ' · Apple-Chip (MPS)' : ' · ohne CUDA'}</span>` : '<span class="chip bad">PyTorch fehlt</span>'}
         <span class="chip ${bad ? 'bad' : 'ok'}">${bad ? `${bad} Paket${bad > 1 ? 'e' : ''} fehlen / zu alt` : '✓ Alle Pakete vorhanden'}</span></div>
-      ${!r.python_ok || !r.python_video_ok ? `<div class="py-warn">${r.python_ok
+      ${r.mac ? (r.python_ok ? '' : `<div class="py-warn">⚠ WAI Studio braucht Python ${esc(r.python_range)}, installiert ist ${esc(r.python)}.
+          Bitte Python 3.12 von python.org installieren, den Ordner <code>.venv</code> löschen und <code>start.command</code> neu starten.</div>`)
+      : !r.python_ok || !r.python_video_ok ? `<div class="py-warn">${r.python_ok
           ? `ℹ Mit Python ${esc(r.python)} funktionieren alle Bild-Funktionen, aber <b>Bild → Video</b> braucht Python 3.11 oder 3.12
              (die nötige diffusers-Version gibt es für 3.10 nicht).`
           : `⚠ WAI Studio braucht Python ${esc(r.python_range)}, installiert ist ${esc(r.python)}.`}
@@ -3363,12 +3365,13 @@ const STATUS = {
       m.title = e.loaded ? `Im Grafikspeicher: ${loadedName}` : 'Wird beim ersten Generieren geladen (~30–60 s)';
       box.className = 'model-box ' + st;
       $('#st-gpu').textContent = e.gpu ? `${e.gpu.name.replace('NVIDIA GeForce ', '')} · ${e.gpu.vram_used_gb}/${e.gpu.vram_total_gb} GB` : 'GPU: ' + (e.device || '–');
+      $('#st-gpu').title = e.gpu?.shared ? 'Apple-Chip: Grafik und Programm teilen sich den Arbeitsspeicher (Wert = vom Modell belegt / höchstens nutzbar)' : '';
       const r = e.ram, rp = $('#st-ram');
       if (r) {
         rp.classList.remove('hidden');
         rp.textContent = `RAM ${r.used}/${r.total} GB${r.warn ? ' ⚠' : ''}`;
         rp.classList.toggle('warn', !!r.warn);
-        rp.title = `Arbeitsspeicher: ${r.free} GB frei · mit Auslagerungsdatei noch ${r.commit_free} von ${r.commit_total} GB`
+        rp.title = `Arbeitsspeicher: ${r.free} GB frei` + (r.commit_free != null ? ` · mit Auslagerungsdatei noch ${r.commit_free} von ${r.commit_total} GB` : '')
           + (r.warn ? '\n⚠ Knapp – große Modelle (vor allem Video) können scheitern oder alles wird langsam.' : '') + '\nKlicken: Wer belegt wie viel?';
         if (r.warn && !this.ramWarned) { this.ramWarned = true; toast('Arbeitsspeicher wird knapp – oben auf „RAM ⚠“ klicken zeigt, wer ihn belegt.', 'err'); }
         if (!r.warn) this.ramWarned = false;
@@ -3389,12 +3392,12 @@ const STATUS = {
     const bar = (name, gb, extra = '') => `<div class="mem-row"><span>${esc(name)}${extra}</span>
       <div class="mem-bar"><i style="width:${Math.max(2, 100 * gb / max)}%"></i></div><b>${gb.toFixed(1)} GB</b></div>`;
     body.innerHTML = `<h3 style="margin-top:0">Arbeitsspeicher</h3>
-      <p>Belegt <b>${r.used} von ${r.total} GB</b> (${r.free} GB frei). Mit Auslagerungsdatei noch <b>${r.commit_free} von ${r.commit_total} GB</b> verfügbar.
+      <p>Belegt <b>${r.used} von ${r.total} GB</b> (${r.free} GB frei).${r.commit_free != null ? ` Mit Auslagerungsdatei noch <b>${r.commit_free} von ${r.commit_total} GB</b> verfügbar.` : ''}
       ${r.warn ? '<br><b style="color:var(--warn)">⚠ Knapp:</b> Große Modelle (vor allem Video: ~21 GB + 11 GB Text-Encoder) können scheitern („Auslagerungsdatei zu klein“) oder alles wird sehr langsam.' : ''}</p>
       <h4>Größte Verbraucher</h4>${d.processes.map(p => bar(p.name, p.gb, p.count > 1 ? ` <span class="hint">(${p.count}×)</span>` : '')).join('') || '<div class="hint">–</div>'}
       ${d.gpu.length ? `<h4>Auf der Grafikkarte (außer WAI)</h4>${d.gpu.map(g => bar(g.name, g.gb)).join('')}` : ''}
-      <p class="hint">Platz schaffen: nicht benötigte Programme schließen (z. B. ComfyUI, Spiele, viele Browser-Tabs). Dauerhaft hilft eine größere
-      Auslagerungsdatei: Windows-Suche „Erweiterte Systemeinstellungen“ → Leistung → Einstellungen → Erweitert → Virtueller Arbeitsspeicher.</p>`;
+      <p class="hint">Platz schaffen: nicht benötigte Programme schließen (z. B. ComfyUI, Spiele, viele Browser-Tabs).${CONFIG?.platform === 'mac' ? '' : ` Dauerhaft hilft eine größere
+      Auslagerungsdatei: Windows-Suche „Erweiterte Systemeinstellungen“ → Leistung → Einstellungen → Erweitert → Virtueller Arbeitsspeicher.`}</p>`;
   },
 };
 

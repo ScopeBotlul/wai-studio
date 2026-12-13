@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
+import sys
 
 NOWIN = 0x08000000  # CREATE_NO_WINDOW
 
 
 def memory() -> dict | None:
     """Werte in GB. warn = knapp (große Modelle laden könnte mit Fehler 1455 scheitern bzw. alles wird langsam)."""
+    if sys.platform == "darwin":
+        return _memory_mac()
     if os.name != "nt":
         return None
     try:
@@ -31,8 +35,58 @@ def memory() -> dict | None:
     return d
 
 
+def _memory_mac() -> dict | None:
+    """Mac: gesamt aus sysctl, „frei“ = freie + wieder verwendbare Seiten aus vm_stat (wie „Speicherdruck“ grob).
+    Eine Auslagerungsdatei mit fester Grenze gibt es dort nicht – daher keine commit-Werte."""
+    try:
+        total = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5).stdout)
+        vm = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    page = int((re.search(r"page size of (\d+)", vm) or [0, 16384])[1])
+    pages = {k.strip().lower(): int(v) for k, v in re.findall(r"^([^:]+):\s+(\d+)\.", vm, re.M)}
+    free = sum(pages.get(k, 0) for k in ("pages free", "pages inactive", "pages speculative", "pages purgeable")) * page
+    g = 1024 ** 3
+    d = {"total": round(total / g, 1), "used": round((total - free) / g, 1), "free": round(free / g, 1)}
+    d["warn"] = d["free"] < 2.5
+    return d
+
+
+def _top_mac(n: int) -> list[dict]:
+    try:
+        out = subprocess.run(["ps", "-axo", "pid=,rss=,comm=,args="], capture_output=True, text=True,
+                             errors="replace", timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    me, agg = os.getpid(), {}
+    for line in out.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) < 3:
+            continue
+        pid, rss, comm = int(parts[0]), int(parts[1]) * 1024, os.path.basename(parts[2])
+        args = (parts[3] if len(parts) > 3 else "").lower()
+        if rss < 150 * 1024 ** 2:
+            continue
+        name = comm
+        if pid == me:
+            name = "WAI Studio (dieses Fenster)"
+        elif "python" in comm.lower() and "run.py" in args:
+            name = "WAI Studio"
+        a = agg.setdefault(name, {"name": name, "gb": 0.0, "count": 0})
+        a["gb"] += rss / 1024 ** 3
+        a["count"] += 1
+    res = sorted(agg.values(), key=lambda a: -a["gb"])[:n]
+    for a in res:
+        a["gb"] = round(a["gb"], 1)
+    return res
+
+
 def top_processes(n: int = 12) -> list[dict]:
     """Größte Verbraucher nach belegtem Speicher (privat), gleichnamige Prozesse zusammengefasst."""
+    if sys.platform == "darwin":
+        return _top_mac(n)
+    if os.name != "nt":
+        return []
     # Win32_Process statt Get-Process: liefert die Befehlszeile, damit „python“ als WAI Studio / ComfyUI erkennbar wird
     ps = ("Get-CimInstance Win32_Process | Where-Object { $_.PrivatePageCount -gt 150MB } | "
           "Select-Object @{n='Id';e={$_.ProcessId}}, @{n='ProcessName';e={$_.Name -replace '\\.exe$',''}}, "

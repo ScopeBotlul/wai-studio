@@ -194,6 +194,7 @@ def get_config():
     cfg = load_config()
     key = cfg.pop("civitai_api_key", "")
     cfg["has_api_key"] = bool(key)
+    cfg["platform"] = "mac" if sys.platform == "darwin" else "win" if sys.platform == "win32" else "linux"
     return cfg
 
 
@@ -251,6 +252,9 @@ def console_openlog():
         raise HTTPException(404, "Noch keine Log-Datei vorhanden.")
     if hasattr(os, "startfile"):
         _open_detached(["cmd", "/c", "start", "", str(console._LOG)])
+    elif sys.platform == "darwin":
+        import subprocess
+        subprocess.Popen(["open", "-t", str(console._LOG)])
     return {"ok": True}
 
 
@@ -996,7 +1000,7 @@ def tag(body: dict):
     try:
         return tag_image(img, float(body.get("threshold", 0.35)), prompt=body.get("prompt"))
     except ImportError:
-        raise HTTPException(500, "onnxruntime ist nicht installiert (pip install onnxruntime-gpu).")
+        raise HTTPException(500, "onnxruntime ist nicht installiert (pip install onnxruntime-gpu, auf dem Mac onnxruntime).")
     except Exception as e:
         _err(e, 500)
 
@@ -1122,7 +1126,15 @@ def gallery_reveal(body: dict):
 
 
 def _to_recycle_bin(p: Path) -> bool:
-    """Datei in den Windows-Papierkorb verschieben (True bei Erfolg)."""
+    """Datei in den Papierkorb verschieben (Windows bzw. Mac-Papierkorb; True bei Erfolg)."""
+    if sys.platform == "darwin":
+        try:  # pyobjc kommt auf dem Mac mit pywebview
+            from Foundation import NSURL, NSFileManager
+            ok = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(
+                NSURL.fileURLWithPath_(str(p)), None, None)[0]
+            return bool(ok) and not p.exists()
+        except Exception:  # noqa: BLE001
+            return False
     if sys.platform != "win32":
         return False
     import ctypes
@@ -1264,6 +1276,8 @@ def upd_requirements():
 
 @app.get("/api/pyswitch")
 def pyswitch_state():
+    if sys.platform != "win32":
+        return {"running": False, "ready": False, "log": "", "found": None, "error": "Nur unter Windows."}
     s = pyswitch.state()
     if not s["running"] and not s["ready"] and not s["log"]:
         f = pyswitch.find_python()
@@ -1273,6 +1287,8 @@ def pyswitch_state():
 
 @app.post("/api/pyswitch/start")
 def pyswitch_start():
+    if sys.platform != "win32":
+        raise HTTPException(400, "Der automatische Python-Wechsel gibt es nur unter Windows.")
     return pyswitch.start()
 
 

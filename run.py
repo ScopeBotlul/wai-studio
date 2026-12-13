@@ -58,12 +58,28 @@ def _msg(text: str, retry: bool = False, yesno: bool = False) -> bool:
     """Windows-Meldung (auch ohne Konsole sichtbar). Mit retry: Wiederholen/Abbrechen → True bei Wiederholen,
     mit yesno: Ja/Nein → True bei Ja."""
     print(text.replace("\n\n", " "))
+    if sys.platform == "darwin":
+        return _msg_mac(text, retry, yesno)
     if sys.platform != "win32":
         return False
     import ctypes
     btn = 0x05 | 0x30 if retry else 0x04 | 0x30 if yesno else 0x40  # Wiederholen/Abbrechen, Ja/Nein, nur OK
     r = ctypes.windll.user32.MessageBoxW(None, text, TITLE, btn | 0x10000 | 0x40000)  # vorne
     return r == 4 or r == 6  # IDRETRY / IDYES
+
+
+def _msg_mac(text: str, retry: bool, yesno: bool) -> bool:
+    """Mac: Meldung über AppleScript (auch ohne Terminal sichtbar)."""
+    import subprocess
+    q = lambda t: '"' + t.replace("\\", "\\\\").replace('"', '\\"') + '"'  # noqa: E731
+    btns, ok = (("Abbrechen", "Wiederholen"), "Wiederholen") if retry else (("Nein", "Ja"), "Ja") if yesno else (("OK",), "OK")
+    script = (f"display dialog {q(text)} with title {q(TITLE)} buttons {{{', '.join(map(q, btns))}}} "
+              f"default button {q(ok)} with icon {'caution' if retry or yesno else 'note'}")
+    try:
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=3600)
+        return (retry or yesno) and f"button returned:{ok}" in r.stdout
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _pid_file(port: int) -> Path:
@@ -119,7 +135,12 @@ def _single_instance(port: int, url: str, window: bool, browser: bool = True) ->
     Wird die alte gerade noch beendet (oder startet gerade), kurz auf sie warten."""
     global _mutex
     if sys.platform != "win32":
-        return True
+        if _responds(url):  # Mac/Linux: ohne Sperre – eine laufende Instanz antwortet schon
+            _msg("WAI Studio läuft bereits.\n\nBitte das vorhandene Fenster benutzen.")
+            if not window and browser:
+                webbrowser.open(url)
+            return False
+        return _claim(port)
     import ctypes
     k = ctypes.windll.kernel32
     k.CreateMutexW.restype = ctypes.c_void_p
@@ -190,7 +211,14 @@ animation:r .8s linear infinite;margin-top:16px}@keyframes r{to{transform:rotate
 def _watch_parent():
     """Server-Prozess: endet sofort, wenn das Fenster (Elternprozess) weg ist – nie ein unsichtbarer Rest-Prozess."""
     pid = int(os.environ.get("WAI_PARENT_PID") or 0)
-    if not pid or sys.platform != "win32":
+    if not pid:
+        return
+    if sys.platform != "win32":  # Mac/Linux: Elternprozess weg → wir hängen dann an einem anderen
+        def poll():
+            while os.getppid() == pid:
+                time.sleep(1)
+            os._exit(0)
+        threading.Thread(target=poll, daemon=True).start()
         return
     import ctypes
     k = ctypes.windll.kernel32
@@ -474,9 +502,33 @@ def _window(args, url: str, webview):
     sys.stdout.flush()
     p = state["proc"]
     if p and p.poll() is None:  # Server und dessen Python-Prozess (venv-Starter → echter Interpreter) beenden
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            p.terminate()
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
     os._exit(0)
+
+
+def _drop_old_launchers():
+    """Seit 1.5.55 macht start.bat alles (Installation, Konsole) – die alten Startdateien kommen weg.
+    Nur, wenn es die bekannten WAI-Dateien sind und das neue start.bat da ist."""
+    if sys.platform != "win32":
+        return
+    try:
+        if "WAI_START_V2" not in (ROOT / "start.bat").read_text(encoding="utf-8", errors="replace"):
+            return
+        for name, mark in (("install.bat", "WAI Studio Installation"), ("start_mit_konsole.bat", "start.bat")):
+            p = ROOT / name
+            if p.is_file() and mark in p.read_text(encoding="utf-8", errors="replace"):
+                p.unlink()
+                print(f"Alte Startdatei entfernt: {name}")
+    except Exception as e:  # noqa: BLE001
+        print("Alte Startdateien nicht entfernt:", e)
 
 
 def main():
@@ -499,6 +551,7 @@ def main():
         return _serve(args, url)
     if not _single_instance(args.port, url, args.window, not args.no_browser):
         return
+    _drop_old_launchers()
     if args.window:
         try:
             import webview
@@ -526,7 +579,7 @@ def _fatal(e: BaseException):
     if sys.platform == "win32" and Path(sys.executable).name.lower() == "pythonw.exe":
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, f"WAI Studio konnte nicht starten:\n\n{e}\n\nDetails: {LOG}\n"
-                                         "Zum Nachsehen: start_mit_konsole.bat", "WAI Studio", 0x10)
+                                         "Zum Nachsehen: start.bat konsole", "WAI Studio", 0x10)
 
 
 if __name__ == "__main__":
