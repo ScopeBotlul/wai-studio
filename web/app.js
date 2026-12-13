@@ -1467,6 +1467,7 @@ const BR = {
     this.setVideo(model || 'all');
   },
   async localVideo() {
+    this.selPaint();
     const req = this.req;
     const list = await api('/api/video/loras').catch(() => []);
     if (req !== this.req || this.src !== 'local' || !this.video) return;
@@ -1503,6 +1504,7 @@ const BR = {
     if (this.busy && !reset) return;
     const req = this.req = (this.req || 0) + 1; // nur die zuletzt angeforderte Ansicht zählt
     this.busy = true; this.loaded = true;
+    this.selPaint();  // Auswahl-Leiste gehört nur zu „Installiert“
     if (reset) { this.cursor = null; this.items = []; $('#br-grid').innerHTML = ''; }
     $('#br-info').textContent = 'Lade …';
     try {
@@ -1703,6 +1705,46 @@ const BR = {
       az: (a, b) => name(a).localeCompare(name(b), 'de'), za: (a, b) => name(b).localeCompare(name(a), 'de') }[v] || (() => 0);
     return [...items].sort(by);
   },
+  /* Mehrfachauswahl unter „Installiert“ (zum Löschen). Eingebundene LoRAs (fremde Ordner) sind nicht wählbar. */
+  lsel: new Set(), lselOn: false, lselLast: null,
+  selMode(on) {
+    this.lselOn = on;
+    if (!on) { this.lsel.clear(); this.lselLast = null; }
+    this.selPaint();
+  },
+  selPaint() {
+    const show = this.lselOn && this.src === 'local' && !this.video;
+    $('#br-selbar').classList.toggle('hidden', !show);
+    $('#br-grid').classList.toggle('selmode', show);
+    $$('#br-grid .lcard[data-n]').forEach(c => c.classList.toggle('sel', this.lsel.has(c.dataset.n)));
+    $('#br-seln').textContent = `${this.lsel.size} ausgewählt`;
+    $('#br-sel-del').disabled = !this.lsel.size;
+  },
+  selClick(c, l, e) {
+    if (l.external) return toast('LoRAs aus eingebundenen Ordnern werden hier nicht gelöscht.', 'err');
+    const cards = $$('#br-grid .lcard[data-n]').filter(x => !x.classList.contains('ext'));
+    const i = cards.indexOf(c), j = cards.findIndex(x => x.dataset.n === this.lselLast);
+    if (e.shiftKey && j >= 0) cards.slice(Math.min(i, j), Math.max(i, j) + 1).forEach(x => this.lsel.add(x.dataset.n));
+    else this.lsel.has(l.name) ? this.lsel.delete(l.name) : this.lsel.add(l.name);
+    this.lselLast = l.name;
+    if (!this.lselOn) this.lselOn = true;
+    this.selPaint();
+  },
+  async selDelete(list) {
+    const pick = this.sorted(list.filter(l => this.lsel.has(l.name)));
+    if (!pick.length) return;
+    const names = pick.slice(0, 6).map(l => '• ' + l.title).join('\n') + (pick.length > 6 ? `\n… und ${pick.length - 6} weitere` : '');
+    if (!await ask(`${pick.length} LoRA${pick.length > 1 ? 's' : ''} löschen?\n\n${names}`, { ok: 'Löschen', danger: true })) return;
+    let ok = 0; const bad = [];
+    for (const l of pick) {
+      try { await del('/api/loras/' + encodeURIComponent(l.name)); ok++; this.lsel.delete(l.name); }
+      catch (er) { bad.push(`${l.title}: ${er.message}`); }
+    }
+    toast(`${ok} LoRA${ok === 1 ? '' : 's'} gelöscht${bad.length ? ` · ${bad.length} fehlgeschlagen` : ''}`, bad.length ? 'err' : 'ok');
+    if (bad.length) console.warn(bad.join('\n'));
+    if (!this.lsel.size) this.selMode(false);
+    this.local();
+  },
   /* „Installiert“ neu zeichnen – im Video-Modus die Video-LoRAs (alle Aufrufer landen hier). */
   async local() {
     if (this.video) return this.localVideo();
@@ -1727,8 +1769,16 @@ const BR = {
         + (upd.length ? ` · <b class="upd-txt">${upd.length} Update${upd.length > 1 ? 's' : ''} verfügbar</b>` : '')
         + ' <button class="btn small" id="br-upd-check" title="Auf Civitai nach neueren Versionen suchen">⬆ Nach Updates suchen</button>'
         + ' <button class="btn small" id="br-file" title="LoRA-Datei (.safetensors) vom PC installieren – oder die Datei einfach ins Fenster ziehen">📂 Datei importieren</button>'
-        + ' <button class="btn small" id="br-scan" title="Alle Laufwerke nach LoRAs durchsuchen, die mit WAI/NoobAI funktionieren – z. B. aus ComfyUI, Forge, Downloads">💻 PC durchsuchen</button>';
+        + ' <button class="btn small" id="br-scan" title="Alle Laufwerke nach LoRAs durchsuchen, die mit WAI/NoobAI funktionieren – z. B. aus ComfyUI, Forge, Downloads">💻 PC durchsuchen</button>'
+        + ' <button class="btn small" id="br-select" title="Mehrere LoRAs auswählen, z. B. zum Löschen (auch Strg/Shift+Klick auf eine Karte)">☑ Auswählen</button>';
       $('#br-scan').onclick = () => SCAN.open();
+      $('#br-select').onclick = () => this.selMode(!this.lselOn);
+      $('#br-sel-all').onclick = () => { items.filter(l => !l.external).forEach(l => this.lsel.add(l.name)); this.selPaint(); };
+      $('#br-sel-none').onclick = () => { this.lsel.clear(); this.selPaint(); };
+      $('#br-sel-x').onclick = () => this.selMode(false);
+      $('#br-sel-del').onclick = () => this.selDelete(list);
+      const known = new Set(list.filter(l => !l.external).map(l => l.name));
+      [...this.lsel].forEach(n => { if (!known.has(n)) this.lsel.delete(n); });  // gelöschte / verschwundene LoRAs
       $('#br-file').onclick = () => ModelDrop.pick();
       $('#br-fam').onchange = e => { this.famFilter = e.target.value; this.local(); };
       this.bindSort(() => this.local());
@@ -1747,7 +1797,7 @@ const BR = {
         <div class="lcard dl-card"><div class="thumb ring-host" data-files="${esc(JSON.stringify([d.name]))}">${d.preview ? `<img src="${esc(d.preview)}">` : ''}<span class="tagb">wird geladen</span></div>
           <div class="meta"><div class="title">${esc(d.title || d.name)}</div><div class="sub">${esc(d.name)}</div></div></div>`).join('')
         + (items.map(l => `
-        <div class="lcard" data-n="${esc(l.name)}">
+        <div class="lcard${l.external ? ' ext' : ''}" data-n="${esc(l.name)}">
           <div class="thumb ring-host" data-files="${esc(JSON.stringify(l.update?.file ? [l.update.file] : []))}">${LPREV.url(l) ? `<img src="${LPREV.url(l)}" loading="lazy">`
             : `<button class="btn small mkprev" data-a="prev">🖼 Vorschau erzeugen</button>`}<span class="tagb">${esc(l.baseModel || '?')}</span>${l.external ? '<span class="tagb r" style="background:#555">eingebunden</span>' : ''}
             ${l.update ? `<span class="tagb upd" title="Neue Version auf Civitai: ${esc(l.update.versionName)}">⬆ Update</span>` : ''}</div>
@@ -1765,15 +1815,28 @@ const BR = {
           ${l.preview ? `<button class="btn small" data-a="prev" title="Neues Testbild als Vorschau erzeugen">🖼</button>` : ''}
           ${l.modelId ? '<button class="btn small" data-a="info">Info</button>' : ''}${l.external ? '' : '<button class="btn small danger" data-a="del">Löschen</button>'}</div></div>
         </div>`).join('') || (loading.length ? '' : '<span class="hint">Noch keine LoRAs installiert.</span>'));
+      this.selPaint();
       $$('#br-grid .lcard[data-n]').forEach(c => {
         const l = list.find(x => x.name === c.dataset.n);
         LPREV.attach(l.name, $('.thumb', c));
+        // Auswahlmodus bzw. Strg/Shift+Klick: Karte an-/abwählen statt die Knöpfe auszulösen
+        c.addEventListener('click', e => {
+          if (!(this.lselOn || e.ctrlKey || e.metaKey || e.shiftKey) || e.target.closest('select')) return;
+          e.preventDefault(); e.stopPropagation();
+          this.selClick(c, l, e);
+        }, true);
         c.oncontextmenu = e => {
           if (e.target.closest('select, input')) return;
           e.preventDefault();
+          if (this.lsel.size > 1 && this.lsel.has(l.name)) {  // Rechtsklick in eine Auswahl → Menü für alle
+            return CtxMenu.open(e.clientX, e.clientY, [
+              { label: `🗑 ${this.lsel.size} LoRAs löschen`, danger: true, act: () => this.selDelete(list) },
+              { label: 'Auswahl aufheben', act: () => this.selMode(false) }]);
+          }
           loraMenu(l, e, {
             top: [{ label: '→ Prompt → Bild', act: () => { addLora('t2i', l); showTab('txt2img'); } },
-              { label: '→ Comic', act: () => { Comic.addLora(l); showTab('comic'); } }],
+              { label: '→ Comic', act: () => { Comic.addLora(l); showTab('comic'); } },
+              ...(l.external ? [] : [{ label: '☑ Auswählen', act: () => this.selClick(c, l, {}) }])],
             extra: l.update ? [{ label: `⬆ ${esc(l.update.versionName)} laden`, act: () => UPD.updateLora(l) }] : [],
             afterEdit: () => this.local(),
             onDeleted: () => this.local(),

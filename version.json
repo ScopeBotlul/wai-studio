@@ -1,7 +1,8 @@
 {
-  "version": "1.5.49",
+  "version": "1.5.50",
   "name": "WAI Studio",
   "changes": [
-    "Einen Danbooru-/Gelbooru-/Safebooru-Link direkt auf „Prompt → Bild“ ziehen öffnet den Tag-Import und lädt den Beitrag"
+    "LoRA-Browser → Installiert: „☑ Auswählen“ (oder Strg/Shift+Klick auf eine Karte) wählt mehrere LoRAs aus und löscht sie auf einmal – mit Rückfrage, die die Namen auflistet",
+    "Rechtsklick in eine Auswahl bietet „Löschen“ für alle ausgewählten; LoRAs aus eingebundenen Ordnern sind nicht wählbar"
   ]
 }

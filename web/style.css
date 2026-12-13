@@ -864,3 +864,13 @@ select.cat-sel { padding: 4px 26px 4px 10px; font-size: 12px; border-radius: 9px
 .bo-wrap.bo-drag::after { content: "🏷  Bild ablegen – Tags erkennen"; position: absolute; inset: -8px; display: flex; align-items: center; justify-content: center;
   border: 2px dashed var(--accent); border-radius: 12px; background: color-mix(in srgb, var(--panel) 88%, transparent); font-weight: 600; font-size: 15px; z-index: 5; pointer-events: none; }
 body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Import geht es ums Bild, nicht um LoRAs */
+
+/* LoRA-Browser: Mehrfachauswahl */
+#br-grid.selmode .lcard[data-n] { cursor: pointer; }
+#br-grid.selmode .lcard.ext { opacity: .45; cursor: not-allowed; }
+#br-grid.selmode .lcard[data-n] button, #br-grid.selmode .lcard[data-n] select { pointer-events: none; opacity: .5; }
+#br-grid.selmode .lcard[data-n] .thumb::after { content: ''; position: absolute; bottom: 8px; left: 8px; width: 22px; height: 22px; border-radius: 6px;
+  border: 2px solid #fff; background: rgba(0,0,0,.35); box-shadow: 0 1px 4px rgba(0,0,0,.5); z-index: 3; }
+.lcard.sel { outline: 3px solid var(--accent); outline-offset: -3px; }
+#br-grid.selmode .lcard[data-n].sel .thumb::after { content: '✓'; position: absolute; bottom: 8px; left: 8px; width: 22px; height: 22px; border-radius: 6px; display: flex; align-items: center;
+  justify-content: center; font-weight: 700; color: var(--on-accent, #fff); background: var(--accent); border: 2px solid var(--accent); z-index: 3; }
