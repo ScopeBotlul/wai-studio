@@ -1,7 +1,7 @@
 {
-  "version": "1.5.52",
+  "version": "1.5.53",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser: „Mehr laden“ zeigt einen Ladekreis („Lade weitere …“) und ist währenddessen gesperrt; eine neue Civitai-Suche zeigt ebenfalls einen Ladekreis"
+    "Behoben: Der Download-Kreis im LoRA-Browser drehte sich seit 1.5.52 verschoben um einen Punkt neben der Karte (Namenskonflikt mit dem neuen Ladekreis)"
   ]
 }

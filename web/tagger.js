@@ -10,7 +10,7 @@ const Tagger = {
      opts.note: Hinweis oben (z. B. „keine Generierungsdaten“). */
   async open(src, { target = 't2i', prompt = null, note = '' } = {}) {
     const gen = MODAL_GEN;
-    modal(`<h3>🏷 Tags erkennen</h3><div class="tg-wait"><span class="spin"></span> Analysiere Bild …
+    modal(`<h3>🏷 Tags erkennen</h3><div class="tg-wait"><span class="ldspin"></span> Analysiere Bild …
       <div class="hint">Läuft lokal auf dem Prozessor. Beim ersten Mal wird der Tagger geladen (~400 MB).</div></div>`);
     const th = this.th();
     let img, r;

@@ -1510,9 +1510,9 @@ const BR = {
     const req = this.req = (this.req || 0) + 1; // nur die zuletzt angeforderte Ansicht zählt
     this.busy = true; this.loaded = true;
     this.selPaint();  // Auswahl-Leiste gehört nur zu „Installiert“
-    if (reset) { this.cursor = null; this.items = []; $('#br-grid').innerHTML = '<div class="br-loading"><span class="spin"></span> Suche auf Civitai …</div>'; }
+    if (reset) { this.cursor = null; this.items = []; $('#br-grid').innerHTML = '<div class="br-loading"><span class="ldspin"></span> Suche auf Civitai …</div>'; }
     const more = $('#br-more');
-    if (!reset) { more.disabled = true; more.classList.add('loading'); more.innerHTML = '<span class="spin"></span> Lade weitere …'; }
+    if (!reset) { more.disabled = true; more.classList.add('loading'); more.innerHTML = '<span class="ldspin"></span> Lade weitere …'; }
     $('#br-info').textContent = 'Lade …';
     try {
       if (this.src === 'local') return await (this.video ? this.localVideo() : this.local());

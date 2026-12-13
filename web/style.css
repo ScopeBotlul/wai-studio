@@ -840,7 +840,7 @@ select.cat-sel { padding: 4px 26px 4px 10px; font-size: 12px; border-radius: 9px
 
 /* Bild-Tagger */
 .tg-wait { display: flex; flex-direction: column; gap: 8px; padding: 24px 4px; }
-.tg-wait .spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: ringrot .8s linear infinite; }
+.tg-wait .ldspin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: ringrot .8s linear infinite; }
 .tgr { display: grid; grid-template-columns: minmax(180px, 280px) 1fr; gap: 16px; align-items: start; }
 .tg-img img { width: 100%; border-radius: 10px; display: block; background: var(--panel2); }
 .tg-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -876,7 +876,7 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
   justify-content: center; font-weight: 700; color: var(--on-accent, #fff); background: var(--accent); border: 2px solid var(--accent); z-index: 3; }
 
 /* Ladekreis: „Mehr laden“ und neue Suche im LoRA-Browser */
-.spin { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: ringrot .8s linear infinite; vertical-align: -2px; }
+.ldspin { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: ringrot .8s linear infinite; vertical-align: -2px; }
 #br-more.loading { display: inline-flex; align-items: center; gap: 8px; opacity: .85; cursor: progress; }
 .br-loading { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 40px 0; color: var(--muted); }
-.br-loading .spin { width: 22px; height: 22px; border-width: 3px; }
+.br-loading .ldspin { width: 22px; height: 22px; border-width: 3px; }
