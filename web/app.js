@@ -9,6 +9,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmtNum = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n ?? 0);
 
 async function api(path, opts = {}) {
+  // Etwas an LoRAs geändert (löschen, Aktivierung, Familie, Vorschau, Import, Download …) → gemerkte Liste verwerfen
+  if (opts.method && opts.method !== 'GET' && /^\/api\/(loras|import|models|downloads|civitai\/download)/.test(path)) LORAS.clear();
   const r = await fetch(path, opts);
   let data = null;
   try { data = await r.json(); } catch { /* leer */ }
@@ -764,9 +766,42 @@ const loraCat = {
   ok(l, v = this.get()) { const k = this.def(v)[3]; return !k || (l.activation?.kind || 'sonstiges') === k; },
 };
 
+/* Installierte LoRAs (auch fremde Bauarten). Bei vielen LoRAs dauert das Laden spürbar – daher wird die zuletzt
+   geladene Liste sofort gezeigt und im Hintergrund die frische geholt; nur wenn sie sich unterscheidet, wird neu
+   gezeichnet. Nach Änderungen über api() ist die gemerkte Liste verworfen, dann wird direkt frisch geladen. */
+const LORAS = {
+  data: null, text: null, p: null, gen: 0,
+  clear() { this.data = this.text = null; this.gen++; },
+  usable: l => ['SDXL', 'unbekannt'].includes(l.arch),
+  /* lädt frisch; Ergebnis: true, wenn sich etwas geändert hat */
+  fetch() {
+    if (this.p) return this.p;
+    const gen = this.gen;
+    return this.p = (async () => {
+      try {
+        const r = await fetch('/api/loras?all=true');
+        if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail || 'HTTP ' + r.status);
+        const t = await r.text();
+        if (gen !== this.gen) return true;  // inzwischen geändert – diese Antwort ist evtl. schon veraltet
+        const changed = t !== this.text;
+        if (changed) { this.text = t; this.data = JSON.parse(t); }
+        return changed;
+      } finally { this.p = null; }
+    })();
+  },
+  /* { list, cached } – cached: aus dem Speicher, frische Liste kommt per refresh() */
+  async get() {
+    if (this.data) return { list: this.data, cached: true };
+    await this.fetch();
+    if (!this.data) await this.fetch();  // Änderung während des Ladens → noch einmal
+    return { list: this.data || [], cached: false };
+  },
+};
+
 async function openLoraPicker(onPick) {
-  let list = [];
-  try { list = await api('/api/loras'); } catch (e) { return toast(e.message, 'err'); }
+  let list = [], got;
+  try { got = await LORAS.get(); } catch (e) { return toast(e.message, 'err'); }
+  list = got.list.filter(LORAS.usable);
   const body = modal(`<h3>LoRA aus Sammlung wählen</h3>
     <div class="row"><input id="lp-filter" placeholder="Suchen: Name, Trigger, Aussehen (z. B. fox ears), Outfit, Stil …" style="flex:1" data-noac>
     <select id="lp-cat" class="cat-sel" title="Nach Art der LoRA filtern">${loraCat.options()}</select>
@@ -804,6 +839,10 @@ async function openLoraPicker(onPick) {
   $('#lp-browse', body).onclick = () => { closeModal(); showTab('browser'); };
   $('#lp-file', body).onclick = () => { closeModal(); ModelDrop.pick(); };  // installiert und fügt die LoRA gleich ein
   draw();
+  const grid = $('#lp-grid');
+  if (got.cached) LORAS.fetch().then(changed => {
+    if (changed && LORAS.data && grid.isConnected) { list = LORAS.data.filter(LORAS.usable); draw(); }
+  }).catch(() => { /* gemerkte Liste bleibt */ });
 }
 
 function collectParams(id) {
@@ -1775,13 +1814,16 @@ const BR = {
     this.local();
   },
   /* „Installiert“ neu zeichnen – im Video-Modus die Video-LoRAs (alle Aufrufer landen hier). */
-  async local() {
+  async local(revalidate = true) {
     if (this.video) return this.localVideo();
     const req = this.req;
     try {
       // auch fremde Bauarten (SD 1.5, Flux …) und defekte Dateien holen – sie erscheinen nur unter „Unpassend“
-      const every = await api('/api/loras?all=true');
-      const usable = l => ['SDXL', 'unbekannt'].includes(l.arch);
+      const got = await LORAS.get(), every = got.list;
+      if (got.cached && revalidate) LORAS.fetch().then(changed => {
+        if (changed && this.src === 'local' && !this.video && req === this.req) this.local(false);
+      }).catch(() => { /* gemerkte Liste bleibt */ });
+      const usable = LORAS.usable;
       const list = every.filter(usable), foreign = every.filter(l => !usable(l)).map(l => ({ ...l, foreign: true }));
       const pool = [...list, ...foreign];
       const unfit = [...foreign, ...list.filter(l => ['pony', 'sdxl'].includes(l.compat || l.family))];
@@ -1976,6 +2018,7 @@ const DL = {
     });
   },
   loraDone(d) {
+    LORAS.clear();  // neue LoRA → beim nächsten Öffnen frische Liste
     $$('#br-grid .ring-host[data-files]').forEach(h => {
       if (JSON.parse(h.dataset.files).includes(d.name) && !$('.tagb.r', h)) h.insertAdjacentHTML('beforeend', '<span class="tagb r">✓ installiert</span>');
     });

@@ -210,6 +210,7 @@ const ModelDrop = {
       try {
         const res = await fetch('/api/import/model?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
         r = await res.json().catch(() => ({}));
+        if (typeof LORAS !== 'undefined') LORAS.clear();  // neue Datei → gemerkte LoRA-Liste neu laden
         if (!res.ok) throw new Error(r.detail || res.statusText);
       } catch (e) { toast(e.message, 'err'); continue; }
       await this.done(r);

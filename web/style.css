@@ -135,6 +135,9 @@ details[open] > summary { margin-bottom: 10px; }
 .word { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 2px 7px; font-size: 12px; cursor: pointer; }
 .picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; max-height: 60vh; overflow: auto; }
 .picker-grid .lcard .thumb { aspect-ratio: 1; }
+/* Bei Hunderten LoRAs: Karten außerhalb des sichtbaren Bereichs nicht layouten/zeichnen */
+#br-grid .lcard[data-n] { content-visibility: auto; contain-intrinsic-size: auto 220px auto 440px; }
+.picker-grid .lcard { content-visibility: auto; contain-intrinsic-size: auto 150px auto 220px; }
 
 /* Galerie */
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }

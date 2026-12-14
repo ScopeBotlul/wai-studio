@@ -1,9 +1,7 @@
 {
-  "version": "1.5.55",
+  "version": "1.5.56",
   "name": "WAI Studio",
   "changes": [
-    "Neu: Nur noch eine Startdatei – start.bat richtet WAI Studio beim ersten Start selbst ein (bietet bei Bedarf auch die Installation von Python 3.12 an). install.bat und start_mit_konsole.bat entfallen (Fehlersuche: start.bat konsole, Reparieren: start.bat install)",
-    "Neu: WAI Studio.exe – startet das Programm mit Doppelklick, ohne Konsolenfenster",
-    "Neu: Mac-Modus (Apple-Chip M1–M4) mit start.command: Bilder, Comic, LoRA-Browser, Galerie und Tagger laufen auf dem Apple-Chip; Bild → Video und LoRA-Training brauchen weiter eine NVIDIA-Karte und sind auf dem Mac abgeschaltet"
+    "Schneller bei vielen LoRAs: „LoRA hinzufügen“ und LoRA-Browser → Installiert öffnen beim zweiten Mal sofort (gemerkte Liste, Aktualisierung im Hintergrund), Vorschaubilder in Kartengröße und vom Browser gespeichert, LoRA-Liste wird schon beim Programmstart vorbereitet"
   ]
 }

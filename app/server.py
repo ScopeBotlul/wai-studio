@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -454,8 +455,44 @@ def local_loras(all: bool = False):
                     "baseModel": meta.get("baseModel") or l["arch"], "activation": meta.get("activation"),
                     "update": upd, "preview_generated": bool(meta.get("preview_generated")),
                     "family": models.lora_family(p, meta.get("baseModel"), f"{meta.get('modelName', '')} {meta.get('versionName', '')}"), "compat": meta.get("compat"),
-                    "preview": (f"/lora-preview/{quote(l['name'])}?v={int(prev.stat().st_mtime)}" if prev else None)})
+                    "preview": (f"/lora-preview/{quote(l['name'])}?v={int(prev.stat().st_mtime)}&w={_THUMB_W}" if prev else None)})
     return out
+
+
+_THUMB_W = 320  # Kartenbreite (~180–230 px) bei bis zu doppelter Bildschirmskalierung
+
+
+def _lora_thumb(prev: Path, w: int) -> Path:
+    """Verkleinerte Vorschau für die Karten (statt ~100 KB je Bild nur ~20 KB), einmal erzeugt und dann gespeichert."""
+    from PIL import Image
+    st = prev.stat()
+    key = hashlib.sha1(f"{prev.resolve()}|{st.st_mtime_ns}|{st.st_size}|{w}".encode("utf-8")).hexdigest()[:20]
+    dst = lora_info.META_CACHE / "thumbs" / f"{key}.jpg"
+    if dst.exists():
+        return dst
+    with Image.open(prev) as im:
+        if im.width <= w * 1.15:
+            return prev  # schon klein genug
+        im = im.convert("RGB")
+        im.thumbnail((w, w * 3))
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_suffix(".tmp")
+        im.save(tmp, "JPEG", quality=80)
+        tmp.replace(dst)
+    return dst
+
+
+def _warm_loras():
+    """Beim Start einmal die LoRA-Liste aufbauen: liest Kopfdaten und Infos von der Platte – der erste Aufruf von
+    „LoRA hinzufügen“ bzw. „Installiert“ dauert sonst bei vielen LoRAs ein paar Sekunden."""
+    time.sleep(3)
+    try:
+        local_loras(all=True)
+    except Exception as e:  # noqa: BLE001
+        print("LoRA-Liste vorbereiten fehlgeschlagen:", e)
+
+
+threading.Thread(target=_warm_loras, daemon=True).start()
 
 
 # ------------------------------------------------------------------ LoRA-Updates & Vorschau
@@ -568,14 +605,20 @@ def lora_set_preview(body: dict):
 
 
 @app.get("/lora-preview/{name:path}")
-def lora_preview(name: str):
+def lora_preview(name: str, v: str | None = None, w: int = 0):
     p = models.find_lora(name)
     if not p:
         raise HTTPException(404)
     prev = models.lora_preview(p) or lora_info.preview_path(p)
     if not prev.exists():
         raise HTTPException(404)
-    return FileResponse(prev)
+    if w:
+        try:
+            prev = _lora_thumb(prev, max(96, min(w, 1024)))
+        except Exception as e:  # noqa: BLE001 – kaputtes Bild o. Ä.: dann eben das Original
+            print("LoRA-Vorschau verkleinern fehlgeschlagen:", name, e)
+    # Mit Versionsangabe (Änderungszeit) ändert sich die Adresse bei jeder neuen Vorschau → darf der Browser behalten
+    return FileResponse(prev, headers={"Cache-Control": "public, max-age=31536000, immutable"} if v else None)
 
 
 @app.get("/api/loras/activation")
