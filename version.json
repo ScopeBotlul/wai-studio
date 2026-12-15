@@ -1,9 +1,7 @@
 {
-  "version": "1.5.57",
+  "version": "1.5.58",
   "name": "WAI Studio",
   "changes": [
-    "Neu: Bereich „📷 Foto + Charakter“ – Anime-Figur mit WAI erzeugen, automatisch ausschneiden und in ein echtes Foto setzen (verschieben, skalieren, drehen, Schatten, Farbe angleichen, Vordergrund-Pinsel)",
-    "Neu: Szene erkennen – findet Stühle, Sofas, Betten, Personen usw. im Foto; per Klick hinsetzen, danebenstellen oder hinlegen, Haltung und Größe werden automatisch gesetzt",
-    "Neu: ✨ Einpassen – WAI malt nur den Bereich um die Figur neu, das Foto bleibt in voller Auflösung"
+    "Foto + Charakter: Bei „Hier hinsetzen“ malt WAI das Sofa bzw. den Stuhl nicht mehr mit – die Figur sitzt jetzt „auf nichts“ (invisible chair), Möbel kommen in den Negativ-Prompt; das echte Möbelstück aus dem Foto bleibt"
   ]
 }

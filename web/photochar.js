@@ -647,7 +647,6 @@ const PhotoChar = {
     }[o.kind] || [it('🧍 Daneben stellen', 'standing', 'beside')];
     CtxMenu.open(x, y, [{ label: `<b>${esc(name)}</b>`, off: true, act: () => {} }, '-', ...items]);
   },
-  SEAT_TAG: { chair: 'on chair', couch: 'on couch', sofa: 'on couch', bench: 'on bench', bed: 'on bed', toilet: 'on chair' },
   targetFor(o, pose, how) {
     const [x1, , x2, y2] = o.box, W = this.photo.W, name = o.label_de || o.label || 'Objekt';
     const fh = o.figure_h || (o.box[3] - o.box[1]) * (o.kind === 'person' ? 1 : 1.6);
@@ -658,13 +657,16 @@ const PhotoChar = {
       const right = (x1 + x2) / 2 < W / 2, gap = fh * 0.22;
       anchor = { x: Math.max(0, Math.min(W, right ? x2 + gap : x1 - gap)), y: y2 };
     } else if (how === 'front') anchor = { x: (x1 + x2) / 2, y: Math.min(this.photo.H, y2 + fh * 0.04) };
-    const lab = String(o.label || '').toLowerCase();
     let text, label;
-    if (pose === 'sitting') { text = 'sitting, ' + (this.SEAT_TAG[lab] || (o.kind === 'bed' ? 'on bed' : 'on chair')) + ', full body'; label = `sitzend auf ${name}`; }
-    else if (pose === 'lying') { text = 'lying, on bed, full body'; label = `liegend auf ${name}`; }
-    else if (pose === 'ride') { text = 'riding, sitting, full body'; label = `reitend auf ${name}`; }
+    // Das Möbelstück steht schon im Foto – WAI soll es nicht mitmalen (sonst wird es mit ausgeschnitten):
+    // „invisible chair“ = sitzt auf nichts, Möbel/Tiere zusätzlich im Negativ-Prompt
+    const NO_SEAT = 'couch, sofa, chair, bench, stool, bed, furniture, cushion';
+    let neg = '';
+    if (pose === 'sitting') { text = 'sitting, invisible chair, full body'; label = `sitzend auf ${name}`; neg = NO_SEAT; }
+    else if (pose === 'lying') { text = 'lying, on back, full body'; label = `liegend auf ${name}`; neg = NO_SEAT + ', pillow, blanket'; }
+    else if (pose === 'ride') { text = 'sitting, straddling, invisible chair, full body'; label = `reitend auf ${name}`; neg = NO_SEAT + ', horse, bicycle, motorcycle'; }
     else { text = 'standing, full body'; label = how === 'front' ? `stehend vor ${name}` : `stehend neben ${name}`; }
-    return { anchor, figure_h: figH, pose, text, label };
+    return { anchor, figure_h: figH, pose, text, label, neg };
   },
   /* Freier Bodenpunkt (Alt+Klick / „📍 Hier hinstellen“): Größe aus der Perspektive der erkannten Objekte schätzen */
   placeAt(q) {
@@ -703,7 +705,7 @@ const PhotoChar = {
   },
   renderTarget() {
     const box = $('#pcc-pose'); if (!box) return;
-    box.innerHTML = this.target ? `<span class="pc-chip" title="Wird beim Generieren an den Prompt angehängt: ${esc(this.target.text)}">Haltung: ${esc(this.target.label)} <button title="Haltung entfernen">✕</button></span>` : '';
+    box.innerHTML = this.target ? `<span class="pc-chip" title="Wird beim Generieren an den Prompt angehängt: ${esc(this.target.text)}${this.target.neg ? ' · Negativ: ' + esc(this.target.neg) : ''}">Haltung: ${esc(this.target.label)} <button title="Haltung entfernen">✕</button></span>` : '';
     const b = $('button', box); if (b) b.onclick = () => { this.target = null; this.renderTarget(); this.draw(); };
   },
 
@@ -717,6 +719,7 @@ const PhotoChar = {
       const add = extra.split(',').map(s => s.trim()).filter(s => s && !have.has(s.toLowerCase()) && (have.add(s.toLowerCase()), true));
       if (add.length) p.prompt = [p.prompt, add.join(', ')].filter(Boolean).join(', ');
     }
+    if (this.target?.neg) p.negative = [p.negative.replace(/[,\s]+$/, ''), this.target.neg].filter(Boolean).join(', ');
     return p;
   },
 
