@@ -947,3 +947,16 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .ii-notes { margin-top: 10px; }
 .ii-rawe { border-top: 1px solid var(--line); padding: 4px 0; }
 .ii-rawe .params { user-select: text; margin: 4px 0 6px; }
+
+/* Hochskalieren (1.5.64) */
+.up-drop { min-height: 200px; display: grid; place-items: center; cursor: pointer; padding: 8px; }
+.up-drop img, .up-drop video { max-width: 100%; max-height: 46vh; border-radius: 8px; object-fit: contain; display: block; }
+.up-drop .drop-hint { text-align: center; line-height: 1.7; }
+.up-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.up-l { min-width: 58px; color: var(--muted); font-size: 13px; }
+#up-method { margin-bottom: 4px; }
+#up-size, #up-model-hint { margin-top: 8px; }
+#up-strength-wrap { margin-top: 10px; }
+/* Größe ergibt sich aus dem Faktor, Anzahl/Endlos ergeben hier keinen Sinn */
+#up-quickset, #tab-upscale .out-card label:has(#up-loop) { display: none !important; }
+.out-main video { max-width: 100%; max-height: 70vh; border-radius: 8px; display: block; margin: 0 auto; }

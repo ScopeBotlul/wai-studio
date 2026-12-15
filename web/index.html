@@ -26,6 +26,7 @@
 <nav class="sidebar" id="nav">
   <button data-tab="txt2img" class="active"><i>✎</i>Prompt → Bild</button>
   <button data-tab="img2img"><i>⇄</i>Bild → Bild</button>
+  <button data-tab="upscale"><i>⤢</i>Hochskalieren</button>
   <button data-tab="photochar"><i>📷</i>Foto + Charakter</button>
   <button data-tab="video"><i>🎬</i>Bild → Video</button>
   <button data-tab="comic"><i>▦</i>Comic Studio</button>
@@ -64,7 +65,6 @@
             <button data-mode="img2img" class="active">Variation</button>
             <button data-mode="inpaint">Inpainting</button>
             <button data-mode="outpaint">Outpainting</button>
-            <button data-mode="upscale">Hochskalieren</button>
           </div>
           <div class="dropzone" id="i2i-drop">
             <div class="drop-hint">Bild hierher ziehen, einfügen (Strg+V) oder <u>klicken</u></div>
@@ -85,10 +85,6 @@
             <label>Rechts <input type="number" id="op-right" value="0" step="64" min="0"></label>
             <label>Oben <input type="number" id="op-top" value="0" step="64" min="0"></label>
             <label>Unten <input type="number" id="op-bottom" value="256" step="64" min="0"></label>
-          </div>
-          <div class="row wrap hidden" id="i2i-upscale-tools">
-            <label>Faktor <select id="up-factor"><option>1.5</option><option selected>2</option><option>2.5</option></select></label>
-            <span class="hint">Hochskalieren + Details neu generieren (Stärke ~0.3)</span>
           </div>
           <div class="row wrap">
             <button class="btn small" id="i2i-tag" title="Tags im geladenen Bild erkennen und auswählen">🏷 Tags aus Bild</button>
@@ -261,6 +257,7 @@
 
   <!-- ============ LoRA trainieren ============ -->
   <section class="tab" id="tab-imginfo"></section>
+  <section class="tab" id="tab-upscale"></section>
   <section class="tab" id="tab-train"></section>
 
   <!-- ============ Update-Center ============ -->
@@ -296,7 +293,7 @@
           <div class="set-card pad"><h3>NoobAI-XL · Epsilon &amp; V-Pred</h3><div id="upd-noob">Lade …</div></div>
           <div class="set-card pad"><h3>Installierte Checkpoints</h3><div id="upd-local"></div>
             <div class="row"><button class="btn small" id="upd-unload">Modell aus VRAM entladen</button></div></div>
-          <div class="set-card pad"><h3>Hilfsmodelle für „Foto + Charakter“</h3><div id="upd-helpers">Lade …</div></div>
+          <div class="set-card pad"><h3>Hilfsmodelle (Foto + Charakter, Hochskalieren)</h3><div id="upd-helpers">Lade …</div></div>
         </div>
 
         <div class="set-page" data-s="loras">
@@ -467,5 +464,6 @@
 <script src="video.js"></script>
 <script src="photochar.js"></script>
 <script src="imginfo.js"></script>
+<script src="upscale.js"></script>
 </body>
 </html>

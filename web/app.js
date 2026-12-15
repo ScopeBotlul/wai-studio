@@ -993,7 +993,7 @@ function initOutput(id, container, collect) {
 function setBusy(id, busy) {
   OUT[id].busy = busy;
   const go = $('#' + id + '-go'), stop = $('#' + id + '-stop');
-  if (go) { go.disabled = busy; go.classList.toggle('busy', busy); go.firstChild.textContent = busy ? 'Generiert … ' : 'Generieren '; }
+  if (go) { go.disabled = busy; go.classList.toggle('busy', busy); const L = OUT[id].goLabel || 'Generieren'; go.firstChild.textContent = busy ? (L === 'Generieren' ? 'Generiert … ' : 'Läuft … ') : L + ' '; }
   if (stop) stop.disabled = !busy;
 }
 
@@ -1048,7 +1048,7 @@ async function generate(id, again = false, override = null) {
 
 function addResult(id, im, params) {
   // Eingabebild/Maske (je mehrere MB) nicht im Verlauf behalten – „Einstellungen übernehmen“ braucht sie nicht
-  const { init_image, mask, ...keep } = params || {};
+  const { init_image, mask, image, ...keep } = params || {};
   OUT[id].history.unshift({ ...im, params: { ...keep, seed: im.seed } });
   OUT[id].history = OUT[id].history.slice(0, 60);
   renderThumbs(id);
@@ -1056,7 +1056,7 @@ function addResult(id, im, params) {
 function renderThumbs(id) {
   $('#' + id + '-thumbs').innerHTML = OUT[id].history.map((h, i) => {
     const u = h.url.includes('/_unsaved/');
-    return `<span class="othumb ${u ? '' : 'saved'}" title="${u ? 'Nicht gespeichert' : 'In der Galerie gespeichert'}"><img src="${h.url}" data-i="${i}" loading="lazy" class="${OUT[id].sel === h ? 'sel' : ''}"></span>`;
+    return `<span class="othumb ${u ? '' : 'saved'}" title="${u ? 'Nicht gespeichert' : 'In der Galerie gespeichert'}"><img src="${h.kind === 'video' ? (h.thumb || '') : h.url}" data-i="${i}" loading="lazy" class="${OUT[id].sel === h ? 'sel' : ''}"></span>`;
   }).join('');
   $$('#' + id + '-thumbs img').forEach(t => t.onclick = () => showResult(id, OUT[id].history[+t.dataset.i]));
 }
@@ -1086,6 +1086,7 @@ async function saveResult(id, r) {
 function showResult(id, r) {
   if (!r) return;
   OUT[id].sel = r;
+  if (r.kind === 'video' || r.kind === 'anim') return showMediaResult(id, r);
   $('#' + id + '-main').innerHTML = `<img src="${r.url}" title="Klicken für Vollbild">`;
   $('#' + id + '-main img').onclick = () => {  // Vollbild über alle Ergebnisse dieser Sitzung
     const h = OUT[id].history, i = Math.max(0, h.indexOf(r));
@@ -1114,6 +1115,21 @@ function showResult(id, r) {
   $$('#' + id + '-actions button').forEach(b => b.onclick = () => resultAction(id, r, b.dataset.a));
 }
 
+/* Hochskaliertes GIF/WebP/Video: abspielen, speichern, herunterladen */
+function showMediaResult(id, r) {
+  $('#' + id + '-main').innerHTML = r.kind === 'video'
+    ? `<video src="${r.url}" controls autoplay loop muted playsinline></video>` : `<img src="${r.url}">`;
+  $$('#' + id + '-thumbs img').forEach(t => t.classList.toggle('sel', OUT[id].history[+t.dataset.i] === r));
+  $('#' + id + '-msg').textContent = `${r.width}×${r.height}${r.frames ? ` · ${r.frames} Bilder` : ''}`;
+  const unsaved = r.url.includes('/_unsaved/');
+  $('#' + id + '-actions').innerHTML = (unsaved
+    ? '<button class="btn small primary" data-a="save" title="In der Galerie speichern (Strg+S)">💾 Speichern</button>'
+    : '<span class="saved-ok">✓ In der Galerie</span>')
+    + `<a class="btn small" href="${r.url}" download title="Als Datei herunterladen">⬇ Download</a>`;
+  renderThumbs(id);
+  $$('#' + id + '-actions button').forEach(b => b.onclick = () => resultAction(id, r, b.dataset.a));
+}
+
 async function resultAction(id, r, a) {
   if (a === 'save') return saveResult(id, r);
   if (a === 'more') return moreLikeThis(id, r, MORE_SHIFT);
@@ -1123,6 +1139,7 @@ async function resultAction(id, r, a) {
   if (a === 'pcphoto') return PhotoChar.setPhotoFromURL(r.url);
   if (a === 'ref') return RefCrop.open(r.url, id === 'i2i' || id === 'pc' ? id : 't2i');
   if (a === 'video') return toVideo(r.url);
+  if (a === 'upscale') return UPS.fromURL(r.url, r.params);
   await I2I.fromURL(r.url, { i2i: 'img2img', inpaint: 'inpaint', upscale: 'upscale' }[a], r.params);
 }
 
@@ -1130,12 +1147,13 @@ async function resultAction(id, r, a) {
 document.addEventListener('keydown', e => {
   if (e.defaultPrevented || modalOpen() || $('.ask')) return;  // offene Dialoge haben eigene Tasten (z. B. Deutsch → Tags)
   if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
-    const t = activeTab(), id = t === 'txt2img' ? 't2i' : t === 'img2img' ? 'i2i' : t === 'photochar' ? 'pc' : null;
+    const t = activeTab(), id = t === 'txt2img' ? 't2i' : t === 'img2img' ? 'i2i' : t === 'photochar' ? 'pc' : t === 'upscale' ? 'up' : null;
     if (id && OUT[id]?.sel) { e.preventDefault(); saveResult(id, OUT[id].sel); }
   }
   if (e.ctrlKey && e.key === 'Enter') {
     const t = activeTab();
     if (t === 'txt2img') generate('t2i'); else if (t === 'img2img') generate('i2i'); else if (t === 'photochar' && OUT.pc) generate('pc');
+    else if (t === 'upscale' && OUT.up) generate('up');
   }
 });
 
@@ -1180,10 +1198,9 @@ const I2I = {
     $('#i2i-mask-tools').classList.toggle('hidden', m !== 'inpaint');
     $('#i2i-mask').classList.toggle('hidden', m !== 'inpaint');
     $('#i2i-outpaint-tools').classList.toggle('hidden', m !== 'outpaint');
-    $('#i2i-upscale-tools').classList.toggle('hidden', m !== 'upscale');
     // Weichzeichnung gilt nur für Masken (Inpainting / Outpainting)
     $('#i2i-blur')?.closest('.slider')?.classList.toggle('hidden', !['inpaint', 'outpaint'].includes(m));
-    setNum('i2i-strength', { img2img: 0.55, inpaint: 0.75, outpaint: 1, upscale: 0.3 }[m]);
+    setNum('i2i-strength', { img2img: 0.55, inpaint: 0.75, outpaint: 1 }[m]);
   },
   async setImage(dataURL) {
     this.src = dataURL;
@@ -1197,6 +1214,7 @@ const I2I = {
     this.fitSize();
   },
   async fromURL(url, mode, params) {
+    if (mode === 'upscale') return UPS.fromURL(url, params);  // eigener Bereich „Hochskalieren“
     try { await this.setImage(await urlToDataURL(url)); }
     catch (e) { return toast('Bild konnte nicht geladen werden' + (e?.message ? ': ' + e.message : ''), 'err'); }
     if (mode) this.setMode(mode);
@@ -1263,7 +1281,6 @@ const I2I = {
       p.inpaint_only_masked = $('#i2i-onlymasked').checked;
     }
     if (this.mode === 'outpaint') p.outpaint = { left: +$('#op-left').value, right: +$('#op-right').value, top: +$('#op-top').value, bottom: +$('#op-bottom').value };
-    if (this.mode === 'upscale') p.upscale_factor = +$('#up-factor').value;
     return p;
   },
   async tag() {
@@ -3484,6 +3501,7 @@ const STATUS = {
   initOutput('t2i', $('#t2i-output'), () => ({ ...collectParams('t2i'), mode: 'txt2img' }));
   I2I.init(); BR.init(); GAL.init(); UPD.init();
   window.PhotoChar && PhotoChar.init();
+  window.UPS && UPS.init();
   window.TRAIN && TRAIN.init();
   window.Comic && Comic.init();
   STATUS.poll(); setInterval(() => STATUS.poll(), 3000);

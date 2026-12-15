@@ -1002,6 +1002,9 @@ class Engine:
         from . import video
         if p.get("mode") == "video":  # Bild → Video (Wan 2.2) – eigenes Modell, Bild-Modell wird dafür entladen
             return video.run(self, job, p)
+        if p.get("mode") == "esrgan":  # Hochskalieren mit Real-ESRGAN – braucht das Bild-Modell nicht
+            from . import upscaler
+            return upscaler.run_job(self, job, p)
         video.unload()  # Video-Modell (bis ~20 GB RAM) vor dem Bild-Modell freigeben
         self._ensure_model(job, p.get("checkpoint"))
         mode = p.get("mode", "txt2img")
@@ -1073,6 +1076,18 @@ class Engine:
                     width, height = self._fit(init.width * f, init.height * f, MAX_PIXELS_HIRES)
                     job.setdefault("warnings", []).append(f"Hochskalieren auf {width}×{height} begrenzt (Grafikspeicher)")
                     job["message"] = job["warnings"][-1]
+            if mode == "upscale" and p.get("upscaler"):  # erst KI-Hochskalierer (scharf), dann Details neu malen
+                from . import upscaler
+                job["message"] = "KI-Hochskalierer …"
+                with upscaler._lock:
+                    try:
+                        init = upscaler.upscale_image(init, p["upscaler"], (width, height),
+                                                      lambda: job["cancel"]) or init
+                    finally:
+                        upscaler._schedule_release()
+                if job["cancel"]:
+                    return
+                job["message"] = "Details neu malen …"
             init = init.resize((width, height), Image.LANCZOS)
             run = self._derive(StableDiffusionXLImg2ImgPipeline)
             extra.update(image=init, strength=strength)

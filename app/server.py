@@ -995,9 +995,12 @@ def keep_image(body: dict):
     dst = dst_dir / src.name
     n = 1
     while dst.exists():
-        dst = dst_dir / f"{src.stem}_{n}.png"
+        dst = dst_dir / f"{src.stem}_{n}{src.suffix}"
         n += 1
     (shutil.copy2 if to == "comic" else shutil.move)(src, dst)
+    thumb = src.with_suffix(".jpg")  # Vorschaubild eines hochskalierten Videos mitnehmen
+    if src.suffix.lower() == ".mp4" and thumb.exists() and to != "comic":
+        shutil.move(thumb, dst.with_suffix(".jpg"))
     gallery.invalidate()
     return {"url": "/outputs/" + dst.relative_to(OUTPUT_DIR).as_posix(), "saved": to != "comic"}
 
@@ -1035,6 +1038,8 @@ def unload():
     cutout.release()
     scene.release()
     erase.release()
+    from . import upscaler
+    upscaler.release()
     return {"ok": True}
 
 
@@ -1108,6 +1113,13 @@ def cutout_image(body: dict):
     buf = io.BytesIO()
     rgba.save(buf, format="PNG")
     return {"image": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(), "x": x, "y": y, "w": w, "h": h}
+
+
+@app.get("/api/upscale/status")
+def upscale_status():
+    """Hochskalier-Modelle (Real-ESRGAN): vorhanden / Download läuft."""
+    from . import upscaler
+    return upscaler.status()
 
 
 @app.get("/api/cutout/status")

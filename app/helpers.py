@@ -118,7 +118,7 @@ def remove_files(paths: list[Path], folder: Path) -> None:
 
 
 # ------------------------------------------------------------------ Verwaltung (Update-Center)
-IDS = ("cutout", "scene", "erase")
+IDS = ("cutout", "scene", "erase", "upscale")
 
 
 def _module(hid: str):
@@ -128,6 +128,8 @@ def _module(hid: str):
         from . import scene as m
     elif hid == "erase":
         from . import erase as m
+    elif hid == "upscale":
+        from . import upscaler as m
     else:
         raise KeyError(hid)
     return m

@@ -1,10 +1,11 @@
 {
-  "version": "1.5.63",
+  "version": "1.5.64",
   "name": "WAI Studio",
   "changes": [
-    "Neu: Tab „ℹ Bild-Info“ – Bild ablegen oder einfügen und alles sehen, was darin steckt (Prompt, Negativ-Prompt, Modell, LoRAs, Sampler, Seed, Größe, Datei-Infos, alle Rohdaten); mit Knöpfen zum Übernehmen in Prompt → Bild, Bild → Bild, Tagger und Video",
-    "Bild-Info und Import lesen jetzt auch ComfyUI- und NovelAI-Bilder sowie JPEG/WebP aus A1111/Forge (Parameter im EXIF)",
-    "Galerie: Rechtsklick → „ℹ Bild-Info“",
-    "Prompt → Bild: Bild ablegen robuster – Dateien ohne Dateityp-Angabe werden an der Endung erkannt"
+    "Neu: eigener Bereich „⤢ Hochskalieren“ (vorher ein Modus in Bild → Bild) – alle „Hochskalieren“-Knöpfe führen jetzt dorthin",
+    "Neu: KI-Upscaler (Real-ESRGAN, Anime- und Foto-Modell) – deutlich schärfer als bisher, ×1 (nur verbessern) bis ×4, braucht das Bild-Modell nicht",
+    "Neu: GIFs, animierte WebPs und Videos hochskalieren bzw. verbessern – Bild für Bild, mit gleichen Bildzeiten, Schleife und Transparenz; Ausgabe als GIF, WebP oder MP4",
+    "„KI + Details (WAI)“: erst KI-Upscaler, dann malt WAI feine Details neu – schärferer Ausgangspunkt als vorher",
+    "Hochskalier-Modelle lassen sich im Update-Center → Modelle vorab laden oder löschen"
   ]
 }
