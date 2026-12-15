@@ -326,6 +326,26 @@ def _regional_lora_hooks(unet, ctl: RegionCtl, pairs: list[tuple[str, int]]) -> 
     return handles
 
 
+# ---------------------------------------------------------------- Modelldateien lesen
+def _safetensors_pread():
+    """safetensors-Dateien normal lesen statt in den Speicher einzublenden (mmap).
+
+    Beim Einblenden einer 7-GB-Modelldatei reserviert Windows Speicher für eine private Kopie. Ist der
+    Arbeitsspeicher samt Auslagerungsdatei knapp, stürzte der Server dabei ohne Meldung ab („access violation“
+    in load_file). Beim normalen Lesen gibt es stattdessen einen lesbaren Speicherfehler – und es ist nicht
+    langsamer. Gilt für alles, was über safetensors.torch.load_file lädt (Modell, LoRAs). Braucht safetensors ≥ 0.8."""
+    import inspect
+    import safetensors.torch as st
+    orig = st.load_file
+    if getattr(orig, "_wai_pread", False) or "backend" not in inspect.signature(orig).parameters:
+        return
+
+    def load_file(filename, device="cpu", backend=None, **kw):
+        return orig(filename, device=device, backend=backend or "pread", **kw)
+    load_file._wai_pread = True
+    st.load_file = load_file
+
+
 # ---------------------------------------------------------------- Foto + Charakter
 PHOTOCHAR_TARGET = 1024 * 1024  # Ausschnitt wird für die Generierung auf etwa diese Fläche skaliert
 
@@ -563,6 +583,7 @@ class Engine:
         gpu.empty_cache()
 
     def _ensure_model(self, job: dict, wanted: str | None):
+        _safetensors_pread()
         cfg = load_config()
         name = wanted or cfg.get("checkpoint")
         if not name:
