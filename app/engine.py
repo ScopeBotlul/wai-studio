@@ -991,6 +991,9 @@ class Engine:
         video.unload()  # Video-Modell (bis ~20 GB RAM) vor dem Bild-Modell freigeben
         self._ensure_model(job, p.get("checkpoint"))
         mode = p.get("mode", "txt2img")
+        if mode == "load":  # nur Modell laden (Rechtsklick auf die Modell-Anzeige oben)
+            job["message"] = "Modell geladen"
+            return
         if mode == "train":
             from . import trainer
             return trainer.run(self, job, p)

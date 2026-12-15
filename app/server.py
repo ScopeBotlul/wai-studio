@@ -1014,6 +1014,19 @@ def cancel_all():
     return {"ok": True}
 
 
+@app.post("/api/model/load")
+def model_load():
+    """Aktives Modell schon jetzt in den Grafikspeicher laden (über die Warteschlange – nie parallel zu einem Auftrag)."""
+    return {"job_id": ENGINE.submit({"mode": "load", "batch": 1})}
+
+
+@app.post("/api/model/unload")
+def model_unload():
+    """Nur das Bild-Modell entladen (Grafikspeicher frei) – wartet, bis laufende Aufträge fertig sind."""
+    ENGINE.unload()
+    return {"ok": True}
+
+
 @app.post("/api/unload")
 def unload():
     ENGINE.unload()

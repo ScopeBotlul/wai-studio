@@ -1,7 +1,8 @@
 {
-  "version": "1.5.60",
+  "version": "1.5.61",
   "name": "WAI Studio",
   "changes": [
-    "Behoben: Absturz beim Laden des Modells („access violation“), wenn Arbeitsspeicher und Auslagerungsdatei knapp waren – Modelldateien werden jetzt normal gelesen statt eingeblendet; bei zu wenig Speicher kommt eine Meldung statt eines Absturzes"
+    "Neu: Rechtsklick auf die Modell-Anzeige oben – Modell laden oder entladen (Grafikspeicher freigeben)",
+    "Foto + Charakter: „Durch Charakter ersetzen“ übernimmt die Pose jetzt deutlich zuverlässiger (Pose-Stärke 1,0, kein „standing“ im Prompt, das die Haltung überstimmt)"
   ]
 }

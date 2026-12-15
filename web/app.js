@@ -3400,10 +3400,36 @@ const MODELS = {
 
 // ============================================================ Status
 const STATUS = {
+  eng: null,
+  /* Rechtsklick auf die Modell-Anzeige oben: Modell laden bzw. entladen */
+  modelMenu(ev) {
+    const e = this.eng || {}, name = MODELS.current || 'Modell';
+    const loadedName = e.loaded ? String(e.checkpoint || '').split(/[\\/]/).pop().replace('.safetensors', '') : '';
+    const busy = e.state && e.state !== 'bereit';
+    CtxMenu.open(ev.clientX, ev.clientY, [
+      { label: e.loaded && loadedName === MODELS.current ? `✓ ${esc(name)} ist geladen` : `⬆ ${esc(name)} laden`,
+        off: e.loaded && loadedName === MODELS.current, act: () => this.loadModel() },
+      { label: '⬇ Entladen (Grafikspeicher freigeben)', off: !e.loaded, act: () => this.unloadModel() },
+      ...(busy ? [{ label: `<span class="hint">Läuft gerade: ${esc(e.state)} – wird danach ausgeführt</span>`, off: true, act: () => {} }] : []),
+    ]);
+  },
+  async loadModel() {
+    let jobId;
+    try { jobId = (await post('/api/model/load', {})).job_id; } catch (e) { return toast(e.message, 'err'); }
+    toast('Modell wird geladen …');
+    const j = await pollJob(jobId);
+    if (j.status === 'fehler') toast(j.error, 'err'); else if (j.status === 'fertig') toast('Modell geladen', 'ok');
+    this.poll();
+  },
+  async unloadModel() {
+    try { await post('/api/model/unload', {}); } catch (e) { return toast(e.message, 'err'); }
+    toast('Modell wird entladen – Grafikspeicher wird frei');
+    setTimeout(() => this.poll(), 1200);
+  },
   async poll() {
     try {
       const s = await api('/api/status');
-      const e = s.engine;
+      const e = this.eng = s.engine;
       // Ein Element statt Auswahl + Chip: Punkt zeigt, ob das gewählte Modell geladen ist
       const m = $('#st-model'), box = $('#model-box');
       const loadedName = e.loaded ? e.checkpoint.split(/[\\/]/).pop().replace('.safetensors', '') : '';
@@ -3460,6 +3486,7 @@ const STATUS = {
   window.TRAIN && TRAIN.init();
   window.Comic && Comic.init();
   STATUS.poll(); setInterval(() => STATUS.poll(), 3000);
+  $('#model-box').addEventListener('contextmenu', ev => { ev.preventDefault(); STATUS.modelMenu(ev); });
   $('#st-ram').onclick = () => STATUS.memDialog();
   DL.poll();
   UPD.checkLoras(false);

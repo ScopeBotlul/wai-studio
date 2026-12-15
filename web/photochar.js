@@ -887,7 +887,10 @@ const PhotoChar = {
     const pose = this.personPose(o);
     if (!await this.eraseObject(o)) return;
     const [x1, y1, x2, y2] = o.box, bw = x2 - x1, bh = y2 - y1;
-    const { text, neg } = this.poseSpec(pose);
+    let { text, neg } = this.poseSpec(pose);
+    // Mit übernommener Pose bestimmt das Pose-Bild die Haltung – „standing“ im Prompt würde z. B. einen Schritt
+    // nach vorn wieder zu geradem Stehen machen
+    if (o.keypoints && pose === 'standing') text = 'full body';
     const t = { anchor: { x: (x1 + x2) / 2, y: y2 }, figure_h: pose === 'lying' ? Math.max(bw, bh) : bh, pose, text, neg,
       foot: true, label: o.keypoints ? 'wie die Person (Pose übernommen)' : 'wie die Person' };
     if (o.keypoints) t.cnTok = this.setPoseCN(o);
@@ -917,7 +920,8 @@ const PhotoChar = {
     const ct = $('#pc-cn-type');
     ct.value = Object.keys(OPTIONS.controlnets || {}).find(k => /pose/i.test(k)) || 'openpose';
     $('#pc-cn-pre').value = 'none';
-    if (num('pc-cn-scale') < .6) setNum('pc-cn-scale', .8);
+    // Das Pose-Modell (xinsir) folgt erst bei ~1,0 zuverlässig; bei 0,7 setzt sich der Prompt oft durch
+    setNum('pc-cn-scale', 1); setNum('pc-cn-start', 0); setNum('pc-cn-end', 1);
     const det = ct.closest('details'); if (det) det.open = true;
     renderCN('pc'); updateSums('pc');
     return tok;
