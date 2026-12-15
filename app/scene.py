@@ -3,16 +3,29 @@ schlägt Ankerpunkt und Figurgröße für das automatische Platzieren vor."""
 from __future__ import annotations
 
 import gc
+import shutil
 import threading
+from pathlib import Path
 
 from PIL import Image
 
 from .config import MODELS_DIR
+from .helpers import Fetcher, fetch_url, remove_files
 
 SCENE_DIR = MODELS_DIR / "scene"
-MODEL = "yolov8n.pt"  # COCO, ca. 6 MB
+SEG_MODEL = "yolov8n-seg.pt"  # COCO mit Umrissen (Instanz-Masken), ca. 7 MB – ersetzt das frühere yolov8n.pt
+POSE_MODEL = "yolov8n-pose.pt"  # 17 Körperpunkte pro Person (COCO-Reihenfolge), ca. 7 MB
+OLD_MODEL = "yolov8n.pt"  # frühere reine Erkennung – wird nicht mehr gebraucht, beim Löschen mit entfernt
+RELEASE_URLS = ("https://github.com/ultralytics/assets/releases/download/v8.4.0/{}",
+                "https://github.com/ultralytics/assets/releases/download/v8.2.0/{}")
 CONF = 0.3
+POSE_IOU = 0.3  # ab dieser Überlappung gehört eine Pose zur erkannten Person
+MAX_POLY = 200  # höchstens so viele Punkte pro Umriss
 IDLE_RELEASE = 120  # s ohne Nutzung → Modell aus dem Speicher
+
+INFO = {"id": "scene", "name": "Szene-Erkennung", "size_mb": 14,
+        "desc": "Erkennt Stühle, Sofas, Personen usw. mit Umriss und Körperhaltung (YOLO), "
+                "für das automatische Platzieren in „Foto + Charakter“."}
 
 # COCO-Klasse -> (deutsche Bezeichnung, Art)
 CLASSES = {
@@ -24,35 +37,63 @@ CLASSES = {
     "umbrella": ("Schirm", "object"),
 }
 
-_model = None
+_model = None  # Segmentierung
+_pose = None
 _lock = threading.Lock()
 _timer: threading.Timer | None = None
+FETCH = Fetcher(SCENE_DIR)
+
+
+def installed() -> bool:
+    return all((SCENE_DIR / n).exists() for n in (SEG_MODEL, POSE_MODEL))
+
+
+def ensure_files(fetcher: Fetcher = FETCH) -> None:
+    for name in (SEG_MODEL, POSE_MODEL):
+        path = SCENE_DIR / name
+        if path.exists():
+            continue
+        try:
+            fetch_url([u.format(name) for u in RELEASE_URLS], path, fetcher)
+        except Exception as e:
+            try:  # Ersatz: Ultralytics sucht die Datei selbst in seinen Releases
+                from ultralytics.utils.downloads import attempt_download_asset
+                got = Path(attempt_download_asset(str(path)))
+                if got.exists() and got != path:
+                    shutil.copyfile(got, path)
+            except Exception:
+                pass
+            if not path.exists():
+                raise RuntimeError(f"Erkennungsmodell ({name}, ca. 7 MB) konnte nicht geladen werden: {e}") from e
+
+
+def delete_files() -> None:
+    remove_files([SCENE_DIR / n for n in (SEG_MODEL, POSE_MODEL, OLD_MODEL)], SCENE_DIR)
+
+
+def _yolo():
+    try:
+        from ultralytics import YOLO
+    except ImportError as e:
+        raise RuntimeError("Die Szenen-Analyse braucht das Paket 'ultralytics' – bitte die Start-Datei mit „install“ "
+                           "starten (Windows: start.bat install) oder 'pip install ultralytics' in der .venv.") from e
+    return YOLO
 
 
 def _load():
     global _model
     if _model is not None:
         return
-    try:
-        from ultralytics import YOLO
-    except ImportError as e:
-        raise RuntimeError("Die Szenen-Analyse braucht das Paket 'ultralytics' – bitte die Start-Datei mit „install“ "
-                           "starten (Windows: start.bat install) oder 'pip install ultralytics' in der .venv.") from e
-    path = SCENE_DIR / MODEL
-    if not path.exists():
-        SCENE_DIR.mkdir(parents=True, exist_ok=True)
-        try:
-            from huggingface_hub import hf_hub_download
-            hf_hub_download("Ultralytics/YOLOv8", MODEL, local_dir=str(SCENE_DIR))
-        except Exception:
-            try:  # Ersatz: offizielle Release-Dateien von Ultralytics (GitHub)
-                from ultralytics.utils.downloads import attempt_download_asset
-                attempt_download_asset(str(path))
-            except Exception as e:
-                raise RuntimeError(f"Erkennungsmodell ({MODEL}, ca. 6 MB) konnte nicht geladen werden: {e}") from e
-        if not path.exists():
-            raise RuntimeError(f"Erkennungsmodell ({MODEL}) konnte nicht geladen werden.")
-    _model = YOLO(str(path))
+    YOLO = _yolo()
+    if not installed():
+        FETCH.run(ensure_files)
+    _model = YOLO(str(SCENE_DIR / SEG_MODEL))
+
+
+def _load_pose():
+    global _pose
+    if _pose is None:
+        _pose = _yolo()(str(SCENE_DIR / POSE_MODEL))
 
 
 def _clamp(v, lo, hi):
@@ -110,26 +151,84 @@ def suggest(label: str, box: tuple[float, float, float, float], W: int, H: int) 
     return out
 
 
+def _simplify(pts, max_points: int = MAX_POLY):
+    """Umriss auf höchstens max_points Punkte vereinfachen (Douglas-Peucker, notfalls ausdünnen)."""
+    import numpy as np
+    pts = np.asarray(pts, dtype=np.float32).reshape(-1, 2)
+    if len(pts) < 3:
+        return None
+    if len(pts) > max_points:
+        try:
+            import cv2
+            c = pts.reshape(-1, 1, 2)
+            eps = 0.5
+            while len(pts) > max_points and eps < 1e4:
+                pts = cv2.approxPolyDP(c, eps, True).reshape(-1, 2)
+                eps *= 1.5
+        except ImportError:
+            pass
+        if len(pts) > max_points:
+            pts = pts[np.linspace(0, len(pts) - 1, max_points).astype(int)]
+    return [[round(float(x), 1), round(float(y), 1)] for x, y in pts]
+
+
+def _iou(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
 def analyze(img: Image.Image) -> dict:
     img = img.convert("RGB")
     W, H = img.size
+    objects, boxes = [], []
     with _lock:
         _load()
         try:
             res = _model.predict(img, conf=CONF, device="cpu", verbose=False)
+            if res:
+                r = res[0]
+                names = r.names
+                try:
+                    polys = r.masks.xy if r.masks is not None else None
+                except Exception:
+                    polys = None
+                for i, (b, c, k) in enumerate(zip(r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy(),
+                                                  r.boxes.cls.cpu().numpy())):
+                    label = names[int(k)]
+                    if label not in CLASSES:
+                        continue
+                    box = tuple(float(v) for v in b)
+                    poly = _simplify(polys[i]) if polys is not None and i < len(polys) else None
+                    o = {"label": label, "label_de": CLASSES[label][0], "conf": round(float(c), 3),
+                         "box": [round(v) for v in box], **suggest(label, box, W, H), "polygon": poly}
+                    if label == "person":
+                        o["keypoints"] = None
+                    objects.append(o)
+                    boxes.append(box)
+            persons = [i for i, o in enumerate(objects) if o["label"] == "person"]
+            if persons:  # Körperhaltung nur, wenn Personen im Bild sind
+                _load_pose()
+                pres = _pose.predict(img, conf=CONF, device="cpu", verbose=False)
+                if pres and pres[0].keypoints is not None and len(pres[0].boxes):
+                    pboxes = pres[0].boxes.xyxy.cpu().numpy()
+                    kps = pres[0].keypoints.data.cpu().numpy()  # (N, 17, 3): x, y, Sicherheit
+                    pairs = sorted(((_iou(boxes[i], pb), i, j) for i in persons for j, pb in enumerate(pboxes)),
+                                   reverse=True)
+                    used_o, used_p = set(), set()
+                    for iou, i, j in pairs:  # jede Pose höchstens einer Person zuordnen, beste Überlappung zuerst
+                        if iou < POSE_IOU:
+                            break
+                        if i in used_o or j in used_p:
+                            continue
+                        used_o.add(i)
+                        used_p.add(j)
+                        objects[i]["keypoints"] = [[round(float(x), 1), round(float(y), 1), round(float(p), 3)]
+                                                   for x, y, p in kps[j]]
         finally:
             _schedule_release()
-    objects = []
-    if res:
-        r = res[0]
-        names = r.names
-        for b, c, k in zip(r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy(), r.boxes.cls.cpu().numpy()):
-            label = names[int(k)]
-            if label not in CLASSES:
-                continue
-            box = tuple(float(v) for v in b)
-            objects.append({"label": label, "label_de": CLASSES[label][0], "conf": round(float(c), 3),
-                            "box": [round(v) for v in box], **suggest(label, box, W, H)})
     objects.sort(key=lambda o: -o["conf"])
     floors = [o["box"][3] for o in objects if o["kind"] in ("seat", "table", "person")]
     return {"width": W, "height": H, "objects": objects, "floor_y_hint": max(floors) if floors else None}
@@ -145,13 +244,13 @@ def _schedule_release():
 
 
 def release():
-    """Modell freigeben (wird bei der nächsten Analyse neu geladen)."""
-    global _model, _timer
+    """Modelle freigeben (werden bei der nächsten Analyse neu geladen)."""
+    global _model, _pose, _timer
     with _lock:
         if _timer:
             _timer.cancel()
             _timer = None
-        if _model is None:
+        if _model is None and _pose is None:
             return
-        _model = None
+        _model = _pose = None
     gc.collect()

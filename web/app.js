@@ -2936,7 +2936,7 @@ const UPD = {
   async checkApp() {
     try { const r = await api('/api/updates/app'); this.flags.app = !!r.update_available; this.badge(); } catch { /* egal */ }
   },
-  async refresh() { this.checkpoint(); this.local(); this.app(); this.renderLoras(); this.python(); if (typeof VIDUPD !== 'undefined') VIDUPD.render(); },
+  async refresh() { this.checkpoint(); this.local(); this.app(); this.renderLoras(); this.python(); if (typeof VIDUPD !== 'undefined') VIDUPD.render(); if (typeof PCHELP !== 'undefined') PCHELP.render(); },
   /* Python-Version + fehlende/zu alte Pakete (aus requirements.txt) – mit einem Knopf alles reparieren */
   async python() {
     const el = $('#upd-python'); if (!el) return;

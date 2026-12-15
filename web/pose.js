@@ -239,9 +239,10 @@ const PoseEditor = (() => {
     });
   }
 
-  // Ausgabe in ~Halbauflösung, wie es OpenPose-Detektoren liefern; die Engine skaliert auf Bildgröße
-  function poseImage(W, H, people) {
-    const f = 768 / Math.max(W, H), w = Math.round(W * f), h = Math.round(H * f);
+  // Ausgabe in ~Halbauflösung, wie es OpenPose-Detektoren liefern; die Engine skaliert auf Bildgröße.
+  // full = genau W×H (z. B. „Foto + Charakter“: Pose einer Person übernehmen)
+  function poseImage(W, H, people, full = false) {
+    const f = full ? 1 : 768 / Math.max(W, H), w = Math.round(W * f), h = Math.round(H * f);
     const out = document.createElement('canvas'); out.width = w; out.height = h;
     const ctx = out.getContext('2d');
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
@@ -284,6 +285,6 @@ const PoseEditor = (() => {
     toast(`Pose übernommen (${S.people.length} Figur${S.people.length > 1 ? 'en' : ''}) – ControlNet steht auf „Pose“`, 'ok');
   }
 
-  return { open, PRESETS };
+  return { open, PRESETS, poseImage, watch };
 })();
 window.PoseEditor = PoseEditor;

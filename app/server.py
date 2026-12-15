@@ -1017,10 +1017,11 @@ def cancel_all():
 @app.post("/api/unload")
 def unload():
     ENGINE.unload()
-    from . import cutout, scene, tagger
+    from . import cutout, erase, scene, tagger
     tagger.release()
     cutout.release()
     scene.release()
+    erase.release()
     return {"ok": True}
 
 
@@ -1112,6 +1113,75 @@ def scene_analyze(body: dict):
         return scene.analyze(img)
     except Exception as e:
         _err(e, 500)
+
+
+@app.post("/api/erase")
+def erase_objects(body: dict):
+    """Markierte Bereiche entfernen (LaMa): Maske weiß = weg, gleiche Größe wie das Bild → PNG in voller Größe."""
+    import io
+    from PIL import Image
+    from . import erase
+    img = _decode_upload(body.get("image", ""))
+    data = body.get("mask") or ""
+    if not data:
+        raise HTTPException(400, "Keine Maske")
+    raw = data.split(",", 1)[1] if "," in data[:100] else data
+    if len(raw) * 3 // 4 > UPLOAD_MAX_BYTES:
+        raise HTTPException(413, "Maske ist zu groß.")
+    try:  # nicht über decode_image: das würde Transparenz auf Weiß setzen (= alles entfernen)
+        mask = Image.open(io.BytesIO(base64.b64decode(raw)))
+        if mask.size != img.size:
+            raise HTTPException(400, f"Maske ({mask.width}×{mask.height}) und Bild ({img.width}×{img.height}) "
+                                     "müssen gleich groß sein.")
+        mask.load()
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "Die Maske ist kein lesbares Bild.")
+    try:
+        out = erase.erase(img, mask)
+    except ImportError:
+        raise HTTPException(500, "onnxruntime ist nicht installiert (pip install onnxruntime-gpu, auf dem Mac onnxruntime).")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        _err(e, 500)
+    buf = io.BytesIO()
+    out.save(buf, format="PNG")
+    return {"image": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()}
+
+
+@app.get("/api/erase/status")
+def erase_status():
+    """Modell zum Entfernen vorhanden / wird gerade heruntergeladen (erster Aufruf lädt ca. 208 MB)."""
+    from . import erase
+    return erase.status()
+
+
+@app.get("/api/helpers")
+def helpers_list():
+    """Hilfsmodelle (Freistellen, Szene-Erkennung, Objekte entfernen) für das Update-Center."""
+    from . import helpers
+    return helpers.list_all()
+
+
+@app.post("/api/helpers/{hid}/download")
+def helpers_download(hid: str):
+    from . import helpers
+    if hid not in helpers.IDS:
+        raise HTTPException(404, "Unbekanntes Hilfsmodell")
+    return helpers.download(hid)
+
+
+@app.delete("/api/helpers/{hid}")
+def helpers_delete(hid: str):
+    from . import helpers
+    if hid not in helpers.IDS:
+        raise HTTPException(404, "Unbekanntes Hilfsmodell")
+    try:
+        return helpers.delete(hid)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
 
 
 @app.post("/api/images/upload")

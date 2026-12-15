@@ -1,7 +1,10 @@
 {
-  "version": "1.5.58",
+  "version": "1.5.59",
   "name": "WAI Studio",
   "changes": [
-    "Foto + Charakter: Bei „Hier hinsetzen“ malt WAI das Sofa bzw. den Stuhl nicht mehr mit – die Figur sitzt jetzt „auf nichts“ (invisible chair), Möbel kommen in den Negativ-Prompt; das echte Möbelstück aus dem Foto bleibt"
+    "Neu in Foto + Charakter: 🧽 Entfernen – Personen und Objekte per Klick oder Entfernen-Pinsel aus dem Foto löschen, der Hintergrund wird aufgefüllt (↶ Foto zurück macht es rückgängig)",
+    "Neu: 🔁 Durch Charakter ersetzen – Person entfernen, Figur an ihre Stelle setzen und ihre Körperhaltung übernehmen (ControlNet „Pose“)",
+    "Neu: Szene-Erkennung zeigt Umrisse statt Rahmen und erkennt die Haltung von Personen",
+    "Neu: Update-Center → Modelle: Hilfsmodelle für Foto + Charakter vorab herunterladen oder löschen"
   ]
 }

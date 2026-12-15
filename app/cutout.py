@@ -10,6 +10,7 @@ import threading
 from PIL import Image
 
 from .config import MODELS_DIR
+from .helpers import Fetcher, fetch_hf, remove_files
 
 CUTOUT_DIR = MODELS_DIR / "cutout"
 REPO = "skytnt/anime-seg"
@@ -19,47 +20,51 @@ IDLE_RELEASE = 120  # s ohne Nutzung → Modell aus dem Speicher
 ALPHA_FLOOR = 0.05  # darunter gilt ein Pixel als Hintergrund
 BBOX_THRESHOLD = 0.1  # ab hier zählt ein Pixel für den Zuschnitt
 
+INFO = {"id": "cutout", "name": "Anime-Ausschneide-Modell", "size_mb": SIZE_MB,
+        "desc": "Stellt Anime-Figuren frei (Hintergrund entfernen) für „Foto + Charakter“."}
+
 _session = None
 _lock = threading.Lock()
 _timer: threading.Timer | None = None
-_downloading = False
+FETCH = Fetcher(CUTOUT_DIR)
 
 
 def model_path():
     return CUTOUT_DIR / FILE
 
 
+def installed() -> bool:
+    return model_path().exists()
+
+
 def status() -> dict:
     """Ob das Modell schon da ist bzw. gerade geladen wird (für eine Anzeige beim ersten Aufruf)."""
-    mb = 0.0
-    if _downloading:  # huggingface_hub lädt in eine .incomplete-Datei unter local_dir/.cache
-        for f in (CUTOUT_DIR / ".cache").rglob("*.incomplete") if (CUTOUT_DIR / ".cache").exists() else []:
-            try:
-                mb += f.stat().st_size / 1e6
-            except OSError:
-                pass
-    return {"ready": model_path().exists(), "downloading": _downloading, "downloaded_mb": round(mb, 1),
-            "total_mb": SIZE_MB, "loaded": _session is not None}
+    return {"ready": installed(), "downloading": FETCH.active, "downloaded_mb": FETCH.downloaded_mb(),
+            "total_mb": SIZE_MB, "loaded": _session is not None, "error": FETCH.error}
+
+
+def ensure_files(fetcher: Fetcher = FETCH) -> None:
+    if installed():
+        return
+    try:
+        fetch_hf(REPO, FILE, CUTOUT_DIR, fetcher)
+    except Exception as e:
+        raise RuntimeError(f"Freistell-Modell konnte nicht geladen werden ({REPO}/{FILE}, ca. {SIZE_MB} MB): {e}") from e
+
+
+def delete_files() -> None:
+    remove_files([model_path()], CUTOUT_DIR)
 
 
 def _load():
-    global _session, _downloading
+    global _session
     if _session is not None:
         return
     import onnxruntime as ort
-    path = model_path()
-    if not path.exists():
-        from huggingface_hub import hf_hub_download
-        CUTOUT_DIR.mkdir(parents=True, exist_ok=True)
-        _downloading = True
-        try:
-            path = hf_hub_download(REPO, FILE, local_dir=CUTOUT_DIR)
-        except Exception as e:
-            raise RuntimeError(f"Freistell-Modell konnte nicht geladen werden ({REPO}/{FILE}, ca. {SIZE_MB} MB): {e}") from e
-        finally:
-            _downloading = False
+    if not installed():
+        FETCH.run(ensure_files)
     # Nur CPU wie beim Tagger: soll der Grafikkarte keinen Speicher wegnehmen
-    _session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    _session = ort.InferenceSession(str(model_path()), providers=["CPUExecutionProvider"])
 
 
 def _predict(img: Image.Image):

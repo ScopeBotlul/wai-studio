@@ -13,7 +13,11 @@ const PhotoChar = {
   sel: -1,
   fg: null,           // Vordergrund-Maske in Foto-Auflösung (Alpha = vor der Figur)
   fgAny: false,
-  tool: 'move',       // 'move' | 'fg'
+  tool: 'move',       // 'move' | 'fg' | 'rm'
+  rm: null,           // Entfernen-Pinsel: Maske in Foto-Auflösung (weiß = aus dem Foto entfernen)
+  rmAny: false,
+  undo: [],           // frühere Foto-Stände (Daten-URLs) für „↶ Foto zurück“
+  UNDO_MAX: 5,
   erase: false,
   busy: 0,
   objects: [],        // erkannte Objekte der Szene (Foto-Koordinaten)
@@ -45,12 +49,14 @@ const PhotoChar = {
           <button class="btn small" id="pcs-place" title="Danach auf den Boden im Foto klicken: die Figur steht dort (Größe passend zur Perspektive). Auch: Alt+Klick">📍 Hier hinstellen</button>
         </span></h4>
       <div class="row wrap pc-tools">
-        <div class="seg" id="pcs-tool"><button data-t="move" class="active">✥ Bewegen</button><button data-t="fg">🖌 Vordergrund-Pinsel</button></div>
+        <div class="seg" id="pcs-tool"><button data-t="move" class="active">✥ Bewegen</button><button data-t="fg">🖌 Vordergrund-Pinsel</button><button data-t="rm" title="Dinge im Foto übermalen und von der KI entfernen lassen (Hintergrund wird ergänzt)">🧽 Entfernen-Pinsel</button></div>
         <span class="pc-brush hidden" id="pcs-brushtools">
           <label>Pinsel <input type="range" id="pcs-brush" min="4" max="160" value="36"></label>
           <button class="btn small" id="pcs-eraser">Radierer</button>
           <button class="btn small" id="pcs-fgclear">Pinsel leeren</button>
+          <button class="btn small primary hidden" id="pcs-rmgo" title="Die bemalte Fläche aus dem Foto entfernen – die KI ergänzt den Hintergrund">🧽 Bemaltes entfernen</button>
         </span>
+        <button class="btn small" id="pcs-undo" disabled title="Letztes Entfernen rückgängig machen (Foto wie vorher)">↶ Foto zurück</button>
         <span class="hint" id="pcs-scene-msg"></span>
       </div>
       <div class="pc-stage" id="pc-stage">
@@ -59,7 +65,7 @@ const PhotoChar = {
         <div class="pc-busy hidden" id="pcs-busy"><span class="ldspin"></span><div id="pcs-busy-msg"></div></div>
       </div>
       <div class="hint pc-help">Figur ziehen = verschieben · Mausrad / Ecken = Größe · Umschalt+Mausrad / runder Griff = drehen ·
-        Objekt-Rahmen anklicken = Figur dort platzieren · Alt+Klick = hier hinstellen · Entf = Figur entfernen</div>
+        Objekt-Rahmen anklicken = Figur dort platzieren, entfernen oder durch die Figur ersetzen · Alt+Klick = hier hinstellen · Entf = Figur entfernen</div>
       <div class="pc-layers" id="pcs-layers"></div>
       <div class="pc-layer-tools hidden" id="pcs-ltools">
         <div class="row wrap">
@@ -122,7 +128,13 @@ const PhotoChar = {
   bindTools() {
     $$('#pcs-tool button').forEach(b => b.onclick = () => this.setTool(b.dataset.t));
     $('#pcs-eraser').onclick = () => { this.erase = !this.erase; $('#pcs-eraser').classList.toggle('primary', this.erase); };
-    $('#pcs-fgclear').onclick = () => { if (this.fg) this.fg.getContext('2d').clearRect(0, 0, this.fg.width, this.fg.height); this.fgAny = false; this.draw(); };
+    $('#pcs-fgclear').onclick = () => {  // leert den Pinsel des aktiven Werkzeugs
+      if (this.tool === 'rm') this.clearRm();
+      else { if (this.fg) this.fg.getContext('2d').clearRect(0, 0, this.fg.width, this.fg.height); this.fgAny = false; }
+      this.draw();
+    };
+    $('#pcs-rmgo').onclick = () => this.eraseBrush();
+    $('#pcs-undo').onclick = () => this.undoPhoto();
     $('#pcs-flip').onclick = () => { const L = this.cur(); if (L) { L.flip *= -1; this.draw(); } };
     $('#pcs-up').onclick = () => this.order(1);
     $('#pcs-down').onclick = () => this.order(-1);
@@ -152,8 +164,9 @@ const PhotoChar = {
   setTool(t) {
     this.tool = t;
     $$('#pcs-tool button').forEach(b => b.classList.toggle('active', b.dataset.t === t));
-    $('#pcs-brushtools').classList.toggle('hidden', t !== 'fg');
-    if (t === 'fg') this.setPlaceMode(false);
+    $('#pcs-brushtools').classList.toggle('hidden', t !== 'fg' && t !== 'rm');
+    $('#pcs-rmgo').classList.toggle('hidden', t !== 'rm');
+    if (t !== 'move') this.setPlaceMode(false);
     this.draw();
   },
   setPlaceMode(on) {
@@ -168,13 +181,11 @@ const PhotoChar = {
     let img;
     try { img = await loadImage(src); } catch { return toast('Foto konnte nicht geladen werden', 'err'); }
     const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
-    // kleine Kopie für Farb-Statistik (Farbe angleichen)
-    const k = Math.min(1, 256 / Math.max(W, H)), sc = document.createElement('canvas');
-    sc.width = Math.max(1, Math.round(W * k)); sc.height = Math.max(1, Math.round(H * k));
-    const sx = sc.getContext('2d', { willReadFrequently: true }); sx.drawImage(img, 0, 0, sc.width, sc.height);
-    this.photo = { img, src, W, H, small: sx.getImageData(0, 0, sc.width, sc.height), sw: sc.width, sh: sc.height };
+    this.photo = { img, src, W, H, rev: 0, ...this.smallOf(img, W, H) };
     this.fg = document.createElement('canvas'); this.fg.width = W; this.fg.height = H; this.fgAny = false;
-    this.objects = []; this.target = null; this.renderTarget();
+    this.rm = document.createElement('canvas'); this.rm.width = W; this.rm.height = H; this.rmAny = false;
+    this.undo = []; this.updateUndo();
+    this.objects = []; this.dropTargetCN(this.target); this.target = null; this.renderTarget();
     setNum('pcs-rand', Math.max(12, Math.min(64, Math.round(Math.max(W, H) / 64))));
     $('#pc-drop-img').src = src; $('#pc-drop-img').classList.remove('hidden');
     $('.drop-hint', $('#pc-drop')).classList.add('hidden');
@@ -183,6 +194,13 @@ const PhotoChar = {
     this.photoC = null;
     this.layout(); this.updateUI();
     this.analyze(true);  // Szene einmal leise erkennen
+  },
+  /* kleine Kopie für Farb-Statistik (Farbe angleichen) */
+  smallOf(img, W, H) {
+    const k = Math.min(1, 256 / Math.max(W, H)), sc = document.createElement('canvas');
+    sc.width = Math.max(1, Math.round(W * k)); sc.height = Math.max(1, Math.round(H * k));
+    const sx = sc.getContext('2d', { willReadFrequently: true }); sx.drawImage(img, 0, 0, sc.width, sc.height);
+    return { small: sx.getImageData(0, 0, sc.width, sc.height), sw: sc.width, sh: sc.height };
   },
   async setPhotoFromURL(url) {
     try { await this.setPhoto(await urlToDataURL(url)); }
@@ -292,7 +310,7 @@ const PhotoChar = {
     if (!await ask('Alle Figuren und den Vordergrund-Pinsel entfernen? Das Foto bleibt.', { ok: 'Zurücksetzen', danger: true })) return;
     this.layers = []; this.sel = -1;
     if (this.fg) this.fg.getContext('2d').clearRect(0, 0, this.fg.width, this.fg.height);
-    this.fgAny = false; this.target = null; this.renderTarget();
+    this.fgAny = false; this.dropTargetCN(this.target); this.target = null; this.renderTarget();
     this.updateUI();
   },
 
@@ -454,6 +472,14 @@ const PhotoChar = {
         ctx.globalAlpha = 0.4; ctx.drawImage(t, 0, 0); ctx.globalAlpha = 1;
       }
     }
+    if (this.rmAny) {  // Entfernen-Pinsel: halbtransparent gelb (im Werkzeug kräftiger)
+      const t = this.tmp, tx = t.getContext('2d');
+      tx.globalCompositeOperation = 'source-over'; tx.clearRect(0, 0, t.width, t.height);
+      tx.fillStyle = '#ffb020'; tx.fillRect(rx, ry, rw, rh);
+      tx.globalCompositeOperation = 'destination-in'; tx.drawImage(this.rm, rx, ry, rw, rh);
+      tx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = this.tool === 'rm' ? 0.55 : 0.3; ctx.drawImage(t, 0, 0); ctx.globalAlpha = 1;
+    }
     ctx.setTransform(d, 0, 0, d, 0, 0);  // ab hier in CSS-Pixeln der Bühne
     if ($('#pcs-objs')?.checked && this.objects.length) this.paintObjects(ctx);
     if (this.target) {
@@ -463,8 +489,8 @@ const PhotoChar = {
     }
     const L = this.cur();
     if (L && L.placed && this.tool === 'move') this.paintHandles(ctx, L);
-    if (this.tool === 'fg' && this.hover) {
-      ctx.strokeStyle = this.erase ? '#fff' : '#ff3d6e'; ctx.lineWidth = 1.5;
+    if ((this.tool === 'fg' || this.tool === 'rm') && this.hover) {
+      ctx.strokeStyle = this.erase ? '#fff' : this.tool === 'rm' ? '#ffb020' : '#ff3d6e'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(this.hover.x, this.hover.y, +$('#pcs-brush').value / 2, 0, Math.PI * 2); ctx.stroke();
     }
   },
@@ -490,7 +516,12 @@ const PhotoChar = {
     this.objects.forEach(o => {
       const a = this.disp({ x: o.box[0], y: o.box[1] }), b = this.disp({ x: o.box[2], y: o.box[3] });
       const col = o === this.hoverObj ? '#ff6cab' : 'rgba(124,108,255,.9)';
-      ctx.strokeStyle = col; ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      ctx.strokeStyle = col;
+      if (o.polygon) {  // Umriss statt Rahmen, wenn der Server ihn liefert
+        ctx.beginPath(); o.polygon.forEach((p, i) => { const q = this.disp({ x: p[0], y: p[1] }); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
+        ctx.closePath(); ctx.stroke();
+        if (o === this.hoverObj) { ctx.fillStyle = 'rgba(255,108,171,.15)'; ctx.fill(); }
+      } else ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
       const label = o.label_de || o.label || '';
       const tw = ctx.measureText(label).width + 8;
       ctx.fillStyle = col; ctx.fillRect(a.x, Math.max(0, a.y - 15), tw, 15);
@@ -508,7 +539,7 @@ const PhotoChar = {
       if (!this.photo || e.button !== 0) return;
       const p = pt(e), q = toP(p);
       cv.setPointerCapture(e.pointerId);
-      if (this.tool === 'fg') { drag = { kind: 'brush', last: q }; this.brush(q, q); return; }
+      if (this.tool === 'fg' || this.tool === 'rm') { drag = { kind: 'brush', last: q }; this.brush(q, q); return; }
       if (this.placeMode || e.altKey) { drag = { kind: 'place', q }; return; }
       const L = this.cur();
       if (L && L.placed) {  // zuerst die Griffe der gewählten Figur
@@ -528,11 +559,12 @@ const PhotoChar = {
     });
     cv.addEventListener('pointermove', e => {
       const p = pt(e), q = toP(p);
-      if (this.tool === 'fg') { this.hover = p; if (!drag) this.draw(); }
+      const brushT = this.tool === 'fg' || this.tool === 'rm';
+      if (brushT) { this.hover = p; if (!drag) this.draw(); }
       if (!drag) {  // Objekt unter der Maus hervorheben
         const o = this.tool === 'move' && $('#pcs-objs').checked ? this.objectAt(q) : null;
         if (o !== this.hoverObj) { this.hoverObj = o; this.draw(); }
-        cv.style.cursor = this.tool === 'fg' ? 'none' : this.placeMode || e.altKey ? 'crosshair' : o ? 'pointer' : 'default';
+        cv.style.cursor = brushT ? 'none' : this.placeMode || e.altKey ? 'crosshair' : o ? 'pointer' : 'default';
         return;
       }
       const L = drag.L;
@@ -588,28 +620,30 @@ const PhotoChar = {
     });
   },
   brush(a, b) {
-    const x = this.fg.getContext('2d');
+    const rm = this.tool === 'rm', x = (rm ? this.rm : this.fg).getContext('2d');
     x.globalCompositeOperation = this.erase ? 'destination-out' : 'source-over';
     x.strokeStyle = '#fff'; x.lineCap = x.lineJoin = 'round';
     x.lineWidth = +$('#pcs-brush').value / this.view.vs;
     x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.stroke();
     x.globalCompositeOperation = 'source-over';
-    if (!this.erase) this.fgAny = true;
+    if (!this.erase) { if (rm) this.rmAny = true; else this.fgAny = true; }
     this.draw();
   },
 
   // ------------------------------------------------------------ Szene erkennen + Platzieren
   async analyze(quiet) {
     if (!this.photo) return quiet ? null : toast('Erst ein Foto laden.', 'err');
-    const P = this.photo, msg = $('#pcs-scene-msg');
+    const P = this.photo, rev = P.rev, msg = $('#pcs-scene-msg');
     msg.textContent = 'Erkenne Szene …';
     let r;
     try { r = await post('/api/scene/analyze', { image: await this.photoForAnalyze() }); }
     catch (e) { msg.textContent = 'Szene nicht erkannt' + (e?.message ? ': ' + e.message : ''); if (!quiet) toast(e.message, 'err'); return; }
-    if (this.photo !== P) return;  // inzwischen anderes Foto
+    if (this.photo !== P || P.rev !== rev) return;  // inzwischen anderes Foto bzw. Foto verändert
     const kx = P.W / (r.width || P.W), ky = P.H / (r.height || P.H);
     this.objects = (r.objects || []).filter(o => Array.isArray(o.box) && o.box.length === 4).map(o => ({
       ...o, box: [o.box[0] * kx, o.box[1] * ky, o.box[2] * kx, o.box[3] * ky],
+      polygon: Array.isArray(o.polygon) && o.polygon.length >= 3 ? o.polygon.map(p => [p[0] * kx, p[1] * ky]) : null,
+      keypoints: Array.isArray(o.keypoints) && o.keypoints.length === 17 ? o.keypoints.map(k => k ? [k[0] * kx, k[1] * ky, k[2] ?? 1] : null) : null,
       anchor: o.anchor ? { x: o.anchor.x * kx, y: o.anchor.y * ky } : { x: (o.box[0] + o.box[2]) / 2 * kx, y: o.box[3] * ky },
       figure_h: o.figure_h ? o.figure_h * ky : null,
       alt: o.alt ? { ...o.alt, anchor: o.alt.anchor ? { x: o.alt.anchor.x * kx, y: o.alt.anchor.y * ky } : null, figure_h: o.alt.figure_h ? o.alt.figure_h * ky : null } : null,
@@ -645,7 +679,9 @@ const PhotoChar = {
       ride: [it('🐎 Hier draufsetzen', main && main !== 'standing' ? main : 'ride', 'on')],
       table: [it('🧍 Davor stellen', 'standing', 'front')],
     }[o.kind] || [it('🧍 Daneben stellen', 'standing', 'beside')];
-    CtxMenu.open(x, y, [{ label: `<b>${esc(name)}</b>`, off: true, act: () => {} }, '-', ...items]);
+    const edit = [{ label: '🧽 Entfernen', act: () => this.eraseObject(o) }];
+    if (o.kind === 'person') edit.push({ label: '🔁 Durch Charakter ersetzen', act: () => this.replacePerson(o) });
+    CtxMenu.open(x, y, [{ label: `<b>${esc(name)}</b>`, off: true, act: () => {} }, '-', ...items, '-', ...edit]);
   },
   targetFor(o, pose, how) {
     const [x1, , x2, y2] = o.box, W = this.photo.W, name = o.label_de || o.label || 'Objekt';
@@ -657,16 +693,19 @@ const PhotoChar = {
       const right = (x1 + x2) / 2 < W / 2, gap = fh * 0.22;
       anchor = { x: Math.max(0, Math.min(W, right ? x2 + gap : x1 - gap)), y: y2 };
     } else if (how === 'front') anchor = { x: (x1 + x2) / 2, y: Math.min(this.photo.H, y2 + fh * 0.04) };
-    let text, label;
-    // Das Möbelstück steht schon im Foto – WAI soll es nicht mitmalen (sonst wird es mit ausgeschnitten):
-    // „invisible chair“ = sitzt auf nichts, Möbel/Tiere zusätzlich im Negativ-Prompt
-    const NO_SEAT = 'couch, sofa, chair, bench, stool, bed, furniture, cushion';
-    let neg = '';
-    if (pose === 'sitting') { text = 'sitting, invisible chair, full body'; label = `sitzend auf ${name}`; neg = NO_SEAT; }
-    else if (pose === 'lying') { text = 'lying, on back, full body'; label = `liegend auf ${name}`; neg = NO_SEAT + ', pillow, blanket'; }
-    else if (pose === 'ride') { text = 'sitting, straddling, invisible chair, full body'; label = `reitend auf ${name}`; neg = NO_SEAT + ', horse, bicycle, motorcycle'; }
-    else { text = 'standing, full body'; label = how === 'front' ? `stehend vor ${name}` : `stehend neben ${name}`; }
+    const { text, neg } = this.poseSpec(pose);
+    const label = { sitting: `sitzend auf ${name}`, lying: `liegend auf ${name}`, ride: `reitend auf ${name}` }[pose]
+      || (how === 'front' ? `stehend vor ${name}` : `stehend neben ${name}`);
     return { anchor, figure_h: figH, pose, text, label, neg };
+  },
+  /* Prompt-Zusatz + Negativ je Haltung. Das Möbelstück steht schon im Foto – WAI soll es nicht mitmalen
+     (sonst wird es mit ausgeschnitten): „invisible chair“ = sitzt auf nichts, Möbel/Tiere zusätzlich im Negativ-Prompt */
+  poseSpec(pose) {
+    const NO_SEAT = 'couch, sofa, chair, bench, stool, bed, furniture, cushion';
+    if (pose === 'sitting') return { text: 'sitting, invisible chair, full body', neg: NO_SEAT };
+    if (pose === 'lying') return { text: 'lying, on back, full body', neg: NO_SEAT + ', pillow, blanket' };
+    if (pose === 'ride') return { text: 'sitting, straddling, invisible chair, full body', neg: NO_SEAT + ', horse, bicycle, motorcycle' };
+    return { text: 'standing, full body', neg: '' };
   },
   /* Freier Bodenpunkt (Alt+Klick / „📍 Hier hinstellen“): Größe aus der Perspektive der erkannten Objekte schätzen */
   placeAt(q) {
@@ -687,16 +726,18 @@ const PhotoChar = {
     return clamp(ref.h * Math.max(H * 0.05, y - hz) / Math.max(H * 0.05, ref.y - hz));
   },
   setTarget(t) {
+    if (this.target && this.target !== t) this.dropTargetCN(this.target);  // übernommene Pose passt nicht mehr
     this.target = t;
     this.renderTarget();
     const L = this.cur();
     if (L && L.placed) this.applyTarget(L, t);
     this.draw();
   },
-  /* Figur aufs Ziel setzen: Höhe = figure_h; sitzend/reitend: Hüfte (≈55 % der Höhe) aufs Ziel, sonst Fußmitte */
+  /* Figur aufs Ziel setzen: Höhe = figure_h; sitzend/reitend: Hüfte (≈55 % der Höhe) aufs Ziel, sonst Fußmitte
+     (t.foot: immer Unterkante – „wie die Person“, figure_h ist dann die Höhe der Person in ihrer Haltung) */
   applyTarget(L, t) {
     if (t.figure_h > 0) L.s = t.pose === 'lying' ? t.figure_h / Math.max(L.w0, L.h0) : t.figure_h / L.h0;
-    const ly = (t.pose === 'sitting' || t.pose === 'ride') ? -L.h0 / 2 + 0.55 * L.h0 : L.h0 / 2;
+    const ly = !t.foot && (t.pose === 'sitting' || t.pose === 'ride') ? -L.h0 / 2 + 0.55 * L.h0 : L.h0 / 2;
     const off = this.toPhotoPt({ ...L, cx: 0, cy: 0 }, 0, ly);
     L.cx = t.anchor.x - off.x; L.cy = t.anchor.y - off.y;
     L.placed = true;
@@ -705,8 +746,191 @@ const PhotoChar = {
   },
   renderTarget() {
     const box = $('#pcc-pose'); if (!box) return;
-    box.innerHTML = this.target ? `<span class="pc-chip" title="Wird beim Generieren an den Prompt angehängt: ${esc(this.target.text)}${this.target.neg ? ' · Negativ: ' + esc(this.target.neg) : ''}">Haltung: ${esc(this.target.label)} <button title="Haltung entfernen">✕</button></span>` : '';
-    const b = $('button', box); if (b) b.onclick = () => { this.target = null; this.renderTarget(); this.draw(); };
+    const t = this.target, cn = t?.cnTok && this.ownsCN(t);
+    box.innerHTML = t ? `<span class="pc-chip" title="Wird beim Generieren an den Prompt angehängt: ${esc(t.text)}${t.neg ? ' · Negativ: ' + esc(t.neg) : ''}${cn ? ' · ControlNet „Pose“ mit der Haltung der Person ist an (wird mit der Haltung entfernt)' : ''}">Haltung: ${esc(t.label)}${cn ? ' · 🕺 Pose' : ''} <button title="Haltung entfernen${cn ? ' (schaltet auch ControlNet „Pose“ aus)' : ''}">✕</button></span>` : '';
+    const b = $('button', box); if (b) b.onclick = () => { this.dropTargetCN(this.target); this.target = null; this.renderTarget(); this.draw(); };
+  },
+
+  // ------------------------------------------------------------ Entfernen (LaMa) + Foto-Verlauf
+  /* Aktuelles Foto als Daten-URL in voller Auflösung */
+  photoDataURL() {
+    const P = this.photo;
+    if (P.src.startsWith('data:')) return P.src;
+    const c = document.createElement('canvas'); c.width = P.W; c.height = P.H;
+    c.getContext('2d').drawImage(P.img, 0, 0);
+    return c.toDataURL('image/png');
+  },
+  /* Maske fürs Entfernen eines Objekts: Umriss (sonst Rahmen) gefüllt, um ~1,5 % der längeren Fotoseite
+     vergrößert (Füllen + Umriss mit runder Linie = Dilatation), unten etwas mehr für den Kontaktschatten */
+  objectMask(o) {
+    const P = this.photo, W = P.W, H = P.H;
+    const [x1, y1, x2, y2] = o.box;
+    const poly = o.polygon || [[x1, y1], [x2, y1], [x2, y2], [x1, y2]];
+    const d = Math.max(3, Math.round(0.015 * Math.max(W, H)));
+    const M = document.createElement('canvas'); M.width = W; M.height = H;
+    const x = M.getContext('2d');
+    x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
+    x.fillStyle = x.strokeStyle = '#fff'; x.lineJoin = x.lineCap = 'round'; x.lineWidth = 2 * d;
+    [0, d * 0.5, d].forEach(dy => {  // nach unten verschmiert = Schatten unter dem Objekt mit erfassen
+      x.beginPath(); poly.forEach((p, i) => i ? x.lineTo(p[0], p[1] + dy) : x.moveTo(p[0], p[1] + dy)); x.closePath();
+      x.fill(); x.stroke();
+    });
+    return M;
+  },
+  /* Maske an /api/erase schicken, Foto-Pixel ersetzen (Figuren bleiben). true = geklappt */
+  async eraseWith(mask, what) {
+    if (!this.photo) { toast('Erst ein Foto laden.', 'err'); return false; }
+    if (this.busy) { toast('Bitte warten – es läuft gerade etwas.', 'err'); return false; }
+    const P = this.photo;
+    this.busyOn(`Entferne ${what} …`, '(beim ersten Mal wird das Modell geladen, ~200 MB)');
+    let done = false;
+    (async () => {  // Fortschritt, falls das Entfernen-Modell gerade heruntergeladen wird
+      while (!done) {
+        await sleep(1200);
+        if (done) break;
+        try {
+          const h = (await api('/api/helpers')).find(x => x.id === 'erase');
+          if (!done && h?.downloading) $('#pcs-busy-msg').innerHTML = `Entfernen-Modell wird geladen … ${Math.round(h.downloaded_mb || 0)}/${Math.round(h.size_mb || 200)} MB<div class="hint">einmalig – danach geht es schnell</div>`;
+        } catch { /* egal */ }
+      }
+    })();
+    let img, src;
+    try {
+      const before = this.photoDataURL();
+      const r = await post('/api/erase', { image: before, mask: mask.toDataURL('image/png') });
+      img = await loadImage(r.image); src = r.image;
+      if (this.photo !== P) throw new Error('Inzwischen wurde ein anderes Foto geladen.');
+      const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+      if (w !== P.W || h !== P.H) {  // sicherheitshalber auf Fotogröße bringen
+        const c = document.createElement('canvas'); c.width = P.W; c.height = P.H;
+        c.getContext('2d').drawImage(img, 0, 0, P.W, P.H);
+        src = c.toDataURL('image/png'); img = await loadImage(src);
+      }
+      this.undo.push(before);
+      if (this.undo.length > this.UNDO_MAX) this.undo.shift();
+    } catch (e) {
+      done = true; this.busyOff();
+      toast('Entfernen fehlgeschlagen' + (e?.message ? ': ' + e.message : ''), 'err');
+      return false;
+    }
+    done = true; this.busyOff();
+    this.replacePhoto(img, src);
+    return true;
+  },
+  /* Foto-Pixel tauschen (gleiche Größe) – Figuren, Pinsel, Ziel bleiben */
+  replacePhoto(img, src) {
+    const P = this.photo;
+    Object.assign(P, { img, src, ...this.smallOf(img, P.W, P.H) });
+    P.rev++;
+    this.photoC = null;
+    $('#pc-drop-img').src = src;
+    this.layers.forEach(L => { if (L.placed) { this.regionStats(L); L.adjKey = ''; } });
+    this.updateUndo();
+    this.draw();
+  },
+  async undoPhoto() {
+    if (!this.photo || !this.undo.length || this.busy) return;
+    const src = this.undo.pop();
+    let img; try { img = await loadImage(src); } catch { this.updateUndo(); return toast('Früherer Stand konnte nicht geladen werden', 'err'); }
+    this.replacePhoto(img, src);
+    this.analyze(true);
+  },
+  updateUndo() {
+    const b = $('#pcs-undo'); if (!b) return;
+    b.disabled = !this.undo.length;
+    b.title = this.undo.length ? `Letztes Entfernen rückgängig machen (${this.undo.length} Schritt${this.undo.length > 1 ? 'e' : ''} möglich)` : 'Noch nichts entfernt';
+  },
+  async eraseObject(o) {
+    const name = o.label_de || o.label || 'Objekt';
+    if (!await this.eraseWith(this.objectMask(o), name)) return false;
+    this.objects = this.objects.filter(x => x !== o);
+    if (this.hoverObj === o) this.hoverObj = null;
+    this.draw();
+    toast(`${name} entfernt – „↶ Foto zurück“ macht es rückgängig`, 'ok');
+    this.analyze(true);  // Szene leise neu erkennen
+    return true;
+  },
+  clearRm() { if (this.rm) this.rm.getContext('2d').clearRect(0, 0, this.rm.width, this.rm.height); this.rmAny = false; },
+  /* Entfernen-Pinsel: bemalte Fläche als Maske (weiß auf schwarz) */
+  rmMask() {
+    const P = this.photo, M = document.createElement('canvas'); M.width = P.W; M.height = P.H;
+    const x = M.getContext('2d', { willReadFrequently: true });
+    x.fillStyle = '#000'; x.fillRect(0, 0, P.W, P.H); x.drawImage(this.rm, 0, 0);
+    const d = x.getImageData(0, 0, P.W, P.H).data;
+    for (let p = 0; p < d.length; p += 4) if (d[p] > 20) return M;
+    return null;
+  },
+  async eraseBrush() {
+    if (!this.photo) return toast('Erst ein Foto laden.', 'err');
+    const m = this.rmAny ? this.rmMask() : null;
+    if (!m) return toast('Erst mit dem Entfernen-Pinsel über das malen, was weg soll.', 'err');
+    if (!await this.eraseWith(m, 'die bemalte Fläche')) return;
+    this.clearRm(); this.draw();
+    toast('Entfernt – „↶ Foto zurück“ macht es rückgängig', 'ok');
+    this.analyze(true);
+  },
+
+  // ------------------------------------------------------------ Person durch Charakter ersetzen
+  /* Haltung aus den Körperpunkten (COCO-17): sitzend, wenn Hüfte und Knie etwa auf einer Höhe sind */
+  personPose(o) {
+    const [x1, y1, x2, y2] = o.box, bw = x2 - x1, bh = y2 - y1;
+    if (bw > bh * 1.3) return 'lying';
+    const k = o.keypoints; if (!k) return 'standing';
+    const ok = i => k[i] && (k[i][2] ?? 1) >= 0.3;
+    const y = (a, b) => ok(a) && ok(b) ? (k[a][1] + k[b][1]) / 2 : ok(a) ? k[a][1] : ok(b) ? k[b][1] : null;
+    const sh = y(5, 6), hip = y(11, 12), knee = y(13, 14);
+    if (sh == null || hip == null || knee == null) return 'standing';
+    return Math.abs(knee - hip) < 0.35 * Math.abs(hip - sh) ? 'sitting' : 'standing';
+  },
+  async replacePerson(o) {
+    if (!this.photo) return;
+    const pose = this.personPose(o);
+    if (!await this.eraseObject(o)) return;
+    const [x1, y1, x2, y2] = o.box, bw = x2 - x1, bh = y2 - y1;
+    const { text, neg } = this.poseSpec(pose);
+    const t = { anchor: { x: (x1 + x2) / 2, y: y2 }, figure_h: pose === 'lying' ? Math.max(bw, bh) : bh, pose, text, neg,
+      foot: true, label: o.keypoints ? 'wie die Person (Pose übernommen)' : 'wie die Person' };
+    if (o.keypoints) t.cnTok = this.setPoseCN(o);
+    this.setTarget(t);
+    if (t.cnTok) toast('Pose übernommen (ControlNet „Pose“, erster Einsatz lädt ~2,5 GB)', 'ok');
+  },
+  /* COCO-17 → OpenPose-18 (Hals = Mitte der Schultern); Punkte mit zu kleiner Sicherheit fallen weg */
+  cocoToOP(k) {
+    const MAP = [0, -1, 6, 8, 10, 5, 7, 9, 12, 14, 16, 11, 13, 15, 2, 1, 4, 3];
+    const ok = i => k[i] && (k[i][2] ?? 1) >= 0.3;
+    return MAP.map(i => i === -1 ? (ok(5) && ok(6) ? [(k[5][0] + k[6][0]) / 2, (k[5][1] + k[6][1]) / 2] : null)
+      : ok(i) ? [k[i][0], k[i][1]] : null);
+  },
+  /* Pose der Person als OpenPose-Bild (Generierungsgröße, Figur mittig, ~85 % der Höhe) → ControlNet „Pose“ im Panel pc */
+  setPoseCN(o) {
+    const W = Math.round(num('pc-width')) || 832, H = Math.round(num('pc-height')) || 1216;
+    const op = this.cocoToOP(o.keypoints);
+    if (op.filter(Boolean).length < 4) return null;
+    const [x1, y1, x2, y2] = o.box, bw = Math.max(1, x2 - x1), bh = Math.max(1, y2 - y1);
+    const s = Math.min(0.85 * H / bh, 0.95 * W / bw), cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+    const people = [{ k: op.map(v => v && [((v[0] - cx) * s + W / 2) / W, ((v[1] - cy) * s + H / 2) / H]), hidden: [] }];
+    const tok = 'pc' + Date.now();
+    const cn = PoseEditor.poseImage(W, H, people, true);
+    GEN.pc.cn = cn;
+    GEN.pc.pose = { people, bg: null, W, H, cn, cnW: W, cnH: H, fromPC: tok };  // im Pose-Editor weiter bearbeitbar
+    PoseEditor.watch('pc');
+    const ct = $('#pc-cn-type');
+    ct.value = Object.keys(OPTIONS.controlnets || {}).find(k => /pose/i.test(k)) || 'openpose';
+    $('#pc-cn-pre').value = 'none';
+    if (num('pc-cn-scale') < .6) setNum('pc-cn-scale', .8);
+    const det = ct.closest('details'); if (det) det.open = true;
+    renderCN('pc'); updateSums('pc');
+    return tok;
+  },
+  /* Steuerbild stammt noch von uns (nicht im Pose-Editor geändert / ersetzt)? */
+  ownsCN(t) { return !!(t?.cnTok && GEN.pc?.pose?.fromPC === t.cnTok); },
+  /* Haltung „wie die Person“ weg → das von uns gesetzte ControlNet wieder ausschalten */
+  dropTargetCN(t) {
+    if (!this.ownsCN(t)) return;
+    GEN.pc.cn = null; GEN.pc.pose = null;
+    $('#pc-cn-type').value = '';
+    renderCN('pc'); updateSums('pc');
+    toast('ControlNet „Pose“ ausgeschaltet');
   },
 
   // ------------------------------------------------------------ Generieren / Einpassen / Speichern
@@ -839,3 +1063,42 @@ const PhotoChar = {
   },
 };
 window.PhotoChar = PhotoChar;
+
+/* Update-Center → Modelle: Hilfsmodelle für „Foto + Charakter“ (Ausschneiden, Szene erkennen, Entfernen) */
+const PCHELP = {
+  timer: null,
+  async render() {
+    const el = $('#upd-helpers'); if (!el) return;
+    let list;
+    try { list = await api('/api/helpers'); } catch (e) { el.innerHTML = `<span class="hint">${esc(e.message)}</span>`; return; }
+    if (!Array.isArray(list)) list = [];
+    const mb = v => `${Math.round(v || 0)} MB`;
+    el.innerHTML = (list.length ? list.map(h => {
+      let act;
+      if (h.downloading) {
+        const pct = h.size_mb ? Math.min(100, 100 * (h.downloaded_mb || 0) / h.size_mb) : 0;
+        act = `<div class="vm-prog"><div class="progress"><div style="width:${pct}%"></div></div>
+          <span class="hint">lädt ${Math.round(h.downloaded_mb || 0)}/${Math.round(h.size_mb || 0)} MB</span></div>`;
+      } else if (h.installed) act = `<span class="chip ok">installiert ✓ · ${mb(h.size_mb)}</span>
+          <button class="btn small danger" data-hdel="${esc(h.id)}">Löschen</button>`;
+      else act = `<button class="btn primary small" data-hdl="${esc(h.id)}">⬇ Herunterladen (ca. ${mb(h.size_mb)})</button>
+          ${h.error ? `<div class="hint err">Fehler: ${esc(h.error)}</div>` : ''}`;
+      return `<div class="vm" data-helper="${esc(h.id)}"><div><b>${esc(h.name)}</b><div class="hint">${esc(h.desc || '')}</div></div><div class="vm-act">${act}</div></div>`;
+    }).join('') : '<span class="hint">Keine Hilfsmodelle gefunden.</span>')
+      + '<div class="hint" style="margin-top:6px">Werden sonst beim ersten Gebrauch automatisch geladen. Laufen auf der CPU, brauchen keinen Grafikspeicher.</div>';
+    $$('[data-hdl]', el).forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await post(`/api/helpers/${encodeURIComponent(b.dataset.hdl)}/download`, {}); } catch (e) { toast(e.message, 'err'); }
+      this.render();
+    });
+    $$('[data-hdel]', el).forEach(b => b.onclick = async () => {
+      const h = list.find(x => x.id === b.dataset.hdel);
+      if (!await ask(`${h?.name || b.dataset.hdel} löschen? (${mb(h?.size_mb)} werden frei – wird beim nächsten Gebrauch neu geladen)`, { ok: 'Löschen', danger: true })) return;
+      try { await del('/api/helpers/' + encodeURIComponent(b.dataset.hdel)); } catch (e) { toast(e.message, 'err'); }
+      this.render();
+    });
+    clearTimeout(this.timer);
+    if (list.some(h => h.downloading) && el.isConnected) this.timer = setTimeout(() => this.render(), 1500);
+  },
+};
+window.PCHELP = PCHELP;
