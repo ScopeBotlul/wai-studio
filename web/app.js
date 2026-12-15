@@ -307,7 +307,7 @@ function genPanelHTML(id, i2i = false) {
    so zählt eine LoRA entfernen, „Einstellungen übernehmen“ oder ein Schwung Tippen als je ein Schritt. */
 const UNDO = {
   h: {},  // id → { list: [JSON], i, pending, busy }
-  TABS: { txt2img: 't2i', img2img: 'i2i' },
+  TABS: { txt2img: 't2i', img2img: 'i2i', photochar: 'pc' },
   snap(id) {
     const root = GEN[id]?.root; if (!root) return null;
     const vals = {};
@@ -1098,6 +1098,9 @@ function showResult(id, r) {
     <button class="btn small" data-a="inpaint">→ Inpainting</button>
     <button class="btn small" data-a="upscale">→ Hochskalieren</button>
     <button class="btn small" data-a="video" title="Aus diesem Bild ein Video machen (Bild → Video)">🎬 Video</button>
+    ${id === 'pc' ? (r.params?.mode === 'photochar'
+      ? '<button class="btn small primary" data-a="pcphoto" title="Dieses Bild als neues Foto nehmen (z. B. für eine weitere Figur)">📷 Als Foto weiterbearbeiten</button>'
+      : '<button class="btn small primary" data-a="pcadd" title="Figur ausschneiden und ins Foto setzen">➕ Ins Foto setzen</button>') : ''}
     ${(r.params?.mode || 'txt2img') === 'txt2img' ? '<button class="btn small" data-a="more" title="4 Varianten dieses Bildes: gleiche Komposition, leicht andere Details (Shift-Klick: stärker abweichend)">✨ Mehr davon</button>' : ''}
     <button class="btn small" data-a="seed">Seed übernehmen</button>
     <button class="btn small" data-a="comic">→ Comic-Panel</button>
@@ -1116,7 +1119,9 @@ async function resultAction(id, r, a) {
   if (a === 'more') return moreLikeThis(id, r, MORE_SHIFT);
   if (a === 'seed') { if (GEN[id]) $('#' + id + '-seed').value = r.seed; return toast('Seed ' + r.seed + ' übernommen'); }
   if (a === 'comic') return Comic.receiveImage(r.url, r.seed);
-  if (a === 'ref') return RefCrop.open(r.url, id === 'i2i' ? 'i2i' : 't2i');
+  if (a === 'pcadd') return PhotoChar.addCharacterFromURL(r.url);
+  if (a === 'pcphoto') return PhotoChar.setPhotoFromURL(r.url);
+  if (a === 'ref') return RefCrop.open(r.url, id === 'i2i' || id === 'pc' ? id : 't2i');
   if (a === 'video') return toVideo(r.url);
   await I2I.fromURL(r.url, { i2i: 'img2img', inpaint: 'inpaint', upscale: 'upscale' }[a], r.params);
 }
@@ -1125,12 +1130,12 @@ async function resultAction(id, r, a) {
 document.addEventListener('keydown', e => {
   if (e.defaultPrevented || modalOpen() || $('.ask')) return;  // offene Dialoge haben eigene Tasten (z. B. Deutsch → Tags)
   if (e.ctrlKey && (e.key === 's' || e.key === 'S')) {
-    const t = activeTab(), id = t === 'txt2img' ? 't2i' : t === 'img2img' ? 'i2i' : null;
+    const t = activeTab(), id = t === 'txt2img' ? 't2i' : t === 'img2img' ? 'i2i' : t === 'photochar' ? 'pc' : null;
     if (id && OUT[id]?.sel) { e.preventDefault(); saveResult(id, OUT[id].sel); }
   }
   if (e.ctrlKey && e.key === 'Enter') {
     const t = activeTab();
-    if (t === 'txt2img') generate('t2i'); else if (t === 'img2img') generate('i2i');
+    if (t === 'txt2img') generate('t2i'); else if (t === 'img2img') generate('i2i'); else if (t === 'photochar' && OUT.pc) generate('pc');
   }
 });
 
@@ -2566,7 +2571,7 @@ const GAL = {
     d.className = 'gitem' + (this.sel.has(it.path) ? ' sel' : '') + (it.nsfw ? ' nsfw' : '');
     const ar = it.w && it.h ? it.w / it.h : 1;  // Breite folgt dem Seitenverhältnis, Zeilen füllen sich bündig
     d.style.setProperty('--ar', ar.toFixed(3));
-    const MODE = { img2img: 'Variation', inpaint: 'Inpaint', outpaint: 'Outpaint', upscale: 'Hochskaliert' };
+    const MODE = { img2img: 'Variation', inpaint: 'Inpaint', outpaint: 'Outpaint', upscale: 'Hochskaliert', photochar: 'Foto + Figur' };
     d.innerHTML = `<img src="${it.thumb}" loading="lazy" alt="">
       <button class="gstar ${it.fav ? 'on' : ''}" title="Favorit">★</button><span class="gcheck" title="Auswählen">✓</span>
       ${it.cols.length ? `<span class="gcol" title="In: ${esc(it.cols.join(', '))}">▣</span>` : ''}
@@ -2783,7 +2788,7 @@ const GAL = {
     this.cur = this.items.indexOf(it);
     const p = info.params, P = p || info.a1111?.params || null;
     const name = s => String(s || '').split('/').pop().replace(/\.safetensors$/, '');
-    const MODE = { txt2img: 'Prompt → Bild', img2img: 'Variation', inpaint: 'Inpainting', outpaint: 'Outpainting', upscale: 'Hochskaliert' };
+    const MODE = { txt2img: 'Prompt → Bild', img2img: 'Variation', inpaint: 'Inpainting', outpaint: 'Outpainting', upscale: 'Hochskaliert', photochar: 'Foto + Charakter' };
     const chips = P ? [MODE[P.mode], P.width && `${P.width}×${P.height}`, P.seed != null && `Seed ${P.seed}`, P.sampler,
       P.steps && `${P.steps} Schritte`, P.cfg && `CFG ${P.cfg}`, P.hires && `Hires ×${P.hires.scale}`, P.facefix?.on && 'Gesichts-Fix',
       P.regions?.length && `${P.regions.length} Bereiche`].filter(Boolean) : [];
@@ -3451,6 +3456,7 @@ const STATUS = {
   initGenPanel('t2i', $('#t2i-controls'));
   initOutput('t2i', $('#t2i-output'), () => ({ ...collectParams('t2i'), mode: 'txt2img' }));
   I2I.init(); BR.init(); GAL.init(); UPD.init();
+  window.PhotoChar && PhotoChar.init();
   window.TRAIN && TRAIN.init();
   window.Comic && Comic.init();
   STATUS.poll(); setInterval(() => STATUS.poll(), 3000);

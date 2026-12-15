@@ -1017,8 +1017,10 @@ def cancel_all():
 @app.post("/api/unload")
 def unload():
     ENGINE.unload()
-    from . import tagger
+    from . import cutout, scene, tagger
     tagger.release()
+    cutout.release()
+    scene.release()
     return {"ok": True}
 
 
@@ -1046,6 +1048,96 @@ def tag(body: dict):
         raise HTTPException(500, "onnxruntime ist nicht installiert (pip install onnxruntime-gpu, auf dem Mac onnxruntime).")
     except Exception as e:
         _err(e, 500)
+
+
+# ------------------------------------------------------------------ Foto + Charakter
+UPLOAD_MAX_BYTES = 60_000_000  # dekodiert
+UPLOAD_MAX_SIDE = 8192
+
+
+def _decode_upload(data: str):
+    """Daten-URL → Bild (wie decode_image), mit Größengrenzen für große Fotos."""
+    import io
+    from PIL import Image
+    if not data:
+        raise HTTPException(400, "Kein Bild")
+    raw = data.split(",", 1)[1] if "," in data[:100] else data
+    if len(raw) * 3 // 4 > UPLOAD_MAX_BYTES:
+        raise HTTPException(413, f"Bild ist zu groß (höchstens {UPLOAD_MAX_BYTES // 1_000_000} MB).")
+    try:
+        with Image.open(io.BytesIO(base64.b64decode(raw))) as probe:
+            w, h = probe.size
+    except Exception:  # auch Image.DecompressionBombError bei riesigen Bildern
+        raise HTTPException(400, "Die Datei ist kein lesbares Bild (oder viel zu groß).")
+    if max(w, h) > UPLOAD_MAX_SIDE:
+        raise HTTPException(413, f"Bild ist zu groß ({w}×{h}, höchstens {UPLOAD_MAX_SIDE} Pixel pro Seite).")
+    try:
+        return decode_image(data)
+    except Exception as e:
+        raise HTTPException(400, f"Bild konnte nicht gelesen werden: {e}")
+
+
+@app.post("/api/cutout")
+def cutout_image(body: dict):
+    """Figur freistellen → RGBA-PNG (zugeschnitten) + Lage im Quellbild."""
+    import io
+    from . import cutout
+    img = _decode_upload(body.get("image", ""))
+    try:
+        rgba, (x, y, w, h) = cutout.cutout(img)
+    except ImportError:
+        raise HTTPException(500, "onnxruntime ist nicht installiert (pip install onnxruntime-gpu, auf dem Mac onnxruntime).")
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except Exception as e:
+        _err(e, 500)
+    buf = io.BytesIO()
+    rgba.save(buf, format="PNG")
+    return {"image": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(), "x": x, "y": y, "w": w, "h": h}
+
+
+@app.get("/api/cutout/status")
+def cutout_status():
+    """Freistell-Modell vorhanden / wird gerade heruntergeladen (erster Aufruf lädt ca. 176 MB)."""
+    from . import cutout
+    return cutout.status()
+
+
+@app.post("/api/scene/analyze")
+def scene_analyze(body: dict):
+    """Objekte im Foto (Stuhl, Sofa, Person, …) mit Vorschlag für Ankerpunkt und Figurhöhe."""
+    from . import scene
+    img = _decode_upload(body.get("image", ""))
+    try:
+        return scene.analyze(img)
+    except Exception as e:
+        _err(e, 500)
+
+
+@app.post("/api/images/upload")
+def upload_image(body: dict):
+    """Fertig zusammengesetztes Bild (z. B. Foto + Charakter ohne Generierung) wie ein Ergebnis ablegen:
+    erst in den Zwischenordner, in die Galerie dann über /api/images/keep."""
+    img = _decode_upload(body.get("image", ""))
+    params = body.get("params") or {}
+    if not isinstance(params, dict):
+        raise HTTPException(400, "params muss ein Objekt sein")
+    # große Daten (Bilder als Daten-URL) nicht in die PNG-Metadaten schreiben
+    meta = {k: v for k, v in params.items() if not (isinstance(v, str) and v.startswith("data:"))
+            and k not in ("init_image", "mask") and not k.startswith("_")}
+    meta.update(mode="photochar", seed=0, width=img.width, height=img.height)
+    meta.setdefault("prompt", "")
+    meta.setdefault("negative", "")
+    meta.setdefault("checkpoint", ENGINE.ckpt_name or "")
+    base = PANEL_DIR if params.get("store") == "comic" else UNSAVED_DIR
+    day_dir = base / datetime.now().strftime("%Y-%m-%d")
+    day_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        path = ENGINE._save(img, meta, day_dir, 0)
+    except Exception as e:
+        _err(e, 500)
+    return {"url": "/outputs/" + path.relative_to(OUTPUT_DIR).as_posix(), "width": img.width, "height": img.height,
+            "seed": 0}
 
 
 @app.post("/api/pnginfo")

@@ -326,6 +326,86 @@ def _regional_lora_hooks(unet, ctl: RegionCtl, pairs: list[tuple[str, int]]) -> 
     return handles
 
 
+# ---------------------------------------------------------------- Foto + Charakter
+PHOTOCHAR_TARGET = 1024 * 1024  # Ausschnitt wird für die Generierung auf etwa diese Fläche skaliert
+
+
+def photochar_plan(size: tuple[int, int], mask: Image.Image, padding: int | None = None, blur: int = 8,
+                   target: int = PHOTOCHAR_TARGET, budget: int = MAX_PIXELS) -> dict:
+    """Ausschnitt um die Maske (+Rand) im vollen Foto und Generierungsgröße dafür.
+
+    Der Rand wächst bei Bedarf, damit die weichgezeichnete Maske (Weichzeichnung in Quellpixeln) am Rand des
+    Ausschnitts sicher 0 ist – sonst entstünde beim Einsetzen eine sichtbare Kante."""
+    W, H = size
+    bbox = mask.convert("L").point(lambda v: 255 if v > 16 else 0).getbbox()
+    if bbox is None:
+        raise RuntimeError("Die Maske ist leer – bitte den Bereich um den Charakter markieren.")
+    bx0, by0, bx1, by1 = bbox
+    bw, bh = bx1 - bx0, by1 - by0
+    pad = int(padding) if padding not in (None, "") else max(32, int(0.2 * max(bw, bh)))
+    pad = max(0, pad)
+
+    def span(a0, a1, length, limit):
+        """Intervall [a0, a1) auf mindestens length verlängern (mittig) und ins Bild schieben."""
+        if a1 - a0 < length:
+            g = length - (a1 - a0)
+            a0, a1 = a0 - g / 2, a1 + g / 2
+        if a0 < 0:
+            a1, a0 = a1 - a0, 0
+        if a1 > limit:
+            a0, a1 = a0 - (a1 - limit), limit
+        return max(0, int(math.floor(a0))), min(limit, int(math.ceil(a1)))
+
+    for _ in range(6):
+        x0, x1 = span(bx0 - pad, bx1 + pad, 0, W)
+        y0, y1 = span(by0 - pad, by1 + pad, 0, H)
+        cw, ch = x1 - x0, y1 - y0
+        # extremes Seitenverhältnis vermeiden (höchstens 2:1) – das Modell malt sonst schlecht
+        if cw > 2 * ch:
+            y0, y1 = span(y0, y1, cw / 2, H)
+        elif ch > 2 * cw:
+            x0, x1 = span(x0, x1, ch / 2, W)
+        cw, ch = x1 - x0, y1 - y0
+        k = math.sqrt(target / max(1.0, cw * ch))
+        gw, gh = snap(cw * k), snap(ch * k)
+        if gw * gh > budget:
+            gw, gh = Engine._fit(cw * k, ch * k, budget)
+        scale = min(gw / cw, gh / ch)
+        blur_src = blur / scale if blur > 0 else 0.0
+        need = int(math.ceil(3 * blur_src)) + 4 if blur > 0 else 0
+        if need <= pad:
+            break
+        pad = need
+    return {"box": (x0, y0, x1, y1), "size": (gw, gh), "blur_src": blur_src, "padding": pad}
+
+
+def photochar_alpha(mask: Image.Image, box: tuple[int, int, int, int], blur_src: float) -> Image.Image:
+    """Weiche Maske (Quellauflösung) des Ausschnitts zum Einsetzen; an Innenkanten des Ausschnitts sicher 0."""
+    W, H = mask.size
+    a = mask.convert("L").crop(box)
+    if blur_src > 0:
+        a = a.filter(ImageFilter.GaussianBlur(blur_src))
+    x0, y0, x1, y1 = box
+    w, h = a.size
+    edges = [(0, 0, w, 1) if y0 > 0 else None, (0, h - 1, w, h) if y1 < H else None,
+             (0, 0, 1, h) if x0 > 0 else None, (w - 1, 0, w, h) if x1 < W else None]
+    for e in edges:
+        if e:
+            a.paste(0, e)
+    return a
+
+
+def photochar_paste(full: Image.Image, gen: Image.Image, box: tuple[int, int, int, int], alpha: Image.Image) -> Image.Image:
+    """Generierten Ausschnitt auf Ausschnittgröße bringen und mit weicher Maske ins volle Foto setzen.
+    Pixel mit Maske 0 bleiben exakt erhalten."""
+    x0, y0, x1, y1 = box
+    region = full.crop(box)
+    g = gen.convert(region.mode).resize(region.size, Image.LANCZOS)
+    out = full.copy()
+    out.paste(Image.composite(g, region, alpha), (x0, y0))
+    return out
+
+
 # ---------------------------------------------------------------- Engine
 class Engine:
     def __init__(self):
@@ -894,6 +974,9 @@ class Engine:
             from . import trainer
             return trainer.run(self, job, p)
         job["message"] = "Vorbereitung …"
+        if mode == "photochar":  # Foto + Charakter: nur ein Ausschnitt um die Maske wird neu gemalt (Inpaint)
+            p = self._photochar_setup(job, p)
+            mode = "inpaint"
 
         steps = int(p.get("steps", 28))
         if not 1 <= steps <= MAX_STEPS:
@@ -922,8 +1005,8 @@ class Engine:
         if base_seed < 0:
             base_seed = random.randint(0, MAX_SEED)
 
-        init = decode_image(p.get("init_image"))
-        mask = decode_image(p.get("mask"))
+        init = p["_init"] if "_init" in p else decode_image(p.get("init_image"))
+        mask = p["_mask"] if "_mask" in p else decode_image(p.get("mask"))
         strength = float(p.get("strength", 0.6))
 
         # ---- Pipeline wählen
@@ -1043,6 +1126,30 @@ class Engine:
                 print("LoRA-Gewichte nicht zurückgesetzt:", e)
         job["preview"] = None
 
+    def _photochar_setup(self, job: dict, p: dict) -> dict:
+        """Volles Foto + Maske dekodieren, Ausschnitt bestimmen und den Auftrag in einen Inpaint-Auftrag für den
+        Ausschnitt umschreiben. Das Einsetzen ins volle Foto passiert in _loop (nach dem Gesichts-Fix)."""
+        full = decode_image(p.get("init_image"))
+        mask = decode_image(p.get("mask"))
+        if full is None:
+            raise RuntimeError("Kein Foto angegeben.")
+        if mask is None:
+            raise RuntimeError("Keine Maske angegeben.")
+        mask = mask.convert("L")
+        if mask.size != full.size:
+            mask = mask.resize(full.size, Image.LANCZOS)
+        blur = int(p.get("mask_blur", 8))
+        plan = photochar_plan(full.size, mask, p.get("padding"), blur)
+        box, (gw, gh) = plan["box"], plan["size"]
+        alpha = photochar_alpha(mask, box, plan["blur_src"])
+        # große Daten-URLs nicht bis zum Aufräumen der Jobliste im Speicher halten
+        job["params"] = {k: v for k, v in job["params"].items() if k not in ("init_image", "mask")}
+        q = {k: v for k, v in p.items() if k not in ("init_image", "mask", "hires", "variation", "regions", "controlnet")}
+        q.update(mode="inpaint", width=gw, height=gh, inpaint_only_masked=False,
+                 _init=full.crop(box), _mask=mask.crop(box), _paste=(full, box, alpha))
+        job["message"] = f"Foto {full.width}×{full.height} · Ausschnitt {box[2] - box[0]}×{box[3] - box[1]} → {gw}×{gh}"
+        return q
+
     def _embed_pos(self, prompt: str):
         cond, _ = self._compel(prompt)
         return cond
@@ -1153,6 +1260,10 @@ class Engine:
                 if job["cancel"]:
                     break
 
+            paste = p.get("_paste")
+            if paste:  # Foto + Charakter: Ausschnitt ins volle Foto einsetzen
+                img = photochar_paste(paste[0], img, paste[1], paste[2])
+
             if p.get("lora_preview"):
                 job["images"].append({"url": self._save_lora_preview(img, p["lora_preview"]), "seed": seed,
                                       "width": img.width, "height": img.height})
@@ -1162,6 +1273,11 @@ class Engine:
                         prompt=used_prompt, negative=used_neg)
             for k in ("init_image", "mask"):
                 meta.pop(k, None)
+            for k in [k for k in meta if k.startswith("_")]:  # interne Daten (z. B. Foto + Charakter)
+                meta.pop(k)
+            if paste:
+                meta.update(mode="photochar", photochar_box=list(paste[1]))
+                meta.pop("inpaint_only_masked", None)
             if meta.get("ip"):
                 meta["ip"] = {k: v for k, v in meta["ip"].items() if k != "images"}
             if meta.get("controlnet"):

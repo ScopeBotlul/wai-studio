@@ -26,6 +26,7 @@
 <nav class="sidebar" id="nav">
   <button data-tab="txt2img" class="active"><i>✎</i>Prompt → Bild</button>
   <button data-tab="img2img"><i>⇄</i>Bild → Bild</button>
+  <button data-tab="photochar"><i>📷</i>Foto + Charakter</button>
   <button data-tab="video"><i>🎬</i>Bild → Video</button>
   <button data-tab="comic"><i>▦</i>Comic Studio</button>
   <button data-tab="browser"><i>⌕</i>LoRA-Browser</button>
@@ -98,6 +99,39 @@
         <div id="i2i-controls"></div>
       </div>
       <div class="output" id="i2i-output"></div>
+    </div>
+  </section>
+
+  <!-- ============ Foto + Charakter ============ -->
+  <section class="tab" id="tab-photochar">
+    <div class="split">
+      <div class="controls">
+        <div class="card">
+          <h4>📷 Foto <span class="hint" id="pc-photo-info"></span></h4>
+          <div class="dropzone pc-drop" id="pc-drop">
+            <div class="drop-hint">Foto hierher ziehen, einfügen (Strg+V) oder <u>klicken</u></div>
+            <img id="pc-drop-img" class="hidden" alt="">
+            <input type="file" id="pc-file" accept="image/*" hidden>
+          </div>
+          <div class="hint">Ein echtes Foto (Zimmer, Straße, Park …). Es bleibt in voller Auflösung – die KI malt nur rund um die Figur neu.</div>
+        </div>
+        <div id="pc-controls"></div>
+        <div class="card">
+          <h4>🧍 Charakter</h4>
+          <div class="row wrap">
+            <button class="btn small" id="pcc-fromfile" title="Bild einer Figur vom Rechner laden – sie wird automatisch ausgeschnitten">📂 Aus Datei</button>
+            <button class="btn small" id="pcc-fromgal" title="Bild aus der Galerie wählen – die Figur wird automatisch ausgeschnitten">▣ Aus Galerie</button>
+            <input type="file" id="pcc-file" accept="image/*" hidden>
+          </div>
+          <label class="chk"><input type="checkbox" id="pcc-bg" checked> Schlichter Hintergrund (zum Ausschneiden)</label>
+          <div class="pc-pose" id="pcc-pose"></div>
+          <div class="hint">Der Prompt oben beschreibt den Charakter. „Generieren“ (rechts) erzeugt ihn, dann am Ergebnis „➕ Ins Foto setzen“.</div>
+        </div>
+      </div>
+      <div class="output pc-output">
+        <div class="card pc-stage-card" id="pc-stage-card"></div>
+        <div id="pc-output"></div>
+      </div>
     </div>
   </section>
 
@@ -203,7 +237,7 @@
     </div>
     <div class="browser-head gal-filters hidden" id="gal-filters">
       <select id="gal-mode" title="Nur Bilder einer Art"><option value="">Alle Arten</option><option value="txt2img">Prompt → Bild</option>
-        <option value="img2img">Variation</option><option value="inpaint">Inpainting</option><option value="outpaint">Outpainting</option><option value="upscale">Hochskaliert</option></select>
+        <option value="img2img">Variation</option><option value="inpaint">Inpainting</option><option value="outpaint">Outpainting</option><option value="upscale">Hochskaliert</option><option value="photochar">Foto + Charakter</option></select>
       <select id="gal-lora" title="Nur Bilder mit dieser LoRA"><option value="">Alle LoRAs</option></select>
       <label class="date">von <input type="date" id="gal-from"></label>
       <label class="date">bis <input type="date" id="gal-to"></label>
@@ -428,5 +462,6 @@
 <script src="tagger.js"></script>
 <script src="booru.js"></script>
 <script src="video.js"></script>
+<script src="photochar.js"></script>
 </body>
 </html>

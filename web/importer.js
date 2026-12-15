@@ -12,7 +12,7 @@ const Importer = {
       P = { prompt: pos.trim(), negative: rest ? rest.split('\n')[0].trim() : '' };
     }
     if (!P || !(P.prompt || P.ui?.prompt || P.ui?.pstate))  // fremdes Bild ohne Daten: Inhalt per Tagger erkennen
-      return Tagger.open(dataURL, { target: id === 'i2i' ? 'i2i' : 't2i', note: 'Im Bild stecken keine Generierungsdaten – stattdessen die Tags, die der Tagger im Bild erkennt:' });
+      return Tagger.open(dataURL, { target: id === 'i2i' || id === 'pc' ? id : 't2i', note: 'Im Bild stecken keine Generierungsdaten – stattdessen die Tags, die der Tagger im Bild erkennt:' });
     this.dialog(id, P, { image: dataURL, source: r.params ? 'WAI Studio' : r.a1111?.source || 'Bild-Metadaten',
       notes: r.a1111?.notes || [], raw: r.parameters || '', missing: r.a1111?.missing_loras || [] });
   },
@@ -221,7 +221,7 @@ const ModelDrop = {
     if (r.kind === 'lora') {
       toast(r.existed ? `LoRA „${r.name}“ war schon installiert` : `LoRA „${r.name}“ installiert`, 'ok');
       if (typeof BR !== 'undefined' && BR.src === 'local') BR.local?.();  // const-Objekte liegen nicht auf window
-      const id = tab === 'txt2img' ? 't2i' : tab === 'img2img' ? 'i2i' : null;
+      const id = tab === 'txt2img' ? 't2i' : tab === 'img2img' ? 'i2i' : tab === 'photochar' ? 'pc' : null;
       if (id) {  // gleich in den aktuellen Prompt
         const m = (await api('/api/loras').catch(() => [])).find(x => x.name === r.name || x.name.split('/').pop() === r.name);
         if (m) addLora(id, m);

@@ -19,7 +19,7 @@ const BooruImport = {
 
   /* Bild in den Dialog ziehen oder einfügen → Tagger; ein gezogener Link (z. B. Danbooru-Beitrag) → Feld + Laden */
   bindDrop(id, wrap, inp) {
-    const tagger = data => Tagger.open(data, { target: id === 'i2i' ? 'i2i' : 't2i' });
+    const tagger = data => Tagger.open(data, { target: id === 'i2i' || id === 'pc' ? id : 't2i' });
     const imgFile = list => [...(list || [])].find(f => f.type.startsWith('image/'));
     let depth = 0;
     const off = () => { depth = 0; wrap.classList.remove('bo-drag'); };

@@ -719,7 +719,7 @@ TagAC.init();
    Ausschnitt (Gesicht / Figur / ganzes Bild) eines generierten Bildes als Referenz übernehmen.
    Tipp: immer EIN gutes Vorbild verwenden – Panel für Panel weiterzureichen lässt die Figur „wandern“. */
 const RefCrop = {
-  TARGETS: { cm: 'Comic Studio', t2i: 'Prompt → Bild', i2i: 'Bild → Bild' },
+  TARGETS: { cm: 'Comic Studio', t2i: 'Prompt → Bild', i2i: 'Bild → Bild', pc: 'Foto + Charakter' },
   async open(url, target = 'cm') {
     let img;
     try { img = await loadImage(url); } catch { return toast('Bild konnte nicht geladen werden', 'err'); }

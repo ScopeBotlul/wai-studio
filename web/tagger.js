@@ -4,7 +4,7 @@
    welche Prompt-Tags im Bild kaum zu sehen sind. Ausgewählte Tags landen in Prompt → Bild oder Bild → Bild. */
 const Tagger = {
   RATING: { general: 'harmlos', sensitive: 'leicht freizügig', questionable: 'freizügig', explicit: 'explizit' },
-  TARGETS: [['t2i', 'Prompt → Bild', 'txt2img'], ['i2i', 'Bild → Bild', 'img2img']],
+  TARGETS: [['t2i', 'Prompt → Bild', 'txt2img'], ['i2i', 'Bild → Bild', 'img2img'], ['pc', 'Foto + Charakter', 'photochar']],
 
   /* src: Daten- oder normale URL. opts.target: 't2i' | 'i2i', opts.prompt: Prompt des Bildes (zeigt, was fehlt),
      opts.note: Hinweis oben (z. B. „keine Generierungsdaten“). */

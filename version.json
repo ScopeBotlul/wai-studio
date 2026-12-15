@@ -1,7 +1,9 @@
 {
-  "version": "1.5.56",
+  "version": "1.5.57",
   "name": "WAI Studio",
   "changes": [
-    "Schneller bei vielen LoRAs: „LoRA hinzufügen“ und LoRA-Browser → Installiert öffnen beim zweiten Mal sofort (gemerkte Liste, Aktualisierung im Hintergrund), Vorschaubilder in Kartengröße und vom Browser gespeichert, LoRA-Liste wird schon beim Programmstart vorbereitet"
+    "Neu: Bereich „📷 Foto + Charakter“ – Anime-Figur mit WAI erzeugen, automatisch ausschneiden und in ein echtes Foto setzen (verschieben, skalieren, drehen, Schatten, Farbe angleichen, Vordergrund-Pinsel)",
+    "Neu: Szene erkennen – findet Stühle, Sofas, Betten, Personen usw. im Foto; per Klick hinsetzen, danebenstellen oder hinlegen, Haltung und Größe werden automatisch gesetzt",
+    "Neu: ✨ Einpassen – WAI malt nur den Bereich um die Figur neu, das Foto bleibt in voller Auflösung"
   ]
 }
