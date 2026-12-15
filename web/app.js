@@ -2638,6 +2638,7 @@ const GAL = {
       { label: '⧉ Prompt kopieren', act: withInfo((info, p, P) => P?.prompt ? this.copyText(P.prompt, 'Prompt kopiert') : toast('Kein Prompt im Bild.', 'err')) },
       { label: '⧉ Seed kopieren', act: withInfo((info, p, P) => P?.seed != null ? this.copyText(String(P.seed), `Seed ${P.seed} kopiert`) : toast('Kein Seed im Bild.', 'err')) },
       { label: '🏷 Tags erkennen', act: withInfo((info, p, P) => Tagger.open(it.url, { prompt: P?.prompt || null })) },
+      { label: 'ℹ Bild-Info', act: () => ImgInfo.fromGallery(it) },
       '-',
       { label: 'Variation', act: withInfo((info, p) => I2I.fromURL(it.url, 'img2img', p)) },
       { label: 'Hochskalieren', act: withInfo((info, p) => I2I.fromURL(it.url, 'upscale', p)) },

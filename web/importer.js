@@ -5,15 +5,15 @@ const Importer = {
   /* Datei bzw. Bild-URL → Daten lesen → Dialog */
   async fromDataURL(id, dataURL) {
     let r;
-    try { r = await post('/api/pnginfo', { image: dataURL }); } catch (e) { return toast(e.message, 'err'); }
-    let P = r.params || r.a1111?.params || null;
+    try { r = await post('/api/pnginfo', { image: dataURL, full: true }); } catch (e) { return toast(e.message, 'err'); }
+    let P = r.params || r.a1111?.params || r.comfy || r.novelai || null;
     if (!P && r.parameters) {  // unbekanntes Format: wenigstens Prompt und Negativ-Prompt
       const [pos, rest] = r.parameters.split('\nNegative prompt:');
       P = { prompt: pos.trim(), negative: rest ? rest.split('\n')[0].trim() : '' };
     }
     if (!P || !(P.prompt || P.ui?.prompt || P.ui?.pstate))  // fremdes Bild ohne Daten: Inhalt per Tagger erkennen
       return Tagger.open(dataURL, { target: id === 'i2i' || id === 'pc' ? id : 't2i', note: 'Im Bild stecken keine Generierungsdaten – stattdessen die Tags, die der Tagger im Bild erkennt:' });
-    this.dialog(id, P, { image: dataURL, source: r.params ? 'WAI Studio' : r.a1111?.source || 'Bild-Metadaten',
+    this.dialog(id, P, { image: dataURL, source: r.params ? 'WAI Studio' : r.a1111?.source || (r.comfy ? 'ComfyUI' : r.novelai ? 'NovelAI' : 'Bild-Metadaten'),
       notes: r.a1111?.notes || [], raw: r.parameters || '', missing: r.a1111?.missing_loras || [] });
   },
 
@@ -158,7 +158,8 @@ const Importer = {
       depth = 0; section.classList.remove('imp-drag');
       if (e.defaultPrevented || !isImg(e)) return;  // eigene Ablageflächen (z. B. Referenzbild) haben Vorrang
       e.preventDefault();
-      const f = [...e.dataTransfer.files].find(x => x.type.startsWith('image/'));
+      const files = [...e.dataTransfer.files];
+      const f = files.find(x => x.type.startsWith('image/')) || files.find(x => /\.(png|jpe?g|webp)$/i.test(x.name));
       let data = null;
       if (f) data = await fileToDataURL(f);
       else {
@@ -169,7 +170,7 @@ const Importer = {
         if (url) try { data = await urlToDataURL(url); } catch { /* fremde Seite ohne Zugriff */ }
       }
       if (!data) return toast('Bitte eine Bilddatei (PNG) hierher ziehen.', 'err');
-      if (!/^data:image\/png/.test(data)) toast('Hinweis: Generierungsdaten stecken meist nur in PNG-Originaldateien.');
+      if (!/^data:(image\/png|application\/octet-stream)/.test(data)) toast('Hinweis: Generierungsdaten stecken meist nur in PNG-Originaldateien.');
       this.fromDataURL(id, data);
     });
   },

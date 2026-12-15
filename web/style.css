@@ -921,3 +921,29 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .pc-galgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin: 10px 0; max-height: 60vh; overflow: auto; }
 .pc-galgrid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; cursor: pointer; background: var(--bg); border: 2px solid transparent; }
 .pc-galgrid img:hover { border-color: var(--accent); }
+
+/* Bild-Info (1.5.63) */
+.btn.tiny { padding: 1px 6px; font-size: 11px; line-height: 1.4; border-radius: 6px; }
+.ii-drop { min-height: 220px; display: grid; place-items: center; cursor: pointer; padding: 8px; }
+.ii-drop img { max-width: 100%; max-height: 52vh; border-radius: 8px; object-fit: contain; display: block; }
+.ii-drop .drop-hint { text-align: center; line-height: 1.7; }
+.ii-facts { display: grid; gap: 4px; margin-top: 10px; font-size: 13px; }
+.ii-facts > div, .ii-grid > div { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.ii-facts span, .ii-grid span { color: var(--muted); min-width: 64px; flex: none; }
+.ii-facts b, .ii-grid b { font-weight: 600; overflow-wrap: anywhere; }
+.ii-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.ii-out { display: flex; flex-direction: column; gap: 12px; }
+.ii-sec { margin-bottom: 12px; }
+.ii-k { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+.ii-text { font-size: 13px; max-height: 30vh; user-select: text; }
+.ii-loras { display: flex; flex-wrap: wrap; gap: 6px; }
+.ii-lora { background: var(--panel2); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+.ii-lora i { color: var(--muted); font-style: normal; margin-left: 2px; }
+.ii-lora.miss { border-color: #c9893a; color: #e0a458; }
+.ii-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 16px; font-size: 13px; }
+.ii-more { margin-top: 10px; font-size: 13px; }
+.ii-more summary, .ii-rawe summary { cursor: pointer; padding: 4px 0; }
+.ii-more .ii-grid { margin-top: 6px; }
+.ii-notes { margin-top: 10px; }
+.ii-rawe { border-top: 1px solid var(--line); padding: 4px 0; }
+.ii-rawe .params { user-select: text; margin: 4px 0 6px; }

@@ -1229,7 +1229,7 @@ def pnginfo(body: dict):
     if "," in data[:100]:
         data = data.split(",", 1)[1]
     try:
-        return read_png_info(base64.b64decode(data))
+        return read_png_info(base64.b64decode(data), full=bool(body.get("full")))
     except Exception as e:
         _err(e)
 
@@ -1307,11 +1307,13 @@ def thumb(path: str):
 
 
 @app.get("/api/gallery/info")
-def gallery_info(path: str):
+def gallery_info(path: str, full: bool = False):
     p = _inside(OUTPUT_DIR, path)
     if not p.exists():
         raise HTTPException(404)
-    info = read_png_info(p.read_bytes())
+    info = read_png_info(p.read_bytes(), full=full)
+    if full:
+        info.setdefault("meta", {})["name"] = p.name
     # Comic-Seite („<Projekt>_seiteN.png“): zusammengesetzt, ohne eigene Generierungsdaten –
     # die stecken in den Panels des Projekts
     m = re.fullmatch(r"(.+)_seite(\d+)\.png", p.name)

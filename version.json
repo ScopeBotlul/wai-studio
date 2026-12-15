@@ -1,8 +1,10 @@
 {
-  "version": "1.5.62",
+  "version": "1.5.63",
   "name": "WAI Studio",
   "changes": [
-    "Foto + Charakter: Beim Ausschneiden werden Hintergrund-Lücken zwischen Haarsträhnen, am Hals oder unter dem Arm jetzt mit entfernt (vorher blieben sie halb weiß stehen)",
-    "Foto + Charakter: kein heller Saum mehr um die ausgeschnittene Figur – die Hintergrundfarbe wird aus den Kanten herausgerechnet"
+    "Neu: Tab „ℹ Bild-Info“ – Bild ablegen oder einfügen und alles sehen, was darin steckt (Prompt, Negativ-Prompt, Modell, LoRAs, Sampler, Seed, Größe, Datei-Infos, alle Rohdaten); mit Knöpfen zum Übernehmen in Prompt → Bild, Bild → Bild, Tagger und Video",
+    "Bild-Info und Import lesen jetzt auch ComfyUI- und NovelAI-Bilder sowie JPEG/WebP aus A1111/Forge (Parameter im EXIF)",
+    "Galerie: Rechtsklick → „ℹ Bild-Info“",
+    "Prompt → Bild: Bild ablegen robuster – Dateien ohne Dateityp-Angabe werden an der Endung erkannt"
   ]
 }

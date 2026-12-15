@@ -149,10 +149,24 @@ def resolve_wildcards(text: str, rng: random.Random) -> str:
     return text
 
 
-def read_png_info(img_bytes: bytes) -> dict:
+def read_png_info(img_bytes: bytes, full: bool = False) -> dict:
+    """Generierungsdaten aus einem Bild. full=True: zusätzlich Datei-Angaben, alle Metadaten, ComfyUI/NovelAI."""
+    from . import imginfo
     img = Image.open(io.BytesIO(img_bytes))
     info = dict(img.info or {})
-    out = {"parameters": info.get("parameters", ""), "params": None}
+    params_txt = info.get("parameters", "")
+    if isinstance(params_txt, bytes):
+        params_txt = params_txt.decode("utf-8", "replace")
+    if not params_txt:  # JPEG/WebP aus A1111/Forge: Parameter im EXIF-Benutzerkommentar
+        uc = imginfo.user_comment(img)
+        if "Steps:" in uc or "Negative prompt:" in uc:
+            params_txt = uc
+    out = {"parameters": params_txt, "params": None}
+    if full:
+        try:
+            out.update(imginfo.describe(img, info, len(img_bytes)))
+        except Exception as e:  # noqa: BLE001 – Zusatzangaben dürfen das Lesen nie verhindern
+            print("Bild-Info unvollständig:", e)
     if "wai_params" in info:
         try:
             out["params"] = json.loads(info["wai_params"])
