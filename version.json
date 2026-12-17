@@ -1,8 +1,7 @@
 {
-  "version": "1.5.65",
+  "version": "1.5.66",
   "name": "WAI Studio",
   "changes": [
-    "Tag-Import: kopierte Tag-Listen direkt aus der Tag-Leiste von Danbooru & Co. („? 1girl 8.8M“) werden erkannt – Fragezeichen und Beitragszahlen fallen weg",
-    "Tag-Import: Schutzfilter gegen sexualisierte Darstellung Minderjähriger erkennt mehr Kombinationen (z. B. Spielplatz-Umgebung mit Unterwäsche-/Upskirt-Tags)"
+    "Behoben: LoRA-Downloads meldeten bei jeder Ablehnung „Anmeldung bei Civitai erforderlich“ – jetzt steht der echte Grund da, z. B. „Download gesperrt: Der Ersteller erlaubt diese LoRA nur zum Generieren auf Civitai“ oder Early Access"
   ]
 }

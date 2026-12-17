@@ -162,6 +162,27 @@ def _run(dl_id: str, url: str, dest: Path, kind: str, meta: dict):
         _update(dl_id, status="fehler", error=str(e), speed=0)
 
 
+def _denied(r, headers: dict) -> str:
+    """Abgelehnter Download (401/403): den echten Grund von Civitai nennen – nicht immer liegt es an der Anmeldung."""
+    msg = ""
+    try:
+        msg = str((r.json() or {}).get("message") or "")
+    except Exception:  # noqa: BLE001 – keine JSON-Antwort
+        pass
+    low = msg.lower()
+    if "disabled download" in low:
+        return ("Download gesperrt: Der Ersteller erlaubt diese LoRA nur zum Generieren direkt auf Civitai, "
+                "nicht zum Herunterladen. Mit einem Login lässt sich das nicht ändern.")
+    if "early access" in low or "purchase" in low or "paid" in low or "membership" in low:
+        return f"Nur mit Early Access bzw. Kauf auf Civitai freigeschaltet. (Civitai: {msg})"
+    if "Authorization" not in headers:
+        return "Anmeldung bei Civitai erforderlich (Einstellungen → Civitai-Login)."
+    if r.status_code == 401 and ("token" in low or "api key" in low or "unauthorized" == low.strip() or not msg):
+        return ("Civitai lehnt den API-Key ab – bitte in den Einstellungen neu anmelden"
+                + (f" (Civitai: {msg})." if msg else "."))
+    return f"Civitai verweigert den Download (HTTP {r.status_code})" + (f": {msg}" if msg else ".")
+
+
 class StallError(Exception):
     pass
 
@@ -169,7 +190,7 @@ class StallError(Exception):
 def _stream(dl_id: str, url: str, headers: dict, part: Path, done: int, total: int) -> tuple[int, int]:
     with requests.get(url, headers=headers, stream=True, timeout=(20, 30), allow_redirects=True) as r:
         if r.status_code in (401, 403):
-            raise RuntimeError("Anmeldung bei Civitai erforderlich (Einstellungen → Civitai-Login).")
+            raise RuntimeError(_denied(r, headers))
         if r.status_code == 416:  # Bereich nicht erfüllbar: fertig – oder die Teildatei passt nicht
             m = re.search(r"/\s*(\d+)", r.headers.get("content-range", ""))
             size = int(m.group(1)) if m else total

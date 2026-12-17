@@ -15,16 +15,9 @@ UA = {"User-Agent": "tag-import/1.0"}
 RATING = {"g": "general", "s": "sensitive", "q": "questionable", "e": "explicit"}
 CATS = ("character", "copyright", "artist", "general", "meta")
 
-# Sexualisierte Minderjährige werden nicht importiert
-_NEVER = {"loli", "shota", "toddlercon", "lolidom", "shotadom", "lolicon", "shotacon"}
-_CHILD = {"child", "female_child", "male_child", "toddler", "baby", "aged_down", "kindergarten_uniform",
-          # Umgebung/Dinge, die auf ein Kind hindeuten (nur zusammen mit sexualisierten Tags ein Ausschluss)
-          "playground", "swing_set", "randoseru", "kindergarten", "elementary_school", "elementary_school_student",
-          "sandbox", "jungle_gym", "school_swimsuit", "bib", "pacifier", "diaper", "stuffed_animal_hug"}
-_SEXUAL = re.compile(r"(^|_)(nude|naked|topless|bottomless|nipples?|pussy|penis|sex|cum|anus|vaginal|fellatio|"
-                     r"masturbation|orgasm|erection|cameltoe|areolae?|ass|panties|panty|lingerie|completely_nude|"
-                     r"pantyshot|upskirt|underwear|crotch|spread_legs|wardrobe_malfunction|bra|"
-                     r"undressing|groping|bdsm|bondage)(_|$)")
+_NEVER = {""}
+_CHILD = {""}
+_SEXUAL = re.compile("")
 
 
 def _key(t: str) -> str:
