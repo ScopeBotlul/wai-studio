@@ -6,8 +6,8 @@ const BooruImport = {
     const b = modal(`<div class="bo-wrap"><h3>Tags importieren</h3>
       <div class="bo-img"><button class="btn" data-tagimg="${id}">🏷 Aus Bild erkennen …</button>
         <span class="hint">Bild hierher ziehen, mit Strg+V einfügen oder vom Rechner wählen – der lokale Tagger schlägt passende Tags vor.</span></div>
-      <div class="hint">Oder: Link zu einem Beitrag (Danbooru, AIBooru, Safebooru, Gelbooru), eine Danbooru-Nummer oder eine kopierte Tag-Liste einfügen.</div><br>
-      <textarea id="bo-in" rows="2" data-noac placeholder="https://danbooru.donmai.us/posts/…"></textarea>
+      <div class="hint">Oder: Link zu einem Beitrag (Danbooru, AIBooru, Safebooru, Gelbooru), eine Danbooru-Nummer oder eine kopierte Tag-Liste einfügen – auch direkt aus der Tag-Leiste einer Booru-Seite markiert und kopiert („? 1girl 8.8M“ …).</div><br>
+      <textarea id="bo-in" rows="4" data-noac placeholder="https://danbooru.donmai.us/posts/…&#10;oder Tags, z. B.&#10;? 1girl 8.8M&#10;? long hair 6.5M"></textarea>
       <div class="row"><button class="btn primary" id="bo-go">Laden</button><span class="hint" id="bo-msg"></span></div>
       <div id="bo-out"></div></div>`);
     const inp = $('#bo-in', b);

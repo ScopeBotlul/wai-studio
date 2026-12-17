@@ -1,11 +1,8 @@
 {
-  "version": "1.5.64",
+  "version": "1.5.65",
   "name": "WAI Studio",
   "changes": [
-    "Neu: eigener Bereich „⤢ Hochskalieren“ (vorher ein Modus in Bild → Bild) – alle „Hochskalieren“-Knöpfe führen jetzt dorthin",
-    "Neu: KI-Upscaler (Real-ESRGAN, Anime- und Foto-Modell) – deutlich schärfer als bisher, ×1 (nur verbessern) bis ×4, braucht das Bild-Modell nicht",
-    "Neu: GIFs, animierte WebPs und Videos hochskalieren bzw. verbessern – Bild für Bild, mit gleichen Bildzeiten, Schleife und Transparenz; Ausgabe als GIF, WebP oder MP4",
-    "„KI + Details (WAI)“: erst KI-Upscaler, dann malt WAI feine Details neu – schärferer Ausgangspunkt als vorher",
-    "Hochskalier-Modelle lassen sich im Update-Center → Modelle vorab laden oder löschen"
+    "Tag-Import: kopierte Tag-Listen direkt aus der Tag-Leiste von Danbooru & Co. („? 1girl 8.8M“) werden erkannt – Fragezeichen und Beitragszahlen fallen weg",
+    "Tag-Import: Schutzfilter gegen sexualisierte Darstellung Minderjähriger erkennt mehr Kombinationen (z. B. Spielplatz-Umgebung mit Unterwäsche-/Upskirt-Tags)"
   ]
 }

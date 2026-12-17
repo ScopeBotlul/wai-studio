@@ -17,9 +17,14 @@ CATS = ("character", "copyright", "artist", "general", "meta")
 
 # Sexualisierte Minderjährige werden nicht importiert
 _NEVER = {"loli", "shota", "toddlercon", "lolidom", "shotadom", "lolicon", "shotacon"}
-_CHILD = {"child", "female_child", "male_child", "toddler", "baby", "aged_down", "kindergarten_uniform"}
+_CHILD = {"child", "female_child", "male_child", "toddler", "baby", "aged_down", "kindergarten_uniform",
+          # Umgebung/Dinge, die auf ein Kind hindeuten (nur zusammen mit sexualisierten Tags ein Ausschluss)
+          "playground", "swing_set", "randoseru", "kindergarten", "elementary_school", "elementary_school_student",
+          "sandbox", "jungle_gym", "school_swimsuit", "bib", "pacifier", "diaper", "stuffed_animal_hug"}
 _SEXUAL = re.compile(r"(^|_)(nude|naked|topless|bottomless|nipples?|pussy|penis|sex|cum|anus|vaginal|fellatio|"
-                     r"masturbation|orgasm|erection|cameltoe|areolae?|ass|panties|lingerie|completely_nude)(_|$)")
+                     r"masturbation|orgasm|erection|cameltoe|areolae?|ass|panties|panty|lingerie|completely_nude|"
+                     r"pantyshot|upskirt|underwear|crotch|spread_legs|wardrobe_malfunction|bra|"
+                     r"undressing|groping|bdsm|bondage)(_|$)")
 
 
 def _key(t: str) -> str:
@@ -90,6 +95,19 @@ def _gelbooru(pid: str) -> tuple[dict, str, str]:
     return out, (m.group(1).lower() if m else ""), "Gelbooru"
 
 
+_COUNT = re.compile(r"\s+\d+(?:[.,]\d+)?\s*[kKmM]?$")
+
+
+def _clean(t: str) -> str:
+    """Eine Zeile aus der Booru-Seitenleiste: „? 1girl 8.8M“, „+ - long hair 6.5M“, „• solo (7.4M)“ → Tag."""
+    t = t.strip()
+    t = re.sub(r"^(?:[?+\-–•·*]\s*)+", "", t)          # Wiki-/Plus-/Minus-Zeichen vorn
+    t = re.sub(r"\s*\(\s*\d+(?:[.,]\d+)?\s*[kKmM]?\s*\)$", "", t)  # „(7.4M)“
+    if " " in t:
+        t = _COUNT.sub("", t)                          # Beitragszahl hinten: 8.8M, 199k, 424
+    return t.strip()
+
+
 def _nice(t: str) -> str:
     return t.replace("_", " ") if len(t) > 3 else t  # kurze Smileys wie o_o behalten ihren Unterstrich
 
@@ -120,7 +138,7 @@ def load(source: str) -> dict:
             raise ValueError("Diesen Link kenne ich nicht. Unterstützt: Beiträge von Danbooru, AIBooru, Safebooru und Gelbooru.")
     else:
         # kopierte Liste: mit Kommas/Zeilen getrennt, sonst (Danbooru-Suchfeld) mit Leerzeichen
-        names = [t.strip() for t in (re.split(r"[,\n]", s) if re.search(r"[,\n]", s) else s.split())]
+        names = [_clean(t) for t in (re.split(r"[,\n]", s) if re.search(r"[,\n]", s) else s.split())]
         groups, rating, site = _grouped([t for t in names if t][:500]), "", "Tag-Liste"
     _check([t for l in groups.values() for t in l], rating)
     return {"site": site, "rating": rating, "url": url,
