@@ -1,11 +1,10 @@
 {
-  "version": "1.5.72",
+  "version": "1.5.73",
   "name": "WAI Studio",
   "changes": [
-    "Video-LoRAs: Aktivierungswörter erscheinen jetzt immer – auch beim Hinzufügen über den LoRA-Browser („🎬 Im Video verwenden“) und direkt nach dem Download (vorher fehlten sie dort); schon hinzugefügte LoRAs bekommen sie automatisch nachgetragen",
-    "Bei nur einem Aktivierungswort steht es jetzt sichtbar unter der LoRA; hat eine LoRA keine, kommt ein Hinweis",
-    "Video-LoRA-Karten unter „Installiert“ zeigen die Aktivierungswörter",
-    "LoRA-Browser merkt sich die Stelle: nach „→ Prompt“ / „→ Comic“ und zurück, nach einem Abstecher zu Civitai oder zur Merkliste und nach dem Bearbeiten einer LoRA geht es unter „Installiert“ genau dort weiter, wo man war",
-    "Jeder Bereich (Prompt → Bild, Galerie, LoRA-Browser …) behält beim Wechseln seine eigene Scroll-Position"
+    "Neu: „🇩🇪 Deutsch“ im Prompt-Kopf – zeigt unter jedem Prompt-Feld (auch Negativ und Freitext) dauerhaft, was die Tags auf Deutsch bedeuten; Maus auf ein Wort zeigt den englischen Tag. Bearbeitet wird weiter auf Englisch (das versteht das Bildmodell)",
+    "Tags, die nicht im Wörterbuch stehen, übersetzt das Offline-Übersetzungsmodell einmal und merkt sie sich; Figurennamen und LoRA-Trigger bleiben unverändert",
+    "LoRA-Browser bei Tausenden LoRAs nochmals schneller: die LoRA-Ordner werden auf einen Rutsch gelesen statt Datei für Datei (Liste 3–4× schneller aufgebaut)",
+    "Die LoRA-Liste wartet nicht mehr alle 2 Minuten auf einen kompletten Neuaufbau – der läuft jetzt im Hintergrund"
   ]
 }

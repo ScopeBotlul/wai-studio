@@ -72,6 +72,7 @@ Beim Tippen in jedem Prompt-Feld erscheinen passende Danbooru-Tags mit Häufigke
 
 ### Auf Deutsch schreiben
 - **„🇩🇪 → Tags“** im Prompt-Kopf (auch im Comic Studio für Figur und Panel): deutsche Beschreibung als Stichworte oder Sätze eingeben, z. B. „Frieren sitzt lächelnd auf einem Baumstamm im Wald, Winterjacke“ → `frieren, sitting, smile, log, forest, winter coat`. Vor dem Einfügen lassen sich die Tags prüfen und abwählen; die Tags werden automatisch in die passenden Felder sortiert.
+- **„🇩🇪 Deutsch“** im Prompt-Kopf: zeigt unter jedem Prompt-Feld (auch Negativ-Prompt und Freitext), was die Tags auf Deutsch bedeuten – Maus auf ein Wort zeigt den englischen Tag. Unbekannte Tags übersetzt das Offline-Modell einmal und merkt sie sich (`models/tagger/tags_de_mt.json`); Figurennamen und LoRA-Trigger bleiben, wie sie sind.
 - Ablauf: Abschnitte, die im deutschen Tag-Wörterbuch stehen, werden direkt zum Tag; Figurennamen und LoRA-Trigger bleiben unverändert; der Rest wird mit opus-mt-de-en übersetzt und mit der Danbooru-Liste abgeglichen. Alles offline, ohne Grafikspeicher.
 - **Handlungen** bleiben erhalten: „schaut auf ein Haus“ → `looking at house` + `house`, „hält ein Schwert“ → `holding sword`, „lehnt an einer Wand“ → `leaning on wall`. Gibt es dafür keinen Danbooru-Tag, wird eine kurze englische Phrase eingefügt (im Dialog blau mit „Phrase“ markiert); SDXL versteht solche Phrasen meist.
 - Die **Autovervollständigung** versteht Deutsch („rote Ha…“ → `red hair · rote Haare`), unter dem aktiven Feld steht die deutsche Bedeutung der Tags.

@@ -118,13 +118,31 @@ def split_tags(text: str) -> list[str]:
 
 
 # ------------------------------------------------------------------ Metadaten-Speicher
-def _cache_file(p: Path) -> Path:
+def _cache_file(p: Path, size: int | None = None) -> Path:
     safe = re.sub(r"[^\w\-.]", "_", p.stem)[:80]
-    return META_CACHE / f"{safe}_{p.stat().st_size}.json"
+    return META_CACHE / f"{safe}_{p.stat().st_size if size is None else size}.json"
+
+
+_OWN: dict = {}  # Pfad → liegt in models/loras? (resolve() ist unter Windows teuer – bei Tausenden LoRAs spürbar)
 
 
 def _is_own(p: Path) -> bool:
-    return LORA_DIR.resolve() in p.resolve().parents
+    k = str(p)
+    hit = _OWN.get(k)
+    if hit is None:
+        root = str(LORA_DIR).rstrip("\\/").lower()
+        low = k.lower()
+        if low.startswith(root) and low[len(root):len(root) + 1] in ("\\", "/"):
+            hit = True  # liegt direkt darunter – kein Auflösen nötig
+        else:
+            try:
+                hit = LORA_DIR.resolve() in p.resolve().parents  # z. B. Verknüpfungen
+            except OSError:
+                hit = False
+        if len(_OWN) > 50000:
+            _OWN.clear()
+        _OWN[k] = hit
+    return hit
 
 
 def meta_file(p: Path) -> Path:

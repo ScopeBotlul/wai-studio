@@ -350,6 +350,99 @@ def german_of(tag: str) -> str | None:
     return de_dict().get(tag.replace("_", " ").lower())
 
 
+# ------------------------------------------------------------------ Anzeige „Prompts auf Deutsch“
+QUALITY_DE = {  # Qualitäts-/Negativ-Tags: stehen in keiner Tagliste, kommen aber in fast jedem Prompt vor
+    "masterpiece": "Meisterwerk", "best quality": "beste Qualität", "amazing quality": "herausragende Qualität",
+    "high quality": "hohe Qualität", "good quality": "gute Qualität", "normal quality": "normale Qualität",
+    "low quality": "niedrige Qualität", "worst quality": "schlechteste Qualität", "bad quality": "schlechte Qualität",
+    "very aesthetic": "sehr ästhetisch", "aesthetic": "ästhetisch", "displeasing": "unschön", "very displeasing": "sehr unschön",
+    "absurdres": "sehr hohe Auflösung", "highres": "hohe Auflösung", "lowres": "niedrige Auflösung", "newest": "neuester Stil",
+    "recent": "neuerer Stil", "mid": "mittlerer Zeitraum", "early": "früher Stil", "old": "alter Stil",
+    "bad anatomy": "fehlerhafte Anatomie", "bad hands": "fehlerhafte Hände", "bad feet": "fehlerhafte Füße",
+    "extra fingers": "zusätzliche Finger", "missing fingers": "fehlende Finger", "fewer digits": "zu wenige Finger",
+    "extra digits": "zu viele Finger", "extra arms": "zusätzliche Arme", "extra legs": "zusätzliche Beine",
+    "deformed": "verformt", "disfigured": "entstellt", "mutated hands": "verformte Hände", "poorly drawn hands": "schlecht gezeichnete Hände",
+    "poorly drawn face": "schlecht gezeichnetes Gesicht", "jpeg artifacts": "JPEG-Artefakte", "blurry": "unscharf",
+    "signature": "Signatur", "watermark": "Wasserzeichen", "username": "Benutzername", "artist name": "Künstlername",
+    "text": "Text", "error": "Fehler", "cropped": "abgeschnitten", "censored": "zensiert", "uncensored": "unzensiert",
+    "sketch": "Skizze", "monochrome": "einfarbig", "greyscale": "Graustufen", "logo": "Logo", "simple background": "einfacher Hintergrund",
+    "nsfw": "freizügig (NSFW)", "sfw": "jugendfrei (SFW)", "safe": "harmlos", "sensitive": "anzüglich", "questionable": "fragwürdig",
+    "explicit": "explizit", "score 9": "Wertung 9", "score 8 up": "Wertung ab 8", "score 7 up": "Wertung ab 7",
+}
+MT_FILE = TAGGER_DIR / "tags_de_mt.json"   # per Modell übersetzte Tags, die nicht im Wörterbuch stehen
+_mtc: dict | None = None
+_cats: dict | None = None
+_mt_lock = threading.Lock()
+
+
+def _mt_cache() -> dict:
+    global _mtc
+    if _mtc is None:
+        try:
+            _mtc = json.loads(MT_FILE.read_text(encoding="utf-8")) if MT_FILE.exists() else {}
+        except Exception:
+            _mtc = {}
+    return _mtc
+
+
+def _tag_cat(key: str) -> int | None:
+    """Danbooru-Kategorie eines Tags (0 allgemein, 1 Künstler, 3 Werk, 4 Figur, 5 Meta) – None, wenn unbekannt."""
+    global _cats
+    if _cats is None:
+        from . import tags as tagmod
+        c: dict = {}
+        for name, cat, cnt, alias in tagmod._load():
+            c.setdefault(name.replace("_", " ").lower(), cat)
+        _cats = c
+    return _cats.get(key)
+
+
+def _mt_ok(key: str) -> bool:
+    """Nur Beschreibungen übersetzen – keine Figuren-, Werk- oder Künstlernamen, keine LoRA-Trigger (Kunstwörter)."""
+    if not key or len(key) > 120 or not re.fullmatch(r"[a-z][a-z' \-]*[a-z]", key):
+        return False
+    cat = _tag_cat(key)
+    if cat is not None:
+        return cat in (0, 5)
+    return len(key.split()) >= 3  # unbekannt: nur ganze Wortgruppen (Freitext), keine Einzelwörter wie Trigger
+
+
+def _clean(t: str) -> str:
+    t = re.sub(r"^\(+|(:[\d.]+)?\)+$", "", str(t)).replace("\\", "").strip()
+    return re.sub(r"\s+", " ", t.replace("_", " ")).lower()
+
+
+def german_many(tags: list, mt: bool = False) -> dict:
+    """Tag → deutsch für die Anzeige unter den Prompt-Feldern. mt: Unbekanntes mit dem Übersetzungsmodell (offline) übersetzen."""
+    out, todo = {}, {}
+    d, mc = de_dict(), _mt_cache()
+    for t in tags:
+        k = _clean(t)
+        de = QUALITY_DE.get(k) or d.get(k) or mc.get(k)
+        if de:
+            out[t] = de
+        elif mt and k not in mc and _mt_ok(k):
+            todo.setdefault(k, []).append(t)
+    if todo:
+        keys = list(todo)[:120]
+        with _mt_lock:
+            res = _mt(keys, EN_DE, beams=1, batch=32)
+            for k, de in zip(keys, res):
+                de = de.strip().rstrip(".")
+                ok = de and len(de) <= 160 and de.lower() != k
+                mc[k] = de if ok else ""   # "" = versucht, nichts Brauchbares – nicht nochmal übersetzen
+                if ok:
+                    for t in todo[k]:
+                        out[t] = de
+            try:
+                tmp = MT_FILE.with_suffix(".tmp")
+                tmp.write_text(json.dumps(mc, ensure_ascii=False, indent=0), encoding="utf-8")
+                tmp.replace(MT_FILE)
+            except OSError:
+                pass
+    return out
+
+
 # ------------------------------------------------------------------ Englisch -> Tags
 STOP = {"a", "an", "the", "her", "his", "their", "its", "is", "are", "was", "be", "she", "he", "it", "they", "who",
         "which", "that", "this", "of", "to", "in", "on", "at", "from", "into", "by", "has", "have", "very", "some",

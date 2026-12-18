@@ -850,9 +850,67 @@ const DEU = {
     };
   },
 
+  /* „🇩🇪 Deutsch anzeigen“: unter JEDEM Prompt-Feld dauerhaft die deutsche Bedeutung der Tags (Maus drauf = englischer Tag).
+     Erst das Wörterbuch (sofort), dann Unbekanntes per Übersetzungsmodell (offline, wird gemerkt). */
+  view: localStorage.getItem('wai-de-view') === '1',
+  mtTried: new Set(),
+  viewFields() {
+    return $$('.pgrid textarea[data-k], textarea[id$="-prompt"], textarea[id$="-negative"]')
+      .filter(ta => ta.offsetParent && !TagTools.off(ta));
+  },
+  setView(on) {
+    this.view = on;
+    localStorage.setItem('wai-de-view', on ? '1' : '0');
+    $$('[data-deview]').forEach(b => b.classList.toggle('on', on));
+    $$('.de-hint').forEach(e => e.remove());
+    if (on) this.paintAll(true);
+    else { $$('.de-line').forEach(e => e.remove()); $$('textarea').forEach(ta => { delete ta._deVal; }); }
+  },
+  lineOf(ta) {
+    const host = ta.closest('.hlwrap') || ta;
+    let el = host.nextElementSibling?.classList?.contains('de-line') ? host.nextElementSibling : null;
+    if (!el) { el = document.createElement('div'); el.className = 'de-line'; host.after(el); }
+    return el;
+  },
+  render(ta) {
+    const tags = PromptUI.split(ta.value);
+    ta._deVal = ta.value;
+    if (!tags.length) { const h = ta.closest('.hlwrap') || ta; if (h.nextElementSibling?.classList?.contains('de-line')) h.nextElementSibling.remove(); return; }
+    this.lineOf(ta).innerHTML = tags.map(t => {
+      const de = this.cache.get(t);
+      return de ? `<span class="de-t" title="${esc(t)}">${esc(de)}</span>` : `<span class="de-t miss" title="keine Übersetzung – Name, LoRA-Trigger o. Ä.">${esc(t)}</span>`;
+    }).join('<span class="de-sep"> · </span>');
+  },
+  async paintAll(force = false) {
+    if (!this.view || this._painting) return;
+    const fields = this.viewFields().filter(ta => force || ta._deVal !== ta.value);
+    if (!fields.length) return;
+    this._painting = true;
+    try {
+      const all = [...new Set(fields.flatMap(ta => PromptUI.split(ta.value)))];
+      const need = all.filter(t => !this.cache.has(t));
+      if (need.length) {
+        try { const r = await post('/api/translate/german', { tags: need }); need.forEach(t => this.cache.set(t, r[t] || null)); } catch { /* ohne Server: Tags bleiben englisch */ }
+      }
+      fields.forEach(ta => ta.isConnected && this.render(ta));
+      // Unbekanntes einmal mit dem Übersetzungsmodell versuchen (dauert beim ersten Mal ein paar Sekunden)
+      const miss = all.filter(t => !this.cache.get(t) && !this.mtTried.has(t));
+      if (miss.length) {
+        miss.forEach(t => this.mtTried.add(t));
+        try {
+          const r = await post('/api/translate/german', { tags: miss, mt: true });
+          let any = false;
+          miss.forEach(t => { if (r[t]) { this.cache.set(t, r[t]); any = true; } });
+          if (any) fields.forEach(ta => ta.isConnected && this.render(ta));
+        } catch { /* Modell nicht verfügbar */ }
+      }
+    } finally { this._painting = false; }
+  },
+
   /* Unter dem aktiven Feld die deutsche Bedeutung seiner Tags zeigen */
   timer: null,
   hint(ta) {
+    if (this.view) return;  // „Deutsch anzeigen“ zeigt es ohnehin unter jedem Feld
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
       const tags = PromptUI.split(ta.value);
@@ -877,7 +935,13 @@ const DEU = {
     document.addEventListener('click', e => {
       const b = e.target.closest('[data-de]');
       if (b) this.open(b.dataset.de, { shared: b.dataset.shared || null });
+      if (e.target.closest('[data-deview]')) this.setView(!this.view);
     });
+    // Felder ändern sich auch ohne Tippen (Einstellungen übernehmen, Sortieren, Import, anderer Bereich …) → regelmäßig abgleichen
+    let dt;
+    document.addEventListener('input', e => { if (this.view && e.target.tagName === 'TEXTAREA') { clearTimeout(dt); dt = setTimeout(() => this.paintAll(), 300); } });
+    setInterval(() => this.view && !document.hidden && this.paintAll(), 1000);
+    if (this.view) setTimeout(() => this.paintAll(true), 800);
   },
 };
 DEU.init();

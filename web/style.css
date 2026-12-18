@@ -970,3 +970,10 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .lcard.fav { border-color: #ffcc4d66; }
 .btn.small.on#lp-fav, .btn.small.on#br-favonly { border-color: #ffcc4d; color: #ffcc4d; }
 .grid-more { grid-column: 1 / -1; height: 1px; }
+
+/* „🇩🇪 Deutsch anzeigen“ unter den Prompt-Feldern */
+.de-line { font-size: 11.5px; line-height: 1.5; color: color-mix(in srgb, var(--text) 78%, var(--muted)); margin: 3px 2px 4px; white-space: normal; }
+.de-line .de-t.miss { color: var(--muted); font-style: italic; }
+.de-line .de-sep { color: var(--muted); opacity: .6; }
+.btn.small.on[data-deview] { border-color: var(--accent); color: var(--accent); }
+

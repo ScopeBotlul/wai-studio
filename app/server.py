@@ -464,16 +464,48 @@ def _loras_key() -> tuple:
     return tuple(sig)
 
 
+def _loras_build(all: bool) -> dict:
+    key = _loras_key()
+    data = _local_loras(all)
+    body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    etag = '"' + hashlib.sha1(body).hexdigest()[:20] + '"'
+    c = _loras_cache[all] = {"key": key, "etag": etag, "body": body, "data": data, "t": time.time()}
+    return c
+
+
+_loras_bg: set = set()
+
+
+def _loras_refresh_bg(all: bool) -> None:
+    """Abgelaufene Liste im Hintergrund neu bauen – die Anfrage bekommt sofort die gemerkte (bei Tausenden LoRAs dauert der
+    Neubau Sekunden). Ändert sich dabei etwas, holt die Oberfläche die neue Liste beim nächsten Abgleich (ETag)."""
+    if all in _loras_bg:
+        return
+    _loras_bg.add(all)
+
+    def run():
+        try:
+            with _loras_lock:
+                _loras_build(all)
+        except Exception:
+            pass
+        finally:
+            _loras_bg.discard(all)
+    threading.Thread(target=run, daemon=True).start()
+
+
 def _loras_cached(all: bool) -> dict:
+    c = _loras_cache.get(all)
+    if c and c["key"] == _loras_key():  # nichts geändert
+        if time.time() - c["t"] > _LORAS_TTL:
+            _loras_refresh_bg(all)
+        return c
     # nacheinander: kommt die erste Anfrage, während das Vorwärmen beim Start noch läuft, wartet sie darauf
     with _loras_lock:
-        key, c = _loras_key(), _loras_cache.get(all)
-        if not c or c["key"] != key or time.time() - c["t"] > _LORAS_TTL:
-            data = _local_loras(all)
-            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-            etag = '"' + hashlib.sha1(body).hexdigest()[:20] + '"'
-            c = _loras_cache[all] = {"key": _loras_key(), "etag": etag, "body": body, "data": data, "t": time.time()}
-        return c
+        c = _loras_cache.get(all)
+        if c and c["key"] == _loras_key():
+            return c  # hat inzwischen ein anderer gebaut
+        return _loras_build(all)
 
 
 def local_loras(all: bool = False) -> list:
@@ -491,23 +523,69 @@ def local_loras_api(request: Request, all: bool = False):
     return Response(c["body"], media_type="application/json", headers=hdr)
 
 
+def _dir_index(d: Path, cache: dict) -> dict:
+    """Alle Dateien eines Ordners auf einmal (Name klein → DirEntry). Unter Windows bringt scandir Größe und Datum gleich mit –
+    statt für jede der Tausenden LoRAs einzeln nach Infos-, Vorschau- und Cache-Dateien zu fragen."""
+    k = str(d)
+    if k not in cache:
+        idx: dict = {}
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    idx[e.name.lower()] = e
+        except OSError:
+            pass
+        cache[k] = idx
+    return cache[k]
+
+
+def _read_json(e) -> dict | None:
+    try:
+        return json.loads(Path(e.path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
 def _local_loras(all: bool):
     out = []
     metas = []
+    dirs: dict = {}
+    mc = _dir_index(lora_info.META_CACHE, dirs)
     for l in models.list_loras():
         if not all and l["arch"] not in ("SDXL", "unbekannt"):
             continue  # z. B. Flux/Anima/SD1.5-LoRAs passen nicht zu WAI
-        metas.append((l, lora_info.load_meta(l["path"])))
-    have = {int(m.get("versionId") or 0) for _, m in metas}
-    for l, meta in metas:
         p = l["path"]
-        prev = models.lora_preview(p) or (lora_info.preview_path(p) if lora_info.preview_path(p).exists() else None)
+        idx = _dir_index(p.parent, dirs)
+        ent = idx.get(p.name.lower())
+        try:
+            stt = ent.stat() if ent else p.stat()
+        except OSError:
+            continue  # inzwischen gelöscht
+        own = lora_info._is_own(p)
+        cache_name = lora_info._cache_file(p, stt.st_size).name.lower()
+        side = idx.get((p.stem + ".civitai.json").lower())
+        cached = mc.get(cache_name)
+        meta = None
+        # wie lora_info.load_meta: zuerst die Datei, in die auch gespeichert wird (eigene: daneben, eingebundene: Cache)
+        for e in ((side, cached) if own else (cached, side)):
+            if e is not None and (meta := _read_json(e)) is not None:
+                break
+        metas.append((l, meta or {}, idx, stt, cache_name))
+    have = {int(m.get("versionId") or 0) for _, m, *_ in metas}
+    for l, meta, idx, stt, cache_name in metas:
+        p = l["path"]
+        prev_e = next((idx[k] for suf in models.PREVIEW_SUFFIXES if (k := (p.stem + suf).lower()) in idx), None)
+        if prev_e is None:  # eingebundene Ordner: Vorschau liegt im Cache
+            prev_e = mc.get(cache_name[:-len(".json")] + ".preview.jpg")
         upd = meta.get("update")
         if upd and int(upd.get("versionId") or 0) in have:
             upd = None  # neue Version ist schon installiert
         if upd:
             upd = dict(upd, file=_update_filename(upd))
-        stt = p.stat()
+        try:
+            prev_t = int(prev_e.stat().st_mtime) if prev_e else None
+        except OSError:
+            prev_t = None
         # „hinzugefügt“: unter Windows ist st_ctime die Erstellzeit (Download/Kopie), st_mtime bleibt beim Kopieren alt
         out.append({"name": l["name"], "size_mb": round(stt.st_size / 1e6, 1), "external": l["external"],
                     "added": int(max(stt.st_ctime, stt.st_mtime)),
@@ -519,7 +597,7 @@ def _local_loras(all: bool):
                     "update": upd, "preview_generated": bool(meta.get("preview_generated")),
                     "family": models.lora_family(p, meta.get("baseModel"), f"{meta.get('modelName', '')} {meta.get('versionName', '')}"), "compat": meta.get("compat"),
                     "fav": bool(meta.get("fav")),
-                    "preview": (f"/lora-preview/{quote(l['name'])}?v={int(prev.stat().st_mtime)}&w={_THUMB_W}" if prev else None)})
+                    "preview": (f"/lora-preview/{quote(l['name'])}?v={prev_t}&w={_THUMB_W}" if prev_t is not None else None)})
     return out
 
 
@@ -745,12 +823,12 @@ def translate_status():
 @app.post("/api/translate/german")
 def translate_german(body: dict):
     """Deutsche Bedeutung zu Tags (für die Anzeige unter den Prompt-Feldern)."""
-    out = {}
-    for t in (body.get("tags") or [])[:200]:
-        de = translate.german_of(re.sub(r"^\(+|(:[\d.]+)?\)+$", "", str(t)).replace("\\", "").strip())
-        if de:
-            out[t] = de
-    return out
+    tags = [str(t) for t in (body.get("tags") or [])[:400]]
+    try:
+        return translate.german_many(tags, mt=bool(body.get("mt")))
+    except Exception as e:  # z. B. Übersetzungsmodell nicht ladbar → wenigstens das Wörterbuch
+        print("Deutsche Anzeige:", e)
+        return translate.german_many(tags, mt=False)
 
 
 # ------------------------------------------------------------------ Charakter-Bibliothek
