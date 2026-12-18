@@ -743,20 +743,20 @@ function bindFav(c, l) {
 
 /* Lange Kartenlisten stückweise aufbauen: bei Tausenden LoRAs würde alles auf einmal den Browser sekundenlang einfrieren.
    Erst die ersten Karten, der Rest kommt beim Scrollen nach. */
-function chunkGrid(grid, items, html, bind, head = '', step = 120) {
+function chunkGrid(grid, items, html, bind, head = '', step = 120, first = 0) {
   grid._io?.disconnect();
   grid.innerHTML = head;
   let i = 0;
   const sent = document.createElement('div'); sent.className = 'grid-more';
-  const more = () => {
-    const part = items.slice(i, i + step); i += part.length;
+  const more = (n = step) => {
+    const part = items.slice(i, i + n); i += part.length;
     const t = document.createElement('template'); t.innerHTML = part.map(html).join('');
     const cards = [...t.content.children];
     grid.insertBefore(t.content, sent.isConnected ? sent : null);
     cards.forEach(bind);
     if (i >= items.length) { grid._io?.disconnect(); grid._io = null; sent.remove(); }
   };
-  more();
+  more(Math.max(step, first));  // first: so viele gleich bauen (z. B. um an die alte Stelle zurückzuspringen)
   if (i >= items.length) return;
   grid.append(sent);
   const io = grid._io = new IntersectionObserver(es => {
@@ -847,6 +847,29 @@ const LORAS = {
   },
 };
 
+/* Stelle in „LoRA hinzufügen“ merken: Suche, gebaute Karten, Karte oben im Bild – beim nächsten Öffnen geht es dort weiter. */
+const LP_POS = { filter: '', n: 0, top: 0, anchor: null, off: 0 };
+function lpSavePos() {
+  const box = $('#lp-grid');  // die Kartenliste scrollt selbst
+  if (!box) return;
+  const r = box.getBoundingClientRect();
+  LP_POS.top = box.scrollTop; LP_POS.n = box.querySelectorAll('.lcard').length; LP_POS.anchor = null;
+  if (box.scrollTop > 0) {  // oberste sichtbare Karte als Anker (genauer als nur die Pixelposition)
+    const c = document.elementFromPoint(r.left + 40, r.top + 30)?.closest('#lp-grid .lcard');
+    if (c) { LP_POS.anchor = c.dataset.n; LP_POS.off = c.getBoundingClientRect().top - r.top; }
+  }
+}
+function lpRestorePos() {
+  const box = $('#lp-grid');
+  if (!box) return;
+  box.scrollTop = LP_POS.top;
+  const c = LP_POS.anchor && box.querySelector(`.lcard[data-n="${CSS.escape(LP_POS.anchor)}"]`);
+  if (!c) return;
+  const fix = () => { box.scrollTop += c.getBoundingClientRect().top - box.getBoundingClientRect().top - LP_POS.off; };
+  fix();
+  requestAnimationFrame(() => { fix(); requestAnimationFrame(fix); });  // Kartenhöhen stehen erst nach dem Zeichnen ganz fest
+}
+
 async function openLoraPicker(onPick) {
   let list = [], got;
   try { got = await LORAS.get(); } catch (e) { return toast(e.message, 'err'); }
@@ -861,7 +884,7 @@ async function openLoraPicker(onPick) {
     <button class="btn small" id="lp-browse">Neue LoRAs im Browser suchen</button></div>
     <div class="hint">Der Aktivierungs-Prompt (Trigger-Wörter, Outfit-Varianten, typisches Aussehen) wird automatisch ermittelt und in die passenden Prompt-Felder einsortiert. Neue LoRA-Dateien kannst du auch einfach aus dem Explorer ins Fenster ziehen.</div><br>
     <div class="picker-grid" id="lp-grid"></div>`);
-  const draw = () => {
+  const draw = (first = 0) => {
     const f = $('#lp-filter').value.toLowerCase();
     const rank = { ok: 0, mid: 1, unk: 2, bad: 3 };
     const cat = $('#lp-cat').value;
@@ -885,23 +908,32 @@ async function openLoraPicker(onPick) {
       c.oncontextmenu = e => { e.preventDefault(); menu(l, e); };
       bindFav(c, l);
       LPREV.attach(c.dataset.n, $('.thumb', c));
-    });
+    }, '', 120, first);
   };
   const menu = (l, e) => l && loraMenu(l, e, {
     top: [{ label: '＋ Einfügen', act: () => { onPick(l); closeModal(); } }],
     afterEdit: () => openLoraPicker(onPick),
     onDeleted: () => { list = list.filter(x => x !== l); draw(); if (BR.src === 'local') BR.local?.(); },
   });
-  let ft; $('#lp-filter', body).oninput = () => { clearTimeout(ft); ft = setTimeout(draw, list.length > 600 ? 150 : 0); };
+  let ft; $('#lp-filter', body).oninput = e => { LP_POS.filter = e.target.value; clearTimeout(ft); ft = setTimeout(() => draw(), list.length > 600 ? 150 : 0); };
   $('#lp-fav', body).onclick = e => { const on = e.target.classList.toggle('on'); localStorage.setItem('wai-lp-fav', on ? '1' : '0'); draw(); };
   $('#lp-sort', body).onchange = e => { localStorage.setItem('wai-lp-sort', e.target.value); draw(); };
   $('#lp-cat', body).onchange = e => { loraCat.set(e.target.value); const c = $('#br-cat'); if (c) c.value = e.target.value; draw(); };
   $('#lp-browse', body).onclick = () => { closeModal(); showTab('browser'); };
   $('#lp-file', body).onclick = () => { closeModal(); ModelDrop.pick(); };  // installiert und fügt die LoRA gleich ein
-  draw();
-  const grid = $('#lp-grid');
+  // wieder dort weitermachen, wo man beim letzten Mal war (gleiche Suche, gleiche Stelle)
+  $('#lp-filter', body).value = LP_POS.filter;
+  draw(LP_POS.n);
+  lpRestorePos();
+  const grid = $('#lp-grid'), box = grid;
+  let raf = 0;
+  const onScroll = () => {
+    if (!grid.isConnected) return box.removeEventListener('scroll', onScroll);
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (grid.isConnected) lpSavePos(); });
+  };
+  box.addEventListener('scroll', onScroll, { passive: true });
   if (got.cached) LORAS.fetch().then(changed => {
-    if (changed && LORAS.data && grid.isConnected) { list = LORAS.data.filter(LORAS.usable); draw(); }
+    if (changed && LORAS.data && grid.isConnected) { lpSavePos(); list = LORAS.data.filter(LORAS.usable); draw(LP_POS.n); lpRestorePos(); }
   }).catch(() => { /* gemerkte Liste bleibt */ });
 }
 
