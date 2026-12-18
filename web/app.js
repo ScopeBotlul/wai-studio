@@ -1396,7 +1396,8 @@ const SCAN = {
 };
 
 const BR = {
-  src: 'online', cursor: null, loaded: false, busy: false, items: [],
+  src: ['online', 'local', 'marks'].includes(localStorage.getItem('wai-br-src')) ? localStorage.getItem('wai-br-src') : 'online',
+  cursor: null, loaded: false, busy: false, items: [],
   creator: '', favs: [],
   // ---------- Merkliste (gemerkte LoRAs, noch nicht unbedingt installiert) und Suchverlauf – im Browser gespeichert
   marksAll() { try { return JSON.parse(localStorage.getItem('wai-br-marks') || '[]'); } catch { return []; } },
@@ -1513,9 +1514,12 @@ const BR = {
     $('#br-more').onclick = () => this.search(false);
     $$('#br-source button').forEach(b => b.onclick = () => {
       this.src = b.dataset.src;
+      try { localStorage.setItem('wai-br-src', this.src); } catch { /* egal */ }
       $$('#br-source button').forEach(x => x.classList.toggle('active', x === b));
       this.search(true);
     });
+    // beim Öffnen gleich die zuletzt benutzte Ansicht (z. B. „Installiert“ – ohne erst Civitai zu fragen)
+    $$('#br-source button').forEach(x => x.classList.toggle('active', x.dataset.src === this.src));
     $$('#br-kind button').forEach(b => b.onclick = () => this.setVideo(b.dataset.kind === 'video' ? 'all' : ''));
   },
   nsfwSeg() { $$('#br-nsfw button').forEach(b => b.classList.toggle('active', (b.dataset.v === '1') === !!CONFIG.show_nsfw)); },
@@ -1571,7 +1575,12 @@ const BR = {
     const req = this.req = (this.req || 0) + 1; // nur die zuletzt angeforderte Ansicht zählt
     this.busy = true; this.loaded = true;
     this.selPaint();  // Auswahl-Leiste gehört nur zu „Installiert“
-    if (reset) { this.cursor = null; this.items = []; $('#br-grid').innerHTML = '<div class="br-loading"><span class="ldspin"></span> Suche auf Civitai …</div>'; }
+    if (reset) {
+      this.cursor = null; this.items = [];
+      const txt = this.src === 'local' ? 'Lade installierte LoRAs …' : this.src === 'marks' ? 'Lade Merkliste …' : 'Suche auf Civitai …';
+      // „Installiert“ aus dem Zwischenspeicher kommt sofort – dann keinen Ladekreis aufblitzen lassen
+      if (!(this.src === 'local' && LORAS.data && !this.video)) $('#br-grid').innerHTML = `<div class="br-loading"><span class="ldspin"></span> ${txt}</div>`;
+    }
     const more = $('#br-more');
     if (!reset) { more.disabled = true; more.classList.add('loading'); more.innerHTML = '<span class="ldspin"></span> Lade weitere …'; }
     $('#br-info').textContent = 'Lade …';
@@ -3505,6 +3514,7 @@ const STATUS = {
   window.TRAIN && TRAIN.init();
   window.Comic && Comic.init();
   STATUS.poll(); setInterval(() => STATUS.poll(), 3000);
+  setTimeout(() => { if (!LORAS.data) LORAS.fetch().catch(() => { /* beim Öffnen neu versuchen */ }); }, 1200);
   $('#model-box').addEventListener('contextmenu', ev => { ev.preventDefault(); STATUS.modelMenu(ev); });
   $('#st-ram').onclick = () => STATUS.memDialog();
   DL.poll();

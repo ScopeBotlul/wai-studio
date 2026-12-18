@@ -1,7 +1,9 @@
 {
-  "version": "1.5.66",
+  "version": "1.5.67",
   "name": "WAI Studio",
   "changes": [
-    "Behoben: LoRA-Downloads meldeten bei jeder Ablehnung „Anmeldung bei Civitai erforderlich“ – jetzt steht der echte Grund da, z. B. „Download gesperrt: Der Ersteller erlaubt diese LoRA nur zum Generieren auf Civitai“ oder Early Access"
+    "Schneller: „LoRA hinzufügen“ und „Installiert“ beim ersten Öffnen nach dem Start – die Auswertung der LoRA-Dateien wird jetzt dauerhaft gemerkt (bei ~740 LoRAs 0,4 s statt bis zu 25 s)",
+    "LoRA-Browser öffnet mit der zuletzt benutzten Ansicht – wer meist „Installiert“ nutzt, wartet nicht mehr erst auf eine Civitai-Suche",
+    "LoRA-Liste wird gleich nach dem Programmstart vorgeladen"
   ]
 }

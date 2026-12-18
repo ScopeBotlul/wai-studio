@@ -427,8 +427,18 @@ def clear_downloads():
 
 
 # ------------------------------------------------------------------ Lokale Modelle
+_loras_lock = threading.Lock()
+
+
 @app.get("/api/loras")
 def local_loras(all: bool = False):
+    # nacheinander: kommt die erste Anfrage, während das Vorwärmen beim Start noch läuft, wartet sie darauf und
+    # nutzt dessen Ergebnisse (Header, Infos im Zwischenspeicher), statt alles gleichzeitig ein zweites Mal zu lesen
+    with _loras_lock:
+        return _local_loras(all)
+
+
+def _local_loras(all: bool):
     out = []
     metas = []
     for l in models.list_loras():
@@ -485,7 +495,7 @@ def _lora_thumb(prev: Path, w: int) -> Path:
 def _warm_loras():
     """Beim Start einmal die LoRA-Liste aufbauen: liest Kopfdaten und Infos von der Platte – der erste Aufruf von
     „LoRA hinzufügen“ bzw. „Installiert“ dauert sonst bei vielen LoRAs ein paar Sekunden."""
-    time.sleep(3)
+    time.sleep(1)
     try:
         local_loras(all=True)
     except Exception as e:  # noqa: BLE001

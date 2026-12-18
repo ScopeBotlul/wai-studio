@@ -8,7 +8,7 @@ import struct
 from functools import lru_cache
 from pathlib import Path
 
-from .config import CHECKPOINT_DIR, LORA_DIR, VAE_DIR, load_config
+from .config import CHECKPOINT_DIR, LORA_DIR, MODELS_DIR, VAE_DIR, load_config
 
 PREVIEW_SUFFIXES = (".preview.jpg", ".preview.png", ".preview.jpeg", ".preview.webp", ".png", ".jpg", ".jpeg", ".webp")
 
@@ -119,10 +119,66 @@ def _summary(path: str, mtime: float) -> dict:
     }
 
 
-def header_summary(path: Path) -> dict:
-    """Kleine, zwischengespeicherte Auswertung des Headers (wenige hundert Byte pro Datei)."""
+# Auswertungen dauerhaft merken (Pfad → Größe, Änderungszeit, Auswertung): sonst liest jeder Programmstart
+# den Header jeder LoRA neu (bei ~700 LoRAs 5–25 s, bevor „Installiert“ oder „LoRA hinzufügen“ etwas zeigt)
+_HC_FILE = MODELS_DIR / "lora_meta" / "header_cache.json"
+_HC_VER = 1
+_HC_MAX = 20000
+_hc: dict | None = None
+_hc_used: set = set()
+_hc_lock = __import__("threading").Lock()
+_hc_timer = None
+
+
+def _hc_load() -> dict:
+    global _hc
+    if _hc is None:
+        try:
+            d = json.loads(_HC_FILE.read_text(encoding="utf-8"))
+            _hc = d.get("items", {}) if d.get("v") == _HC_VER else {}
+        except Exception:  # noqa: BLE001 – fehlt oder kaputt: neu aufbauen
+            _hc = {}
+    return _hc
+
+
+def _hc_save() -> None:
+    global _hc_timer
+    with _hc_lock:
+        _hc_timer = None
+        items = dict(_hc or {})
+        if len(items) > _HC_MAX:  # z. B. nach „PC durchsuchen“: nur, was zuletzt gebraucht wurde
+            items = {k: v for k, v in items.items() if k in _hc_used}
     try:
-        return _summary(str(path), path.stat().st_mtime)
+        _HC_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _HC_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"v": _HC_VER, "items": items}, ensure_ascii=False, separators=(",", ":")),
+                       encoding="utf-8")
+        tmp.replace(_HC_FILE)
+    except Exception as e:  # noqa: BLE001 – nur ein Zwischenspeicher
+        print("Header-Zwischenspeicher nicht gespeichert:", e)
+
+
+def header_summary(path: Path) -> dict:
+    """Kleine, zwischengespeicherte Auswertung des Headers (wenige hundert Byte pro Datei) – im Speicher und
+    dauerhaft auf der Platte (gilt, solange Größe und Änderungszeit der Datei gleich bleiben)."""
+    global _hc_timer
+    try:
+        st = path.stat()
+        key = str(path)
+        with _hc_lock:
+            hit = _hc_load().get(key)
+            _hc_used.add(key)
+        if hit and hit[0] == st.st_size and hit[1] == st.st_mtime:
+            return hit[2]
+        res = _summary(key, st.st_mtime)
+        with _hc_lock:
+            _hc_load()[key] = [st.st_size, st.st_mtime, res]
+            if _hc_timer is None:  # gesammelt speichern, nicht nach jeder Datei
+                import threading
+                _hc_timer = threading.Timer(2.0, _hc_save)
+                _hc_timer.daemon = True
+                _hc_timer.start()
+        return res
     except Exception:
         return {"n_keys": 0, "lora_like": False, "lora_arch": "unbekannt", "ckpt_arch": "unbekannt",
                 "vpred": False, "meta": {}}
