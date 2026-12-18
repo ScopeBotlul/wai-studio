@@ -1,9 +1,11 @@
 {
-  "version": "1.5.67",
+  "version": "1.5.68",
   "name": "WAI Studio",
   "changes": [
-    "Schneller: „LoRA hinzufügen“ und „Installiert“ beim ersten Öffnen nach dem Start – die Auswertung der LoRA-Dateien wird jetzt dauerhaft gemerkt (bei ~740 LoRAs 0,4 s statt bis zu 25 s)",
-    "LoRA-Browser öffnet mit der zuletzt benutzten Ansicht – wer meist „Installiert“ nutzt, wartet nicht mehr erst auf eine Civitai-Suche",
-    "LoRA-Liste wird gleich nach dem Programmstart vorgeladen"
+    "Neu: LoRAs als Favorit markieren – ☆ unten rechts auf dem Vorschaubild oder per Rechtsklick; Favoriten stehen in „LoRA hinzufügen“ und unter „Installiert“ immer vorne, „★ Favoriten“ zeigt nur sie",
+    "Viel schneller bei sehr vielen LoRAs (Tausende): Karten werden stückweise aufgebaut und beim Scrollen nachgeladen statt alle auf einmal (4400 LoRAs: unter 0,1 s statt mehrerer Sekunden)",
+    "Die LoRA-Liste wird nur noch übertragen, wenn sich etwas geändert hat – sonst antwortet der Server sofort mit „unverändert“",
+    "Der Server merkt sich die fertige LoRA-Liste und baut sie nur nach Änderungen (Download, Löschen, Aktivierung, Favorit …) neu",
+    "Hinweis: Der allererste Start nach dem Update liest die LoRA-Dateien einmal ein (bei Tausenden LoRAs kann das etwas dauern), danach geht es schnell"
   ]
 }

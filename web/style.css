@@ -960,3 +960,13 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 /* Größe ergibt sich aus dem Faktor, Anzahl/Endlos ergeben hier keinen Sinn */
 #up-quickset, #tab-upscale .out-card label:has(#up-loop) { display: none !important; }
 .out-main video { max-width: 100%; max-height: 70vh; border-radius: 8px; display: block; margin: 0 auto; }
+
+/* LoRA-Favoriten + stückweise nachgeladene Kartenlisten */
+.lfav { position: absolute; right: 6px; bottom: 6px; z-index: 3; width: 28px; height: 28px; border-radius: 50%; border: 0; cursor: pointer;
+  background: #000a; color: #fff; font-size: 16px; line-height: 28px; padding: 0; opacity: 0; transition: opacity .15s, transform .15s; }
+.lcard:hover .lfav, .lfav.on, .lfav:focus-visible { opacity: 1; }
+.lfav:hover { transform: scale(1.12); }
+.lfav.on { color: #ffcc4d; }
+.lcard.fav { border-color: #ffcc4d66; }
+.btn.small.on#lp-fav, .btn.small.on#br-favonly { border-color: #ffcc4d; color: #ffcc4d; }
+.grid-more { grid-column: 1 / -1; height: 1px; }

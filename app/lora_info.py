@@ -143,8 +143,17 @@ def load_meta(p: Path) -> dict:
     return {}
 
 
+GEN = 0  # zählt jede Änderung an LoRA-Infos/-Dateien hoch – die fertige LoRA-Liste (Server) gilt dann nicht mehr
+
+
+def touch() -> None:
+    global GEN
+    GEN += 1
+
+
 def save_meta(p: Path, meta: dict):
     meta_file(p).write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    touch()
 
 
 def preview_path(p: Path) -> Path:

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -69,6 +69,28 @@ class _SameOrigin:
 
 
 app.add_middleware(_SameOrigin)
+
+
+class _LoraChanges:
+    """Aktionen, die LoRAs ändern können (löschen, Import, Download, Einstellungen, Training …) → fertige LoRA-Liste
+    verwerfen. Wie im Browser (api() → LORAS.clear)."""
+    _RX = re.compile(r"^/api/(loras|download|downloads|import|config|train|updates|civitai/download)")
+
+    def __init__(self, app_):
+        self.app = app_
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD", "OPTIONS") and self._RX.match(scope["path"]):
+            lora_info.touch()
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                lora_info.touch()  # auch nach Ende der Aktion (z. B. Löschen fertig)
+            return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(_LoraChanges)
 if _bind_host() in _LOOPBACK:  # DNS-Rebinding: nur Aufrufe über 127.0.0.1/localhost (bei --host 0.0.0.0 o. ä. aus)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "::1", "[::1]"])
 
@@ -428,14 +450,45 @@ def clear_downloads():
 
 # ------------------------------------------------------------------ Lokale Modelle
 _loras_lock = threading.Lock()
+_loras_cache: dict = {}   # all → {"key", "etag", "body", "data", "t"}
+_LORAS_TTL = 120          # s – fängt Änderungen ab, die keinen Zähler hochsetzen (z. B. Dateien in Unterordnern)
+
+
+def _loras_key() -> tuple:
+    sig: list = [lora_info.GEN]
+    for d in models.lora_dirs():  # Dateien hinzugefügt/entfernt/umbenannt → Änderungszeit des Ordners
+        try:
+            sig.append(d.stat().st_mtime_ns)
+        except OSError:
+            sig.append(0)
+    return tuple(sig)
+
+
+def _loras_cached(all: bool) -> dict:
+    # nacheinander: kommt die erste Anfrage, während das Vorwärmen beim Start noch läuft, wartet sie darauf
+    with _loras_lock:
+        key, c = _loras_key(), _loras_cache.get(all)
+        if not c or c["key"] != key or time.time() - c["t"] > _LORAS_TTL:
+            data = _local_loras(all)
+            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            etag = '"' + hashlib.sha1(body).hexdigest()[:20] + '"'
+            c = _loras_cache[all] = {"key": _loras_key(), "etag": etag, "body": body, "data": data, "t": time.time()}
+        return c
+
+
+def local_loras(all: bool = False) -> list:
+    return _loras_cached(all)["data"]
 
 
 @app.get("/api/loras")
-def local_loras(all: bool = False):
-    # nacheinander: kommt die erste Anfrage, während das Vorwärmen beim Start noch läuft, wartet sie darauf und
-    # nutzt dessen Ergebnisse (Header, Infos im Zwischenspeicher), statt alles gleichzeitig ein zweites Mal zu lesen
-    with _loras_lock:
-        return _local_loras(all)
+def local_loras_api(request: Request, all: bool = False):
+    """Installierte LoRAs. Fertige Liste wird gemerkt; mit If-None-Match (ETag) kommt bei unveränderter Liste nur
+    304 zurück – bei Tausenden LoRAs sonst jedes Mal mehrere MB."""
+    c = _loras_cached(all)
+    hdr = {"ETag": c["etag"], "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == c["etag"]:
+        return Response(status_code=304, headers=hdr)
+    return Response(c["body"], media_type="application/json", headers=hdr)
 
 
 def _local_loras(all: bool):
@@ -465,6 +518,7 @@ def _local_loras(all: bool):
                     "baseModel": meta.get("baseModel") or l["arch"], "activation": meta.get("activation"),
                     "update": upd, "preview_generated": bool(meta.get("preview_generated")),
                     "family": models.lora_family(p, meta.get("baseModel"), f"{meta.get('modelName', '')} {meta.get('versionName', '')}"), "compat": meta.get("compat"),
+                    "fav": bool(meta.get("fav")),
                     "preview": (f"/lora-preview/{quote(l['name'])}?v={int(prev.stat().st_mtime)}&w={_THUMB_W}" if prev else None)})
     return out
 
@@ -778,6 +832,22 @@ def lora_compat_set(body: dict):
         meta.pop("compat", None)
     lora_info.save_meta(p, meta)
     return {"ok": True, "compat": c}
+
+
+@app.post("/api/loras/fav")
+def lora_fav_set(body: dict):
+    """LoRA als Favorit markieren (steht in den LoRA-Metadaten, bleibt also auch nach Neuinstallation von WAI erhalten)."""
+    p = models.find_lora(body.get("name", ""))
+    if not p:
+        raise HTTPException(404, "LoRA nicht gefunden")
+    on = bool(body.get("on"))
+    meta = lora_info.load_meta(p)
+    if on:
+        meta["fav"] = True
+    else:
+        meta.pop("fav", None)
+    lora_info.save_meta(p, meta)
+    return {"ok": True, "fav": on}
 
 
 @app.post("/api/loras/activation")

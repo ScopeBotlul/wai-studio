@@ -154,6 +154,8 @@ def _run(dl_id: str, url: str, dest: Path, kind: str, meta: dict):
         elif kind == "video_lora":
             _write_lora_meta(dest, meta, analyze=False)
         _update(dl_id, status="fertig", done=done, total=max(total, done), speed=0)
+        from . import lora_info
+        lora_info.touch()  # neue Datei → LoRA-Liste neu aufbauen
     except InterruptedError:
         part.unlink(missing_ok=True)
         _update(dl_id, status="abgebrochen", speed=0)

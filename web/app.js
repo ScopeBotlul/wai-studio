@@ -10,7 +10,7 @@ const fmtNum = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3)
 
 async function api(path, opts = {}) {
   // Etwas an LoRAs geändert (löschen, Aktivierung, Familie, Vorschau, Import, Download …) → gemerkte Liste verwerfen
-  if (opts.method && opts.method !== 'GET' && /^\/api\/(loras|import|models|downloads|civitai\/download)/.test(path)) LORAS.clear();
+  if (opts.method && opts.method !== 'GET' && /^\/api\/(loras(?!\/fav)|import|models|downloads|civitai\/download)/.test(path)) LORAS.clear();
   const r = await fetch(path, opts);
   let data = null;
   try { data = await r.json(); } catch { /* leer */ }
@@ -722,10 +722,54 @@ function loraMatches(l, q) {
 
 /* Rechtsklick auf eine installierte LoRA (LoRA-Auswahl und LoRA-Browser → Installiert).
    top: Einträge ganz oben (z. B. Einfügen), afterEdit: nach „Aktivierung bearbeiten“, onDeleted: nach dem Löschen. */
+/* LoRA-Favoriten: Stern auf der Karte, im Rechtsklick-Menü; Favoriten stehen in allen Listen vorne. */
+const favStar = l => l.external || l.foreign ? '' : `<button class="lfav${l.fav ? ' on' : ''}" data-fav title="${l.fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${l.fav ? '★' : '☆'}</button>`;
+async function loraFav(l, on, card = null) {
+  try { await post('/api/loras/fav', { name: l.name, on }); } catch (e) { return toast(e.message, 'err'); }
+  l.fav = on;
+  const m = LORAS.data?.find(x => x.name === l.name); if (m) m.fav = on;  // gemerkte Liste gleich mitziehen
+  $$(`.lcard[data-n="${CSS.escape(l.name)}"]`).concat(card ? [card] : []).forEach(c => {
+    c.classList.toggle('fav', on);
+    const b = $('[data-fav]', c); if (b) { b.classList.toggle('on', on); b.textContent = on ? '★' : '☆'; b.title = on ? 'Favorit entfernen' : 'Als Favorit markieren'; }
+  });
+  toast(on ? `„${l.title}“ ist jetzt Favorit` : `„${l.title}“ ist kein Favorit mehr`, 'ok');
+}
+function bindFav(c, l) {
+  const b = $('[data-fav]', c);
+  if (b) b.onclick = e => { e.stopPropagation(); e.preventDefault(); loraFav(l, !l.fav, c); };
+}
+
+/* Lange Kartenlisten stückweise aufbauen: bei Tausenden LoRAs würde alles auf einmal den Browser sekundenlang einfrieren.
+   Erst die ersten Karten, der Rest kommt beim Scrollen nach. */
+function chunkGrid(grid, items, html, bind, head = '', step = 120) {
+  grid._io?.disconnect();
+  grid.innerHTML = head;
+  let i = 0;
+  const sent = document.createElement('div'); sent.className = 'grid-more';
+  const more = () => {
+    const part = items.slice(i, i + step); i += part.length;
+    const t = document.createElement('template'); t.innerHTML = part.map(html).join('');
+    const cards = [...t.content.children];
+    grid.insertBefore(t.content, sent.isConnected ? sent : null);
+    cards.forEach(bind);
+    if (i >= items.length) { grid._io?.disconnect(); grid._io = null; sent.remove(); }
+  };
+  more();
+  if (i >= items.length) return;
+  grid.append(sent);
+  const io = grid._io = new IntersectionObserver(es => {
+    if (!es.some(x => x.isIntersecting) || !sent.isConnected) return;
+    more();
+    if (sent.isConnected) { io.unobserve(sent); io.observe(sent); }  // ist noch Platz frei, gleich weitere Karten
+  }, { rootMargin: '900px' });
+  io.observe(sent);
+}
+
 function loraMenu(l, e, { top = [], extra = [], afterEdit = null, onDeleted = null } = {}) {
   const trig = [...(l.activation?.trigger || []), ...(l.activation?.core || [])].filter(Boolean);
   CtxMenu.open(e.clientX, e.clientY, [
     ...top,
+    !l.external && !l.foreign && { label: l.fav ? '☆ Kein Favorit mehr' : '★ Als Favorit markieren', act: () => loraFav(l, !l.fav) },
     '-',
     { label: '✎ Aktivierung bearbeiten', act: () => editActivation(l.name, afterEdit) },
     { label: LPREV.url(l) ? '🖼 Neue Vorschau erzeugen' : '🖼 Vorschau erzeugen', off: LPREV.busy(l.name), act: async () => {
@@ -770,8 +814,8 @@ const loraCat = {
    geladene Liste sofort gezeigt und im Hintergrund die frische geholt; nur wenn sie sich unterscheidet, wird neu
    gezeichnet. Nach Änderungen über api() ist die gemerkte Liste verworfen, dann wird direkt frisch geladen. */
 const LORAS = {
-  data: null, text: null, p: null, gen: 0,
-  clear() { this.data = this.text = null; this.gen++; },
+  data: null, text: null, etag: null, p: null, gen: 0,
+  clear() { this.data = this.text = this.etag = null; this.gen++; },
   usable: l => ['SDXL', 'unbekannt'].includes(l.arch),
   /* lädt frisch; Ergebnis: true, wenn sich etwas geändert hat */
   fetch() {
@@ -779,12 +823,15 @@ const LORAS = {
     const gen = this.gen;
     return this.p = (async () => {
       try {
-        const r = await fetch('/api/loras?all=true');
+        // mit ETag: unveränderte Liste → 304 ohne Inhalt (bei Tausenden LoRAs sonst jedes Mal mehrere MB)
+        const r = await fetch('/api/loras?all=true', { cache: 'no-store', headers: this.etag && this.data ? { 'If-None-Match': this.etag } : {} });
+        if (r.status === 304) return false;
         if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail || 'HTTP ' + r.status);
         const t = await r.text();
         if (gen !== this.gen) return true;  // inzwischen geändert – diese Antwort ist evtl. schon veraltet
         const changed = t !== this.text;
         if (changed) { this.text = t; this.data = JSON.parse(t); }
+        this.etag = r.headers.get('ETag');
         return changed;
       } finally { this.p = null; }
     })();
@@ -807,6 +854,7 @@ async function openLoraPicker(onPick) {
     <select id="lp-cat" class="cat-sel" title="Nach Art der LoRA filtern">${loraCat.options()}</select>
     <select id="lp-sort" title="Reihenfolge">${[['fit', 'Passende zuerst'], ['new', 'Neueste zuerst'], ['old', 'Älteste zuerst'], ['az', 'A – Z'], ['za', 'Z – A']]
       .map(([k, t]) => `<option value="${k}" ${k === (localStorage.getItem('wai-lp-sort') || 'fit') ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <button class="btn small${localStorage.getItem('wai-lp-fav') === '1' ? ' on' : ''}" id="lp-fav" title="Nur als Favorit markierte LoRAs zeigen (★ auf der Karte)">★ Favoriten</button>
     <button class="btn small" id="lp-file" title="LoRA-Datei (.safetensors) vom PC installieren">📂 Datei importieren</button>
     <button class="btn small" id="lp-browse">Neue LoRAs im Browser suchen</button></div>
     <div class="hint">Der Aktivierungs-Prompt (Trigger-Wörter, Outfit-Varianten, typisches Aussehen) wird automatisch ermittelt und in die passenden Prompt-Felder einsortiert. Neue LoRA-Dateien kannst du auch einfach aus dem Explorer ins Fenster ziehen.</div><br>
@@ -815,16 +863,25 @@ async function openLoraPicker(onPick) {
     const f = $('#lp-filter').value.toLowerCase();
     const rank = { ok: 0, mid: 1, unk: 2, bad: 3 };
     const cat = $('#lp-cat').value;
-    const sv = $('#lp-sort').value, hits = list.filter(l => loraMatches(l, f) && loraCat.ok(l, cat));
-    const items = sv === 'fit' ? BR.sorted(hits, 'new').sort((a, b) => rank[loraCompat(a).cls] - rank[loraCompat(b).cls]) : BR.sorted(hits, sv);  // gleich passend: neueste zuerst
-    $('#lp-grid').innerHTML = items.length ? items.map((l, i) => `
-      <div class="lcard" data-n="${esc(l.name)}">
-        <div class="thumb">${LPREV.url(l) ? `<img src="${LPREV.url(l)}" loading="lazy">` : ''}</div>
+    const favOnly = $('#lp-fav').classList.contains('on');
+    const sv = $('#lp-sort').value, hits = list.filter(l => (!favOnly || l.fav) && loraMatches(l, f) && loraCat.ok(l, cat));
+    const items = sv === 'fit' ? BR.sorted(hits, 'new').sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || rank[loraCompat(a).cls] - rank[loraCompat(b).cls]) : BR.sorted(hits, sv);  // gleich passend: neueste zuerst
+    const grid = $('#lp-grid'), byN = new Map(list.map(l => [l.name, l]));
+    if (!items.length) {
+      grid._io?.disconnect();
+      grid.innerHTML = `<span class="hint">${!list.length ? 'Noch keine LoRAs installiert. Im LoRA-Browser kannst du welche herunterladen.'
+        : favOnly && !list.some(l => l.fav) ? 'Noch keine Favoriten – markiere LoRAs mit ☆ auf der Karte oder per Rechtsklick.' : 'Keine passende LoRA gefunden.'}</span>`;
+      return;
+    }
+    chunkGrid(grid, items, l => `
+      <div class="lcard${l.fav ? ' fav' : ''}" data-n="${esc(l.name)}">
+        <div class="thumb">${LPREV.url(l) ? `<img src="${LPREV.url(l)}" loading="lazy">` : ''}${favStar(l)}</div>
         <div class="meta"><div class="title">${esc(l.title)}</div><div class="sub">${loraCompat(l).html} ${esc(l.version || '')} · ${l.size_mb} MB</div></div>
-      </div>`).join('') : '<span class="hint">Noch keine LoRAs installiert. Im LoRA-Browser kannst du welche herunterladen.</span>';
-    $$('#lp-grid .lcard').forEach(c => {
-      c.onclick = () => { onPick(list.find(l => l.name === c.dataset.n)); closeModal(); };
-      c.oncontextmenu = e => { e.preventDefault(); menu(list.find(l => l.name === c.dataset.n), e); };
+      </div>`, c => {
+      const l = byN.get(c.dataset.n);
+      c.onclick = () => { onPick(l); closeModal(); };
+      c.oncontextmenu = e => { e.preventDefault(); menu(l, e); };
+      bindFav(c, l);
       LPREV.attach(c.dataset.n, $('.thumb', c));
     });
   };
@@ -833,7 +890,8 @@ async function openLoraPicker(onPick) {
     afterEdit: () => openLoraPicker(onPick),
     onDeleted: () => { list = list.filter(x => x !== l); draw(); if (BR.src === 'local') BR.local?.(); },
   });
-  $('#lp-filter', body).oninput = draw;
+  let ft; $('#lp-filter', body).oninput = () => { clearTimeout(ft); ft = setTimeout(draw, list.length > 600 ? 150 : 0); };
+  $('#lp-fav', body).onclick = e => { const on = e.target.classList.toggle('on'); localStorage.setItem('wai-lp-fav', on ? '1' : '0'); draw(); };
   $('#lp-sort', body).onchange = e => { localStorage.setItem('wai-lp-sort', e.target.value); draw(); };
   $('#lp-cat', body).onchange = e => { loraCat.set(e.target.value); const c = $('#br-cat'); if (c) c.value = e.target.value; draw(); };
   $('#lp-browse', body).onclick = () => { closeModal(); showTab('browser'); };
@@ -1802,9 +1860,10 @@ const BR = {
     const name = l => { const t = String(l.title || l.name || '').toLowerCase(); return t.replace(/^[^\p{L}\p{N}]+/u, '') || t; };
     const by = { new: (a, b) => (b.added || 0) - (a.added || 0), old: (a, b) => (a.added || 0) - (b.added || 0),
       az: (a, b) => name(a).localeCompare(name(b), 'de'), za: (a, b) => name(b).localeCompare(name(a), 'de') }[v] || (() => 0);
-    return [...items].sort(by);
+    return [...items].sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || by(a, b));  // Favoriten immer zuerst
   },
   /* Mehrfachauswahl unter „Installiert“ (zum Löschen). Eingebundene LoRAs (fremde Ordner) sind nicht wählbar. */
+  favOnly: localStorage.getItem('wai-br-fav') === '1',
   lsel: new Set(), lselOn: false, lselLast: null,
   selMode(on) {
     this.lselOn = on;
@@ -1865,13 +1924,15 @@ const BR = {
       const famOk = l => !ff || ff === 'unpassend' || (ff === 'passend' ? loraCompat(l).cls !== 'bad'
         : (l.compat || l.family) === ff || (l.compat === 'beide' && ['wai', 'noobai'].includes(ff)));
       const cat = $('#br-cat').value;
-      const items = this.sorted((ff === 'unpassend' ? unfit : list).filter(l => loraMatches(l, f) && famOk(l) && (ff === 'unpassend' || loraCat.ok(l, cat))));
+      const favs = list.filter(l => l.fav).length, favOnly = this.favOnly && ff !== 'unpassend';
+      const items = this.sorted((ff === 'unpassend' ? unfit : list).filter(l => (!favOnly || l.fav) && loraMatches(l, f) && famOk(l) && (ff === 'unpassend' || loraCat.ok(l, cat))));
       const missing = list.filter(l => !l.activation).length;
       const noPrev = list.filter(l => !l.preview && !LPREV.busy(l.name));
       const upd = list.filter(l => l.update);
       const famSel = `<select id="br-fam" title="Nach Modellfamilie filtern">${[['', 'Alle Familien'], ['passend', `Passend zu ${FAM_NAME[MODELS.fam] || 'aktivem Modell'}`], ['wai', 'WAI'], ['noobai', 'NoobAI'], ['beide', 'WAI + NoobAI'], ['unbekannt', 'unbekannt'], ['unpassend', `Unpassend (Pony, SDXL, andere)${unfit.length ? ' · ' + unfit.length : ''}`]]
         .map(([v, t]) => `<option value="${v}" ${v === ff ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select> `;
-      $('#br-info').innerHTML = this.sortSel() + famSel + (ff === 'unpassend' ? `${items.length} unpassende LoRAs (eingebundene lassen sich hier nicht löschen)` : `${items.length} installierte ${loraCat.def(cat)[4]}LoRAs`) + (missing
+      const favBtn = `<button class="btn small${this.favOnly ? ' on' : ''}" id="br-favonly" title="Nur als Favorit markierte LoRAs zeigen (★ auf der Karte)">★ Favoriten${favs ? ' · ' + favs : ''}</button> `;
+      $('#br-info').innerHTML = this.sortSel() + famSel + favBtn + (ff === 'unpassend' ? `${items.length} unpassende LoRAs (eingebundene lassen sich hier nicht löschen)` : `${items.length} installierte ${loraCat.def(cat)[4]}LoRAs`) + (missing
         ? ` · <b>${missing}</b> ohne ermittelte Aktivierung <button class="btn small primary" id="br-analyze">Aktivierung für alle ermitteln</button>` : ' · Aktivierung für alle ermittelt ✓')
         + (noPrev.length ? ` · <b>${noPrev.length}</b> ohne Vorschau <button class="btn small" id="br-prev-all">🖼 Vorschau für alle erzeugen</button>` : '')
         + (upd.length ? ` · <b class="upd-txt">${upd.length} Update${upd.length > 1 ? 's' : ''} verfügbar</b>` : '')
@@ -1896,6 +1957,7 @@ const BR = {
       [...this.lsel].forEach(n => { if (!known.has(n)) this.lsel.delete(n); });  // gelöschte / verschwundene LoRAs
       $('#br-file').onclick = () => ModelDrop.pick();
       $('#br-fam').onchange = e => { this.famFilter = e.target.value; this.local(); };
+      $('#br-favonly').onclick = () => { this.favOnly = !this.favOnly; localStorage.setItem('wai-br-fav', this.favOnly ? '1' : '0'); this.local(); };
       this.bindSort(() => this.local());
       if ($('#br-analyze')) $('#br-analyze').onclick = () => this.analyzeAll();
       if ($('#br-prev-all')) $('#br-prev-all').onclick = () => { noPrev.forEach(l => LPREV.make(l.name)); toast(`${noPrev.length} Vorschaubilder werden erzeugt (Warteschlange)`); };
@@ -1908,14 +1970,15 @@ const BR = {
       };
       const have = new Set(list.map(l => l.name.split('/').pop()));
       const loading = DL.list.filter(d => d.kind === 'lora' && !['fertig', 'fehler', 'abgebrochen'].includes(d.status) && !have.has(d.name));
-      $('#br-grid').innerHTML = loading.map(d => `
+      const head = loading.map(d => `
         <div class="lcard dl-card"><div class="thumb ring-host" data-files="${esc(JSON.stringify([d.name]))}">${d.preview ? `<img src="${esc(d.preview)}">` : ''}<span class="tagb">wird geladen</span></div>
-          <div class="meta"><div class="title">${esc(d.title || d.name)}</div><div class="sub">${esc(d.name)}</div></div></div>`).join('')
-        + (items.map(l => `
-        <div class="lcard${l.external ? ' ext' : ''}" data-n="${esc(l.name)}">
+          <div class="meta"><div class="title">${esc(d.title || d.name)}</div><div class="sub">${esc(d.name)}</div></div></div>`).join('');
+      const byN = new Map(pool.map(l => [l.name, l]));
+      const card = l => `
+        <div class="lcard${l.external ? ' ext' : ''}${l.fav ? ' fav' : ''}" data-n="${esc(l.name)}">
           <div class="thumb ring-host" data-files="${esc(JSON.stringify(l.update?.file ? [l.update.file] : []))}">${LPREV.url(l) ? `<img src="${LPREV.url(l)}" loading="lazy">`
             : l.foreign ? '' : `<button class="btn small mkprev" data-a="prev">🖼 Vorschau erzeugen</button>`}<span class="tagb">${esc(l.baseModel || '?')}</span>${l.external ? '<span class="tagb r" style="background:#555">eingebunden</span>' : ''}
-            ${l.update ? `<span class="tagb upd" title="Neue Version auf Civitai: ${esc(l.update.versionName)}">⬆ Update</span>` : ''}</div>
+            ${l.update ? `<span class="tagb upd" title="Neue Version auf Civitai: ${esc(l.update.versionName)}">⬆ Update</span>` : ''}${favStar(l)}</div>
           <div class="meta"><div class="title">${esc(l.title)}</div><div class="sub">${esc(l.version || '')} · ${l.size_mb} MB</div>
           <div class="sub famrow">${loraCompat(l).html}
             <select data-a="compat" title="Für welches Modell ist die LoRA geeignet? (eigene Markierung)">
@@ -1929,10 +1992,12 @@ const BR = {
           ${l.update ? `<button class="btn small primary" data-a="upd">⬆ ${esc(l.update.versionName)} laden</button>` : ''}
           ${l.preview ? `<button class="btn small" data-a="prev" title="Neues Testbild als Vorschau erzeugen">🖼</button>` : ''}
           ${l.modelId ? '<button class="btn small" data-a="info">Info</button>' : ''}${l.external ? '' : '<button class="btn small danger" data-a="del">Löschen</button>'}</div></div>
-        </div>`).join('') || (loading.length ? '' : '<span class="hint">Noch keine LoRAs installiert.</span>'));
-      this.selPaint();
-      $$('#br-grid .lcard[data-n]').forEach(c => {
-        const l = pool.find(x => x.name === c.dataset.n);
+        </div>`;
+      const bind = c => {
+        const l = byN.get(c.dataset.n);
+        if (!l) return;
+        c.classList.toggle('sel', this.lsel.has(l.name));
+        bindFav(c, l);
         LPREV.attach(l.name, $('.thumb', c));
         // Auswahlmodus bzw. Strg/Shift+Klick: Karte an-/abwählen statt die Knöpfe auszulösen
         c.addEventListener('click', e => {
@@ -1962,7 +2027,7 @@ const BR = {
           try { await post('/api/loras/compat', { name: l.name, compat: e.target.value }); toast('Markierung gespeichert', 'ok'); this.local(); }
           catch (er) { toast(er.message, 'err'); }
         };
-        $$('button', c).forEach(b => b.onclick = async e => {
+        $$('button:not([data-fav])', c).forEach(b => b.onclick = async e => {
           e.stopPropagation();
           if (b.dataset.a === 't2i') { addLora('t2i', l); showTab('txt2img'); }
           if (b.dataset.a === 'comic') { Comic.addLora(l); showTab('comic'); }
@@ -1975,7 +2040,15 @@ const BR = {
             this.local();
           }
         });
-      });
+      };
+      const grid = $('#br-grid');
+      if (items.length) chunkGrid(grid, items, card, bind, head);
+      else {
+        grid._io?.disconnect();
+        grid.innerHTML = head || `<span class="hint">${favOnly && list.length ? (favs ? 'Keine passende Favoriten-LoRA gefunden.' : 'Noch keine Favoriten – markiere LoRAs mit ☆ auf der Karte oder per Rechtsklick.')
+          : list.length || unfit.length ? 'Keine passende LoRA gefunden.' : 'Noch keine LoRAs installiert.'}</span>`;
+      }
+      this.selPaint();
       DL.paint();
     } finally { this.busy = false; }
   },
