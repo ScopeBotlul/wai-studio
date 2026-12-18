@@ -1,11 +1,11 @@
 {
-  "version": "1.5.71",
+  "version": "1.5.72",
   "name": "WAI Studio",
   "changes": [
+    "Video-LoRAs: Aktivierungswörter erscheinen jetzt immer – auch beim Hinzufügen über den LoRA-Browser („🎬 Im Video verwenden“) und direkt nach dem Download (vorher fehlten sie dort); schon hinzugefügte LoRAs bekommen sie automatisch nachgetragen",
+    "Bei nur einem Aktivierungswort steht es jetzt sichtbar unter der LoRA; hat eine LoRA keine, kommt ein Hinweis",
+    "Video-LoRA-Karten unter „Installiert“ zeigen die Aktivierungswörter",
     "LoRA-Browser merkt sich die Stelle: nach „→ Prompt“ / „→ Comic“ und zurück, nach einem Abstecher zu Civitai oder zur Merkliste und nach dem Bearbeiten einer LoRA geht es unter „Installiert“ genau dort weiter, wo man war",
-    "Jeder Bereich (Prompt → Bild, Galerie, LoRA-Browser …) behält beim Wechseln seine eigene Scroll-Position",
-    "„LoRA hinzufügen“ merkt sich die Stelle: nach dem Einfügen einer LoRA oder beim erneuten Öffnen geht es genau dort weiter, wo man war (samt Suchbegriff) – kein erneutes Runterscrollen mehr",
-    "Verständliche Meldung statt „Method Not Allowed“, wenn nach einem Update eine neue Funktion benutzt wird, WAI Studio aber noch nicht neu gestartet wurde",
-    "Neu: LoRAs als Favorit markieren – ☆ unten rechts auf dem Vorschaubild oder per Rechtsklick; Favoriten stehen in „LoRA hinzufügen“ und unter „Installiert“ immer vorne, „★ Favoriten“ zeigt nur sie"
+    "Jeder Bereich (Prompt → Bild, Galerie, LoRA-Browser …) behält beim Wechseln seine eigene Scroll-Position"
   ]
 }

@@ -1679,11 +1679,12 @@ const BR = {
       el.innerHTML = `<div class="thumb">${l.preview ? `<img src="${l.preview}" loading="lazy">` : '<div class="noimg big">🎬</div>'}
           <span class="tagb">${esc(l.base || 'Wan 2.2')}</span><span class="tagb r">${pair ? 'High + Low' : '1 Datei'}</span></div>
         <div class="meta"><div class="title" title="${esc(l.name)}">${esc(l.title)}</div>
+        <div class="sub" style="display:block;margin:2px 0 4px">${l.trainedWords?.length ? `Aktivierung: <b>${esc(l.trainedWords.slice(0, 5).join(', '))}${l.trainedWords.length > 5 ? ' …' : ''}</b>` : '<span class="hint">keine Aktivierungswörter</span>'}</div>
         <div class="sub"><button class="btn small primary" data-a="use">🎬 Im Video verwenden</button>
           <button class="btn small danger" data-a="del">✕</button></div></div>`;
       $('[data-a=use]', el).onclick = e => {
         e.stopPropagation();
-        if (!VID.loras.some(x => x.name === l.name)) VID.loras.push({ name: l.name, title: l.title, preview: l.preview, weight: 1, pair });
+        VID.addLora(l);
         VID.renderLoras(); showTab('video'); toast(`${l.title} → Bild → Video`, 'ok');
       };
       $('[data-a=del]', el).onclick = async e => {
@@ -1843,7 +1844,7 @@ const BR = {
         $('#ld-vuse').onclick = async () => {
           const list = await api('/api/video/loras').catch(() => []);
           const g = list.find(x => files.some(f => Object.values(x.files).includes(f.name)));
-          if (g && !VID.loras.some(x => x.name === g.name)) VID.loras.push({ name: g.name, title: g.title, preview: g.preview, weight: 1, pair: 'high' in g.files && 'low' in g.files });
+          VID.addLora(g);
           VID.renderLoras(); closeModal(); showTab('video');
         };
       } else if (files.some(f => DL.active(f.name))) {
