@@ -19,6 +19,8 @@ async function api(path, opts = {}) {
     // FastAPI-Prüffehler (422): Liste von { loc, msg } → lesbarer Text
     if (Array.isArray(d)) d = d.map(x => x && x.msg ? (Array.isArray(x.loc) && x.loc.length ? x.loc[x.loc.length - 1] + ': ' : '') + x.msg : String(x)).join(' · ');
     else if (d && typeof d === 'object') d = d.message || d.msg || JSON.stringify(d);
+    // 405 = der laufende Server kennt die Funktion noch nicht: Update installiert, aber WAI Studio noch nicht neu gestartet
+    if (r.status === 405) d = 'Diese Funktion ist neu – bitte WAI Studio einmal schließen und neu starten, damit das Update vollständig aktiv ist.';
     const err = new Error(d || `HTTP ${r.status}`);
     err.status = r.status;
     throw err;

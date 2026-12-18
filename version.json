@@ -1,7 +1,8 @@
 {
-  "version": "1.5.68",
+  "version": "1.5.69",
   "name": "WAI Studio",
   "changes": [
+    "Verständliche Meldung statt „Method Not Allowed“, wenn nach einem Update eine neue Funktion benutzt wird, WAI Studio aber noch nicht neu gestartet wurde",
     "Neu: LoRAs als Favorit markieren – ☆ unten rechts auf dem Vorschaubild oder per Rechtsklick; Favoriten stehen in „LoRA hinzufügen“ und unter „Installiert“ immer vorne, „★ Favoriten“ zeigt nur sie",
     "Viel schneller bei sehr vielen LoRAs (Tausende): Karten werden stückweise aufgebaut und beim Scrollen nachgeladen statt alle auf einmal (4400 LoRAs: unter 0,1 s statt mehrerer Sekunden)",
     "Die LoRA-Liste wird nur noch übertragen, wenn sich etwas geändert hat – sonst antwortet der Server sofort mit „unverändert“",
