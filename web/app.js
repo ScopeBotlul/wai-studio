@@ -181,11 +181,39 @@ function sizeWarn(id) {
 }
 
 // ============================================================ Tabs
+/* Scroll-Stelle im Hauptbereich merken: alle Bereiche teilen sich <main> als Scroll-Fläche – ohne Merken landet man
+   nach einem Abstecher (z. B. LoRA-Browser → „→ Prompt“ → zurück) irgendwo, meist ganz oben. */
+function mainAnchor(within, sel = null) {
+  const m = $('main'); if (!m) return null;
+  const r = m.getBoundingClientRect();
+  let el = document.elementFromPoint(r.left + Math.min(r.width / 2, 400), r.top + 40);
+  if (el && sel) el = el.closest(sel);
+  if (!el || (within && !within.contains(el))) el = null;
+  return { top: m.scrollTop, el, off: el ? el.getBoundingClientRect().top - r.top : 0 };
+}
+function mainRestore(a) {
+  const m = $('main'); if (!m || !a) return;
+  m.scrollTop = a.top;
+  if (!a.el?.isConnected) return;
+  let want = m.scrollTop;
+  const fix = () => {
+    if (Math.abs(m.scrollTop - want) > 2 || !a.el.isConnected) return;  // inzwischen woanders hingescrollt → nicht dazwischenfunken
+    m.scrollTop += a.el.getBoundingClientRect().top - m.getBoundingClientRect().top - a.off;
+    want = m.scrollTop;
+  };
+  fix();
+  requestAnimationFrame(() => { fix(); requestAnimationFrame(fix); });  // Kartenhöhen stehen erst nach dem Zeichnen fest
+}
+const TAB_POS = {};
+
 function showTab(name) {
   if (!document.getElementById('tab-' + name)) return;
   if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+  const prev = $('.tab.active')?.id.replace('tab-', '');
+  if (prev && prev !== name) TAB_POS[prev] = mainAnchor($('#tab-' + prev));
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
+  if (prev !== name) mainRestore(TAB_POS[name] || { top: 0 });
   if (name === 'gallery' && !GAL.loaded) GAL.load(true);
   if (name === 'updates') UPD.refresh();
   if (name === 'browser' && !BR.loaded) BR.search(true);
@@ -1605,6 +1633,12 @@ const BR = {
     });
     $('#br-more').onclick = () => this.search(false);
     $$('#br-source button').forEach(b => b.onclick = () => {
+      // Stelle unter „Installiert“ merken – nach einem Abstecher zu Civitai/Merkliste geht es dort weiter
+      if (this.src === 'local' && !this.video && b.dataset.src !== 'local') {
+        const a = mainAnchor($('#br-grid'), '.lcard[data-n]');
+        this._restore = a && { top: a.top, name: a.el?.dataset.n, off: a.off, n: $$('#br-grid .lcard[data-n]').length, key: this._lkey };
+        this._lkey = null;  // Raster zeigt gleich andere Karten
+      }
       this.src = b.dataset.src;
       try { localStorage.setItem('wai-br-src', this.src); } catch { /* egal */ }
       $$('#br-source button').forEach(x => x.classList.toggle('active', x === b));
@@ -1669,6 +1703,7 @@ const BR = {
     this.selPaint();  // Auswahl-Leiste gehört nur zu „Installiert“
     if (reset) {
       this.cursor = null; this.items = [];
+      if (this.src !== 'local' && activeTab() === 'browser') $('main').scrollTop = 0;  // neue Suche beginnt oben
       const txt = this.src === 'local' ? 'Lade installierte LoRAs …' : this.src === 'marks' ? 'Lade Merkliste …' : 'Suche auf Civitai …';
       // „Installiert“ aus dem Zwischenspeicher kommt sofort – dann keinen Ladekreis aufblitzen lassen
       if (!(this.src === 'local' && LORAS.data && !this.video)) $('#br-grid').innerHTML = `<div class="br-loading"><span class="ldspin"></span> ${txt}</div>`;
@@ -2076,12 +2111,22 @@ const BR = {
         });
       };
       const grid = $('#br-grid');
-      if (items.length) chunkGrid(grid, items, card, bind, head);
+      // gleiche Ansicht nur neu gezeichnet (Aktivierung bearbeitet, Download fertig, Liste aktualisiert …) → an derselben Karte bleiben
+      const key = JSON.stringify([f, ff, cat, favOnly, localStorage.getItem('wai-lora-sort') || 'new']);
+      const same = key === this._lkey && grid.querySelector('.lcard[data-n]');
+      this._lkey = key;
+      let keep = same ? grid.querySelectorAll('.lcard[data-n]').length : 0;
+      let anc = null;
+      if (same && activeTab() === 'browser') { const a = mainAnchor(grid, '.lcard[data-n]'); anc = a && { top: a.top, name: a.el?.dataset.n, off: a.off }; }
+      const back = this._restore; this._restore = null;
+      if (back && !same && key === back.key) { keep = Math.max(keep, back.n); anc = back; }  // zurück von Civitai/Merkliste
+      if (items.length) chunkGrid(grid, items, card, bind, head, 120, keep);
       else {
         grid._io?.disconnect();
         grid.innerHTML = head || `<span class="hint">${favOnly && list.length ? (favs ? 'Keine passende Favoriten-LoRA gefunden.' : 'Noch keine Favoriten – markiere LoRAs mit ☆ auf der Karte oder per Rechtsklick.')
           : list.length || unfit.length ? 'Keine passende LoRA gefunden.' : 'Noch keine LoRAs installiert.'}</span>`;
       }
+      if (anc) mainRestore({ top: anc.top, off: anc.off, el: anc.name && grid.querySelector(`.lcard[data-n="${CSS.escape(anc.name)}"]`) });
       this.selPaint();
       DL.paint();
     } finally { this.busy = false; }
