@@ -951,6 +951,7 @@ async function openLoraPicker(onPick) {
   let list = [], got;
   try { got = await LORAS.get(); } catch (e) { return toast(e.message, 'err'); }
   list = got.list.filter(LORAS.usable);
+  const picked = new Set();  // per Strg+Klick schon hinzugefügt (Fenster bleibt offen)
   const body = modal(`<h3>LoRA aus Sammlung wählen</h3>
     <div class="row"><input id="lp-filter" placeholder="Suchen: Name, Trigger, Aussehen (z. B. fox ears), Outfit, Stil …" style="flex:1" data-noac>
     <select id="lp-cat" class="cat-sel" title="Nach Art der LoRA filtern">${loraCat.options()}</select>
@@ -959,7 +960,7 @@ async function openLoraPicker(onPick) {
     <button class="btn small${localStorage.getItem('wai-lp-fav') === '1' ? ' on' : ''}" id="lp-fav" title="Nur als Favorit markierte LoRAs zeigen (★ auf der Karte)">★ Favoriten</button>
     <button class="btn small" id="lp-file" title="LoRA-Datei (.safetensors) vom PC installieren">📂 Datei importieren</button>
     <button class="btn small" id="lp-browse">Neue LoRAs im Browser suchen</button></div>
-    <div class="hint">Der Aktivierungs-Prompt (Trigger-Wörter, Outfit-Varianten, typisches Aussehen) wird automatisch ermittelt und in die passenden Prompt-Felder einsortiert. Neue LoRA-Dateien kannst du auch einfach aus dem Explorer ins Fenster ziehen.</div><br>
+    <div class="hint">Der Aktivierungs-Prompt (Trigger-Wörter, Outfit-Varianten, typisches Aussehen) wird automatisch ermittelt und in die passenden Prompt-Felder einsortiert. Neue LoRA-Dateien kannst du auch einfach aus dem Explorer ins Fenster ziehen. <b>Strg + Klick</b>: hinzufügen, ohne das Fenster zu schließen – so wählst du mehrere nacheinander.</div><br>
     <div class="picker-grid" id="lp-grid"></div>`);
   const draw = (first = 0) => {
     const f = $('#lp-filter').value.toLowerCase();
@@ -976,12 +977,19 @@ async function openLoraPicker(onPick) {
       return;
     }
     chunkGrid(grid, items, l => `
-      <div class="lcard${l.fav ? ' fav' : ''}" data-n="${esc(l.name)}">
+      <div class="lcard${l.fav ? ' fav' : ''}${picked.has(l.name) ? ' picked' : ''}" data-n="${esc(l.name)}">
         <div class="thumb">${LPREV.url(l) ? `<img src="${LPREV.url(l)}" loading="lazy">` : ''}${favStar(l)}</div>
         <div class="meta"><div class="title">${esc(l.title)}</div><div class="sub">${loraCompat(l).html} ${esc(l.version || '')} · ${l.size_mb} MB</div></div>
       </div>`, c => {
       const l = byN.get(c.dataset.n);
-      c.onclick = () => { onPick(l); closeModal(); };
+      c.onclick = e => {
+        if (e.ctrlKey || e.metaKey) {  // Strg (Mac: ⌘) + Klick: hinzufügen, Fenster bleibt offen
+          if (picked.has(l.name)) return toast('LoRA ist bereits hinzugefügt.');
+          picked.add(l.name); c.classList.add('picked'); onPick(l); return;
+        }
+        if (!picked.has(l.name)) onPick(l);
+        closeModal();
+      };
       c.oncontextmenu = e => { e.preventDefault(); menu(l, e); };
       bindFav(c, l);
       LPREV.attach(c.dataset.n, $('.thumb', c));

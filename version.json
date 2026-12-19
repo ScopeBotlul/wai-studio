@@ -1,7 +1,7 @@
 {
-  "version": "1.5.75",
+  "version": "1.5.76",
   "name": "WAI Studio",
   "changes": [
-    "LoRAs ein-/ausschalten: Schalter an jeder LoRA – ausgeschaltet bleibt sie in der Liste, wird aber nicht mitgeneriert; ihre Trigger und Tags kommen solange aus dem Prompt (auch bei Personen) und beim Einschalten zurück"
+    "LoRA hinzufügen: Strg + Klick (Mac: ⌘ + Klick) fügt die LoRA hinzu, ohne das Fenster zu schließen – mehrere nacheinander wählen; hinzugefügte Karten sind grün markiert"
   ]
 }
