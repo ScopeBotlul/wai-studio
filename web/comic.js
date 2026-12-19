@@ -677,7 +677,7 @@ const Comic = (() => {
     const seed = s.lockSeed && s.seed >= 0 ? s.seed : p.seed;
     const params = { mode: 'txt2img', prompt: parts.join(', '), negative: s.negative + (s.mono ? ', color' : ''),
       sampler: s.sampler, steps: s.steps, cfg: s.cfg, width: w, height: h, seed, batch: 1,
-      loras: P.loras.map(l => ({ name: l.name, weight: l.weight })) };
+      loras: P.loras.filter(l => !l.off).map(l => ({ name: l.name, weight: l.weight })) };
     if (P.ip.length) params.ip = { images: P.ip, variant: s.ipVariant, scale: s.ipScale };
     params.store = 'comic';  // Panel-Bilder gehören zum Comic, nicht in die Galerie
     return params;

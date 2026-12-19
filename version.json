@@ -1,9 +1,7 @@
 {
-  "version": "1.5.74",
+  "version": "1.5.75",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Karten aufgeräumt: Trigger als Kästchen, Outfit-Auswahl, Aussehen/Kleidung als Schalter, Bearbeiten als Stift",
-    "Doppelte Trigger (z. B. „saba, saba“) und Platzhalter wie „see description“ werden nicht mehr eingefügt",
-    "Mehrere Personen: jede Person hat einen eigenen „+ LoRA“-Knopf, ihre LoRAs stehen bei ihr; an der LoRA „Person 1 / Ganzes Bild“ statt „wirkt in Bereich“"
+    "LoRAs ein-/ausschalten: Schalter an jeder LoRA – ausgeschaltet bleibt sie in der Liste, wird aber nicht mitgeneriert; ihre Trigger und Tags kommen solange aus dem Prompt (auch bei Personen) und beim Einschalten zurück"
   ]
 }

@@ -556,11 +556,12 @@ function renderLoraChips(id) {
     const regs = GEN[id].regOn && GEN[id].regions?.length ? GEN[id].regions : null;
     const lt = a ? activationTags(lookFlags(l)) : { body: [], outfit: [] };
     return `
-    <div class="lora-chip" data-i="${i}" style="--lc:${PromptUI.loraColor(i)}">
+    <div class="lora-chip${l.off ? ' off' : ''}" data-i="${i}" style="--lc:${PromptUI.loraColor(i)}">
       ${LPREV.url(l) ? `<img src="${LPREV.url(l)}">` : '<div class="noimg"></div>'}
       <div class="nm" title="${esc(l.name)}">${esc(l.title || l.name)} ${loraCompat(l).html}</div>
       <input type="range" min="-1" max="2" step="0.05" value="${l.weight}">
       <input type="number" min="-2" max="3" step="0.05" value="${l.weight}">
+      <button data-a="off" class="pw${l.off ? '' : ' on'}" title="${l.off ? 'Aus – wird beim Generieren nicht verwendet. Klick: wieder einschalten' : 'An – Klick: für die Generierung ausschalten, ohne sie zu entfernen (Trigger und Tags kommen solange aus dem Prompt)'}" ${l.loading ? 'disabled' : ''}><i></i></button>
       <button data-a="del" title="Entfernen (eingefügte Tags werden mit entfernt)">✕</button>
       <div class="act">${l.loading ? '⏳ ermittle Aktivierungs-Prompt …' : `
         ${regs ? `<label class="who" style="--rc:${l.region != null && regs[l.region] ? Regions.COLORS[l.region] : 'var(--muted)'}" title="Für wen gilt diese LoRA? Bei einer Person wirkt sie nur in deren Bereich – so vermischen sich die Figuren nicht.">👤 <select data-a="reg">
@@ -588,13 +589,40 @@ function renderLoraChips(id) {
       if (GEN[id].regOn) { Regions.fixCount(id); Regions.render(id); }
       renderLoraChips(id); promptChanged(id);
     };
-    const v = $('[data-a=var]', c); if (v) v.onchange = () => { l.variant = +v.value; applyActivation(id, l); };
+    $('[data-a=off]', c).onclick = () => toggleLora(id, l);
+    const v = $('[data-a=var]', c); if (v) v.onchange = () => { l.variant = +v.value; if (l.off) toggleLora(id, l); applyActivation(id, l); };
     const rg = $('[data-a=reg]', c); if (rg) rg.onchange = () => Regions.moveLora(id, l, rg.value === '' ? null : +rg.value);
     const lb = $('[data-a=body]', c); if (lb) lb.onclick = () => { l.withBody = !l.withBody; applyActivation(id, l); };
     const lo = $('[data-a=outfit]', c); if (lo) lo.onclick = () => { l.withOutfit = !l.withOutfit; applyActivation(id, l); };
     const ed = $('[data-a=edit]', c); if (ed) ed.onclick = () => editActivation(l.name, act => { l.act = act; applyActivation(id, l); });
   });
   if (typeof Regions !== 'undefined') Regions.paintLoras(id);
+}
+
+/* LoRA für die Generierung aus-/einschalten, ohne sie zu entfernen: ihre Tags (Hauptprompt und Bereich der Person)
+   kommen solange heraus und beim Einschalten wieder hinein. */
+function toggleLora(id, l) {
+  const g = GEN[id], N = PromptUI.norm, reg = l.region != null ? g.regions?.[l.region] : null;
+  if (!l.off) {
+    l.offIns = [...(l.inserted || [])];
+    PromptUI.removeTags(id, l.offIns); l.inserted = [];
+    l.offReg = reg && l.regTags?.length ? l.regTags.filter(t => !/^1(girl|boy)$/.test(N(t))) : null;
+    if (l.offReg) { const rm = new Set(l.offReg.map(N)); reg.prompt = PromptUI.split(reg.prompt).filter(t => !rm.has(N(t))).join(', '); }
+    l.off = true;
+  } else {
+    l.off = false;
+    if (l.offIns?.length) l.inserted = PromptUI.addTags(id, l.offIns, { triggers: l.trigger || [] });
+    if (l.offReg?.length && reg) {
+      const old = PromptUI.split(reg.prompt), seen = new Set(), out = [];
+      const sex = old.filter(t => /^1(girl|boy)$/.test(N(t)));
+      [...sex, ...l.offReg, ...old].forEach(t => { if (!seen.has(N(t))) { seen.add(N(t)); out.push(t); } });
+      reg.prompt = out.join(', ');
+    }
+    l.offIns = l.offReg = null;
+  }
+  if (g.regOn && typeof Regions !== 'undefined') { Regions._chips[id] = null; Regions.render(id); }
+  renderLoraChips(id); promptChanged(id);
+  toast(`${l.title || l.name}: ${l.off ? 'ausgeschaltet – wird nicht mitgeneriert' : 'wieder an'}`);
 }
 
 const promptChanged = id => document.dispatchEvent(new CustomEvent('prompt-changed', { detail: id }));
@@ -1016,6 +1044,7 @@ function collectParams(id) {
       scale: num(id + '-cn-scale'), start: num(id + '-cn-start'), end: num(id + '-cn-end') };
   }
   Regions.collect(id, p);
+  p.loras = p.loras.filter((_, k) => !GEN[id].loras[k]?.off);  // ausgeschaltete LoRAs nicht mitgenerieren (nach collect: Index = GEN-Index)
   return p;
 }
 

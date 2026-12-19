@@ -1000,3 +1000,14 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .reg-lora { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 2px; border-radius: 999px; background: var(--panel2); cursor: pointer; font-size: 11px; }
 .reg-lora img { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
 .reg-lora:hover { text-decoration: line-through; }
+
+/* LoRA an/aus */
+.lora-chip { grid-template-columns: 36px minmax(0, 1fr) 100px 48px 30px 22px; }
+.lora-chip .pw { width: 28px; height: 16px; border-radius: 999px; background: var(--line); position: relative; transition: background .15s; }
+.lora-chip .pw i { position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: left .15s, background .15s; }
+.lora-chip .pw.on { background: color-mix(in srgb, var(--lc, var(--accent)) 70%, transparent); }
+.lora-chip .pw.on i { left: 14px; background: #fff; }
+.lora-chip .pw[disabled] { opacity: .4; cursor: default; }
+.lora-chip.off { box-shadow: none !important; border-style: dashed; }
+.lora-chip.off > img, .lora-chip.off > .noimg, .lora-chip.off > .nm, .lora-chip.off > input, .lora-chip.off > .act { opacity: .4; }
+.lora-chip.off > .nm::after { content: ' · aus'; color: var(--muted); }
