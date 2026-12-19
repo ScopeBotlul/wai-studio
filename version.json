@@ -1,7 +1,8 @@
 {
-  "version": "1.5.76",
+  "version": "1.5.77",
   "name": "WAI Studio",
   "changes": [
-    "LoRA hinzufügen: Strg + Klick (Mac: ⌘ + Klick) fügt die LoRA hinzu, ohne das Fenster zu schließen – mehrere nacheinander wählen; hinzugefügte Karten sind grün markiert"
+    "Aktive LoRAs direkt im Prompt-Bereich favorisieren (☆/★ vor dem Namen)",
+    "Maus über einem Prompt-Feld: nach 0,3 s erscheint die deutsche Bedeutung der Tags (auch Negativ-Prompt und Personen-Felder)"
   ]
 }

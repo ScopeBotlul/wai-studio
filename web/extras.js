@@ -948,7 +948,57 @@ const DEU = {
       el.dataset.for = ta.id;
     }, 250);
   },
+  /* Maus über einem Prompt-Feld: nach 0,3 s die deutsche Bedeutung als kleines Fenster darunter */
+  tipFor(t) {
+    return t?.tagName === 'TEXTAREA' && (t.dataset.k || /-(prompt|negative)$/.test(t.id || '') || t.closest('.reg-list')) && !TagTools.off(t) ? t : null;
+  },
+  async showTip(ta) {
+    const tags = PromptUI.split(ta.value);
+    if (!tags.length || this._tipTa !== ta) return;
+    const need = tags.filter(t => !this.cache.has(t));
+    if (need.length) {
+      try { const r = await post('/api/translate/german', { tags: need }); need.forEach(t => this.cache.set(t, r[t] || null)); } catch { return; }
+    }
+    if (this._tipTa !== ta) return;
+    this.drawTip(ta, tags);
+    const miss = tags.filter(t => !this.cache.get(t) && !this.mtTried.has(t));
+    if (!miss.length) return;
+    miss.forEach(t => this.mtTried.add(t));
+    try {
+      const r = await post('/api/translate/german', { tags: miss, mt: true });
+      miss.forEach(t => { if (r[t]) this.cache.set(t, r[t]); });
+      if (this._tipTa === ta) this.drawTip(ta, tags);
+    } catch { /* Modell nicht verfügbar */ }
+  },
+  drawTip(ta, tags) {
+    let el = $('#de-tip');
+    if (!el) { el = document.createElement('div'); el.id = 'de-tip'; document.body.append(el); }
+    el.innerHTML = '<b>🇩🇪</b> ' + tags.map(t => {
+      const de = this.cache.get(t);
+      return de ? `<span>${esc(de)}</span>` : `<span class="miss">${esc(t)}</span>`;
+    }).join('<span class="sep"> · </span>');
+    const R = ta.getBoundingClientRect();
+    el.style.maxWidth = Math.min(innerWidth - 16, Math.max(280, R.width)) + 'px';
+    el.hidden = false;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = Math.max(8, Math.min(R.left, innerWidth - w - 8)) + 'px';
+    el.style.top = (R.bottom + 6 + h < innerHeight ? R.bottom + 6 : Math.max(4, R.top - 6 - h)) + 'px';
+  },
+  hideTip() {
+    clearTimeout(this._tipT); this._tipTa = null;
+    const el = $('#de-tip'); if (el) el.hidden = true;
+  },
   init() {
+    document.addEventListener('mouseover', e => {
+      const ta = this.tipFor(e.target);
+      if (!ta) { if (this._tipTa) this.hideTip(); return; }
+      if (ta === this._tipTa) return;
+      this.hideTip(); this._tipTa = ta;
+      this._tipT = setTimeout(() => this.showTip(ta), 300);
+    });
+    document.addEventListener('mouseleave', () => this.hideTip());
+    ['input', 'keydown', 'mousedown'].forEach(ev => document.addEventListener(ev, () => this._tipTa && this.hideTip(), true));  // beim Tippen/Klicken nicht im Weg
+    document.addEventListener('scroll', () => this._tipTa && this.hideTip(), true);
     const ok = t => t.tagName === 'TEXTAREA' && (t.dataset.k || t.id?.endsWith('-prompt')) && !TagTools.off(t);  // nicht im Video-Prompt
     document.addEventListener('focusin', e => ok(e.target) && this.hint(e.target));
     document.addEventListener('input', e => ok(e.target) && document.activeElement === e.target && this.hint(e.target));

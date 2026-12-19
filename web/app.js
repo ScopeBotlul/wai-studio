@@ -554,11 +554,13 @@ function renderLoraChips(id) {
     const a = l.act, vars = a?.variants || [];
     const tr = [...new Map((l.trigger || []).map(t => [PromptUI.norm(t), t])).values()];
     const regs = GEN[id].regOn && GEN[id].regions?.length ? GEN[id].regions : null;
+    const m = LORAS.data?.find(x => x.name === l.name);  // Favorit steht in der installierten Liste
+    const fav = m ? (m.external || m.foreign ? null : !!m.fav) : (l.fav ?? false);
     const lt = a ? activationTags(lookFlags(l)) : { body: [], outfit: [] };
     return `
     <div class="lora-chip${l.off ? ' off' : ''}" data-i="${i}" style="--lc:${PromptUI.loraColor(i)}">
       ${LPREV.url(l) ? `<img src="${LPREV.url(l)}">` : '<div class="noimg"></div>'}
-      <div class="nm" title="${esc(l.name)}">${esc(l.title || l.name)} ${loraCompat(l).html}</div>
+      <div class="nm" title="${esc(l.name)}">${fav == null ? '' : `<button data-a="fav" class="cfav${fav ? ' on' : ''}" title="${fav ? 'Favorit entfernen' : 'Als Favorit markieren – steht dann in „LoRA hinzufügen“ und im Browser vorne'}">${fav ? '★' : '☆'}</button>`}${esc(l.title || l.name)} ${loraCompat(l).html}</div>
       <input type="range" min="-1" max="2" step="0.05" value="${l.weight}">
       <input type="number" min="-2" max="3" step="0.05" value="${l.weight}">
       <button data-a="off" class="pw${l.off ? '' : ' on'}" title="${l.off ? 'Aus – wird beim Generieren nicht verwendet. Klick: wieder einschalten' : 'An – Klick: für die Generierung ausschalten, ohne sie zu entfernen (Trigger und Tags kommen solange aus dem Prompt)'}" ${l.loading ? 'disabled' : ''}><i></i></button>
@@ -590,6 +592,7 @@ function renderLoraChips(id) {
       renderLoraChips(id); promptChanged(id);
     };
     $('[data-a=off]', c).onclick = () => toggleLora(id, l);
+    const fv = $('[data-a=fav]', c); if (fv) fv.onclick = async e => { e.stopPropagation(); await loraFav(l, !fv.classList.contains('on')); renderLoraChips(id); };
     const v = $('[data-a=var]', c); if (v) v.onchange = () => { l.variant = +v.value; if (l.off) toggleLora(id, l); applyActivation(id, l); };
     const rg = $('[data-a=reg]', c); if (rg) rg.onchange = () => Regions.moveLora(id, l, rg.value === '' ? null : +rg.value);
     const lb = $('[data-a=body]', c); if (lb) lb.onclick = () => { l.withBody = !l.withBody; applyActivation(id, l); };

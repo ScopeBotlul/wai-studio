@@ -1015,3 +1015,14 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .lcard.picked { outline: 2px solid var(--ok); outline-offset: -2px; }
 .lcard.picked .thumb::after { content: '✓ hinzugefügt'; position: absolute; left: 6px; top: 6px; background: var(--ok); color: #000; font-size: 11px; font-weight: 700;
   padding: 2px 7px; border-radius: 999px; }
+
+/* LoRA-Karte: Favoriten-Stern */
+.lora-chip .nm .cfav { all: unset; cursor: pointer; color: var(--muted); margin-right: 5px; font-size: 13px; }
+.lora-chip .nm .cfav.on { color: #ffc93c; }
+.lora-chip .nm .cfav:hover { color: #ffc93c; }
+/* Deutsch-Tooltip über Prompt-Feldern */
+#de-tip { position: fixed; z-index: 9000; pointer-events: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 10px; font-size: 12px; line-height: 1.5; color: var(--text); box-shadow: 0 6px 20px #0008; }
+#de-tip b { margin-right: 2px; }
+#de-tip .miss { color: var(--muted); font-style: italic; }
+#de-tip .sep { color: var(--muted); opacity: .6; }
