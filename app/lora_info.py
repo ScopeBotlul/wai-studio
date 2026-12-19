@@ -95,6 +95,9 @@ def is_custom(tag: str) -> bool:
     return (" " not in t and len(t) >= 4) or bool(re.search(r"\(.+\)", t))
 
 
+JUNK_TRIGGER = re.compile(r"^(see|check|read)( the)? (description|desc|notes?|below|details)|^(no|none|n/?a|not needed|no trigger( words?)?|trigger( words?)?|description)$", re.I)
+
+
 def split_tags(text: str) -> list[str]:
     out, depth, cur = [], 0, ""
     for ch in text or "":
@@ -359,7 +362,9 @@ def analyze(p: Path, refresh: bool = False, online: bool = True) -> dict:
 
     trigger, core, variants = [], [], []
     # 1) Civitai-Trigger-Wörter: jede Gruppe = eine Variante
-    groups = [split_tags(w) for w in meta.get("trainedWords") or [] if w and w.strip(" ,")]
+    # Platzhalter wie „see description“ sind keine Trigger
+    groups = [[t for t in split_tags(w) if not JUNK_TRIGGER.match(t.strip())] for w in meta.get("trainedWords") or [] if w and w.strip(" ,")]
+    groups = [g for g in groups if g]
     if groups:
         sources.append("Civitai-Trigger-Wörter")
         if len(groups) == 1:

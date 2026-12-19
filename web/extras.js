@@ -506,7 +506,7 @@ const Regions = {
     g.loras.forEach(l => { if (l.inserted) l.inserted = l.inserted.filter(t => !moved.has(N(t))); });
     this.fixCount(id);
     promptChanged(id);
-    toast(`Figuren verteilt: ${figs.map((f, i) => `${f.name} → Bereich ${slot.get(f) + 1}`).join(', ')}. Im Hauptprompt bleibt die Szene.`, 'ok');
+    toast(`Figuren verteilt: ${figs.map((f, i) => `${f.name} → Person ${slot.get(f) + 1}`).join(', ')}. Im Hauptprompt bleibt die Szene.`, 'ok');
   },
   /* Neuer Bereich für eine weitere Figur: waren die Bereiche gleich breite Spalten, wird neu aufgeteilt. */
   addColumn(g) {
@@ -583,7 +583,9 @@ const Regions = {
         <b>${i + 1}</b><span>${esc(r.prompt.slice(0, 40))}</span><i class="rh"></i></div>`).join('');
     $(`#${id}-reg-list`).innerHTML = g.regions.map((r, i) => `<div class="reg-item">
         <span class="dot" style="background:${this.COLORS[i]}">${i + 1}</span>
-        <textarea rows="2" data-i="${i}" placeholder="1girl, frieren, long white hair, twintails, white capelet">${esc(r.prompt)}</textarea>
+        <div class="reg-main"><div class="reg-head"><b style="color:${this.COLORS[i]}">Person ${i + 1}</b><span class="reg-loras" data-i="${i}"></span>
+          <button class="btn small" data-addl="${i}" title="LoRA nur für diese Person hinzufügen – Trigger und Aussehen landen in ihrem Feld">+ LoRA</button></div>
+        <textarea rows="2" data-i="${i}" placeholder="1girl, frieren, long white hair, twintails, white capelet">${esc(r.prompt)}</textarea></div>
         <div class="col"><button class="btn small" data-ch="${i}" title="Figur aus der Charakter-Bibliothek einsetzen">👤</button>
         <button class="btn small" data-del="${i}" title="Bereich entfernen">✕</button></div></div>`).join('');
     $$(`#${id}-reg-list textarea`).forEach(t => t.oninput = () => {
@@ -596,6 +598,8 @@ const Regions = {
     $$(`#${id}-reg-list textarea`).forEach(t => t.onchange = () => { if (g.regOn) { this.fixCount(id); promptChanged(id); } });
     $$(`#${id}-reg-list [data-ch]`).forEach(b => b.onclick = () => CHARS.open({ id, region: +b.dataset.ch }));
     $$(`#${id}-reg-list [data-del]`).forEach(b => b.onclick = () => this.removeRegion(id, +b.dataset.del));
+    $$(`#${id}-reg-list [data-addl]`).forEach(b => b.onclick = () => openLoraPicker(l => addLora(id, l, null, { region: +b.dataset.addl })));
+    this.paintLoras(id);
     PromptUI.paintRegions(id);  // LoRA-Tags in den Bereichen farbig wie in den Prompt-Feldern
     $$('.reg-box', st).forEach(box => box.onpointerdown = e => this.drag(id, e, box));
     g.loras.forEach(l => { if (l.region != null && l.region >= g.regions.length) l.region = null; });
@@ -629,6 +633,22 @@ const Regions = {
     this._chips[id] = null;
     this.render(id);
     promptChanged(id);
+  },
+  /* Kurzname einer Person: Titel ihrer Charakter-LoRA (bis zur Klammer), sonst erstes Tag ohne Personenzahl. */
+  label(id, k) {
+    const g = GEN[id], l = g.loras.find(x => x.region === k && x.act?.kind === 'charakter') || g.loras.find(x => x.region === k);
+    if (l) return (l.title || l.name).split(/\s*[([|]/)[0].slice(0, 24);
+    return PromptUI.split(g.regions[k]?.prompt || '').find(t => !/^(\d\+?(girl|boy|other)s?|solo)$/i.test(t.trim())) || '';
+  },
+  /* LoRAs jeder Person in deren Kopfzeile (Bild + Name; Klick = Ganzes Bild). */
+  paintLoras(id) {
+    const g = GEN[id];
+    $$(`#${id}-reg-list .reg-loras`).forEach(sp => {
+      const k = +sp.dataset.i;
+      sp.innerHTML = g.loras.map((l, i) => l.region === k ? `<span class="reg-lora" data-li="${i}" title="${esc(l.title || l.name)} – Klick: wieder fürs ganze Bild">
+        ${LPREV.url(l) ? `<img src="${LPREV.url(l)}">` : ''}${esc((l.title || l.name).slice(0, 22))}</span>` : '').join('');
+      $$('.reg-lora', sp).forEach(e => e.onclick = () => { const l = g.loras[+e.dataset.li]; if (l) this.moveLora(id, l, null); });
+    });
   },
   /* Trigger + Aussehen einer LoRA (gewählte Variante), ohne Personenzahl. */
   loraTags(l) {

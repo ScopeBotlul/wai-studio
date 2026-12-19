@@ -552,7 +552,8 @@ function renderLoraChips(id) {
   if (!GEN[id].loras.length) { el.innerHTML = '<span class="hint">Keine LoRAs aktiv – füge welche aus deiner Sammlung hinzu.</span>'; return; }
   el.innerHTML = GEN[id].loras.map((l, i) => {
     const a = l.act, vars = a?.variants || [];
-    const trig = (l.trigger || []).join(', ');
+    const tr = [...new Map((l.trigger || []).map(t => [PromptUI.norm(t), t])).values()];
+    const regs = GEN[id].regOn && GEN[id].regions?.length ? GEN[id].regions : null;
     const lt = a ? activationTags(lookFlags(l)) : { body: [], outfit: [] };
     return `
     <div class="lora-chip" data-i="${i}" style="--lc:${PromptUI.loraColor(i)}">
@@ -561,16 +562,17 @@ function renderLoraChips(id) {
       <input type="range" min="-1" max="2" step="0.05" value="${l.weight}">
       <input type="number" min="-2" max="3" step="0.05" value="${l.weight}">
       <button data-a="del" title="Entfernen (eingefügte Tags werden mit entfernt)">✕</button>
-      ${GEN[id].regOn && GEN[id].regions?.length ? `<div class="reg-sel">wirkt in <select data-a="reg" title="Regional LoRA: nur in einem Bereich wirken lassen, damit sich Figuren nicht vermischen">
-        <option value="">ganzem Bild</option>${GEN[id].regions.map((r, k) => `<option value="${k}" ${l.region === k ? 'selected' : ''}>Bereich ${k + 1}${r.prompt ? ' · ' + esc(r.prompt.slice(0, 18)) : ''}</option>`).join('')}</select></div>` : ''}
       <div class="act">${l.loading ? '⏳ ermittle Aktivierungs-Prompt …' : `
-        Aktivierung: ${trig ? `<b>${esc(trig)}</b>` : '<i>kein Trigger nötig</i>'}
-        ${vars.length ? `<select data-a="var" title="Outfit / Variante">${['<option value="-1">– keine Variante –</option>', ...vars.map((v, k) =>
-          `<option value="${k}" ${k === l.variant ? 'selected' : ''}>${esc(v.name)}${v.trigger.length ? ' · ' + esc(v.trigger.join(', ')) : ''}</option>`)].join('')}</select>` : ''}
-        ${lt.body.length ? `<label class="chk" title="Aussehen mit einfügen: ${esc(lt.body.join(', '))}"><input type="checkbox" data-a="body" ${l.withBody ? 'checked' : ''}> Aussehen</label>` : ''}
-        ${lt.outfit.length ? `<label class="chk" title="Kleidung mit einfügen: ${esc(lt.outfit.join(', '))}"><input type="checkbox" data-a="outfit" ${l.withOutfit ? 'checked' : ''}> Kleidung</label>` : ''}
-        <button data-a="edit" title="Aktivierungs-Prompt ansehen/bearbeiten">bearbeiten</button>
-        ${l.hints?.note ? `<span class="hint-c" title="${esc(l.hints.note)}">ⓘ Ersteller${l.hints.weight != null ? ` · Gewicht ${l.hints.weight}` : ''}${l.hints.no_quality ? ' · ohne Qualitäts-Tags' : ''}</span>` : ''}`}
+        ${regs ? `<label class="who" style="--rc:${l.region != null && regs[l.region] ? Regions.COLORS[l.region] : 'var(--muted)'}" title="Für wen gilt diese LoRA? Bei einer Person wirkt sie nur in deren Bereich – so vermischen sich die Figuren nicht.">👤 <select data-a="reg">
+          <option value="">Ganzes Bild</option>${regs.map((r, k) => `<option value="${k}" ${l.region === k ? 'selected' : ''}>Person ${k + 1}${Regions.label(id, k) ? ' · ' + esc(Regions.label(id, k)) : ''}</option>`).join('')}</select></label>` : ''}
+        <span class="trg">${tr.length ? tr.map(t => `<span class="tg" title="Trigger-Wort – aktiviert die LoRA">${esc(t)}</span>`).join('') : '<i title="Diese LoRA wirkt ohne Trigger-Wort">ohne Trigger</i>'}</span>
+        ${vars.length ? `<label class="opt" title="Outfit / Variante der LoRA">Outfit <select data-a="var">${['<option value="-1">keins</option>', ...vars.map((v, k) =>
+          `<option value="${k}" ${k === l.variant ? 'selected' : ''} title="${esc(v.trigger.join(', '))}">${esc(v.name)}</option>`)].join('')}</select></label>` : ''}
+        ${lt.body.length ? `<button class="tog${l.withBody ? ' on' : ''}" data-a="body" title="Aussehen mit einfügen: ${esc(lt.body.join(', '))}">${l.withBody ? '✓ ' : '+ '}Aussehen</button>` : ''}
+        ${lt.outfit.length ? `<button class="tog${l.withOutfit ? ' on' : ''}" data-a="outfit" title="Kleidung mit einfügen: ${esc(lt.outfit.join(', '))}">${l.withOutfit ? '✓ ' : '+ '}Kleidung</button>` : ''}
+        <span class="sp"></span>
+        ${l.hints?.note ? `<span class="ic" title="${esc(`Hinweis des Erstellers${l.hints.weight != null ? ` (empfohlenes Gewicht ${l.hints.weight})` : ''}${l.hints.no_quality ? ' – ohne Qualitäts-Tags' : ''}:\n${l.hints.note}`)}">ⓘ</span>` : ''}
+        <button class="ic" data-a="edit" title="Aktivierungs-Prompt ansehen/bearbeiten">✎</button>`}
       </div>
     </div>`;
   }).join('');
@@ -588,10 +590,11 @@ function renderLoraChips(id) {
     };
     const v = $('[data-a=var]', c); if (v) v.onchange = () => { l.variant = +v.value; applyActivation(id, l); };
     const rg = $('[data-a=reg]', c); if (rg) rg.onchange = () => Regions.moveLora(id, l, rg.value === '' ? null : +rg.value);
-    const lb = $('[data-a=body]', c); if (lb) lb.onchange = () => { l.withBody = lb.checked; applyActivation(id, l); };
-    const lo = $('[data-a=outfit]', c); if (lo) lo.onchange = () => { l.withOutfit = lo.checked; applyActivation(id, l); };
+    const lb = $('[data-a=body]', c); if (lb) lb.onclick = () => { l.withBody = !l.withBody; applyActivation(id, l); };
+    const lo = $('[data-a=outfit]', c); if (lo) lo.onclick = () => { l.withOutfit = !l.withOutfit; applyActivation(id, l); };
     const ed = $('[data-a=edit]', c); if (ed) ed.onclick = () => editActivation(l.name, act => { l.act = act; applyActivation(id, l); });
   });
+  if (typeof Regions !== 'undefined') Regions.paintLoras(id);
 }
 
 const promptChanged = id => document.dispatchEvent(new CustomEvent('prompt-changed', { detail: id }));
@@ -604,7 +607,7 @@ async function fetchActivation(name, refresh = false) {
 function activationTags(l) {
   const a = l.act || { trigger: [], core: [], variants: [] };
   const v = l.variant >= 0 ? a.variants?.[l.variant] : null;
-  const trigger = [...a.trigger, ...(v?.trigger || [])], look = [...(a.core || []), ...(v?.tags || [])];
+  const trigger = [...new Map([...a.trigger, ...(v?.trigger || [])].map(t => [PromptUI.norm(t), t])).values()], look = [...(a.core || []), ...(v?.tags || [])];
   const outfit = look.filter(t => PromptUI.classify(t, trigger) === 'kleidung');
   return { trigger, look, outfit, body: look.filter(t => !outfit.includes(t)) };
 }
@@ -671,17 +674,29 @@ function restoreQuality(id, l) {
   if (u.quality || u.neg.length) toast('Qualitäts-Tags wiederhergestellt');
 }
 
-async function addLora(id, l, weight = null) {
+/* Platzhalter-„Trigger“ wie „see description“ (manche Ersteller tragen das bei Civitai ein) herausfiltern –
+   auch für Aktivierungen, die vor dem Filter gespeichert wurden. */
+const JUNK_TRIG = /^(see|check|read)( the)? (description|desc|notes?|below|details)|^(no|none|n\/?a|not needed|no trigger( words?)?|trigger( words?)?|description)$/i;
+function cleanAct(a) {
+  if (!a) return a;
+  const ok = t => !JUNK_TRIG.test(String(t).trim());
+  let trigger = (a.trigger || []).filter(ok), core = (a.core || []).filter(ok);
+  if (!trigger.length && a.trigger?.length && core.length) { trigger = core.slice(0, 1); core = core.slice(1); }  // nur Platzhalter → erstes Tag (meist der Name)
+  return { ...a, trigger, core,
+    variants: (a.variants || []).map(v => ({ ...v, trigger: (v.trigger || []).filter(ok), tags: (v.tags || []).filter(ok) })) };
+}
+
+async function addLora(id, l, weight = null, opts = {}) {
   if (GEN[id].loras.some(x => x.name === l.name)) return toast('LoRA ist bereits aktiv.');
   const entry = { name: l.name, title: l.title, preview: l.preview, weight: weight ?? 0.8, act: null, variant: -1, inserted: [], loading: true,
-    family: l.family, compat: l.compat };
+    family: l.family, compat: l.compat, region: opts.region ?? null };  // region: über „+ LoRA“ einer Person hinzugefügt
   const cp = loraCompat(entry);
   if (cp.cls === 'bad' || cp.cls === 'mid') toast(cp.tip);
   GEN[id].loras.push(entry);
   renderLoraChips(id);
   try {
     const r = await api(`/api/loras/activation?name=${encodeURIComponent(l.name)}`);
-    entry.act = r.activation; entry.hints = r.hints || {}; entry.trainedWords = r.trainedWords || [];
+    entry.act = cleanAct(r.activation); entry.hints = r.hints || {}; entry.trainedWords = r.trainedWords || [];
     if (weight == null && entry.hints.weight != null) entry.weight = entry.hints.weight;  // Empfehlung des Erstellers
   }
   catch (e) {
@@ -697,6 +712,12 @@ async function addLora(id, l, weight = null) {
     if (u.quality || u.neg.length) toast(`${entry.title}: Laut Ersteller ohne Qualitäts-Tags verwenden – ${[u.quality ? 'Qualitäts-Tags aus' : '', u.neg.length ? 'aus Negativ entfernt: ' + u.neg.join(', ') : ''].filter(Boolean).join(' · ')}`, 'ok');
   }
   applyActivation(id, entry);
+  // bei einer Person hinzugefügt: Tags in ihren Bereich, LoRA wirkt nur dort
+  const k = opts.region, g = GEN[id];
+  if (k != null && g.regOn && g.regions[k] && !(entry.region === k && entry.regTags?.length)) {
+    if (!entry.regTags?.length) entry.region = null;
+    Regions.moveLora(id, entry, k);
+  }
   const n = (entry.trigger || []).length;
   toast(n ? `Aktivierung eingefügt: ${entry.trigger.join(', ')}` : `${entry.title}: kein Trigger-Wort nötig${entry.withLook ? ' – Aussehen eingefügt' : ''}`, 'ok');
 }

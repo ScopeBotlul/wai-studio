@@ -1,10 +1,9 @@
 {
-  "version": "1.5.73",
+  "version": "1.5.74",
   "name": "WAI Studio",
   "changes": [
-    "Neu: „🇩🇪 Deutsch“ im Prompt-Kopf – zeigt unter jedem Prompt-Feld (auch Negativ und Freitext) dauerhaft, was die Tags auf Deutsch bedeuten; Maus auf ein Wort zeigt den englischen Tag. Bearbeitet wird weiter auf Englisch (das versteht das Bildmodell)",
-    "Tags, die nicht im Wörterbuch stehen, übersetzt das Offline-Übersetzungsmodell einmal und merkt sie sich; Figurennamen und LoRA-Trigger bleiben unverändert",
-    "LoRA-Browser bei Tausenden LoRAs nochmals schneller: die LoRA-Ordner werden auf einen Rutsch gelesen statt Datei für Datei (Liste 3–4× schneller aufgebaut)",
-    "Die LoRA-Liste wartet nicht mehr alle 2 Minuten auf einen kompletten Neuaufbau – der läuft jetzt im Hintergrund"
+    "LoRA-Karten aufgeräumt: Trigger als Kästchen, Outfit-Auswahl, Aussehen/Kleidung als Schalter, Bearbeiten als Stift",
+    "Doppelte Trigger (z. B. „saba, saba“) und Platzhalter wie „see description“ werden nicht mehr eingefügt",
+    "Mehrere Personen: jede Person hat einen eigenen „+ LoRA“-Knopf, ihre LoRAs stehen bei ihr; an der LoRA „Person 1 / Ganzes Bild“ statt „wirkt in Bereich“"
   ]
 }
