@@ -218,7 +218,7 @@ function showTab(name) {
   if (name === 'gallery' && !GAL.loaded) GAL.load(true);
   if (name === 'updates') UPD.refresh();
   if (name === 'browser' && !BR.loaded) BR.search(true);
-  if (name === 'booru' && window.BB && !BB.loaded) BB.search(true);
+  if (name === 'booru' && window.BB) BB.ensure();
   if (name === 'comic') window.Comic && Comic.render();
 }
 $$('#nav button').forEach(b => {

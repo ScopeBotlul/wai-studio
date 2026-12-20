@@ -8,7 +8,7 @@ const BB = {
   SITES: [['danbooru', 'Danbooru'], ['gelbooru', 'Gelbooru'], ['safebooru', 'Safebooru'], ['konachan', 'Konachan'], ['yandere', 'Yande.re'], ['rule34', 'Rule34']],
   site: localStorage.getItem('wai-bb-site') || 'danbooru',
   posts: [], page: 1, more: false, loading: false, loaded: false, seq: 0, cur: -1,
-  fav: localStorage.getItem('wai-bb-fav') === '1',  // „Meine Favoriten“ der gewählten Seite
+  fav: false,  // „Meine Favoriten“ der gewählten Seite – beim Öffnen immer erst die Startseite
   img: u => '/api/booru/img?u=' + encodeURIComponent(u),
   nsfw() { const v = localStorage.getItem('wai-bb-nsfw'); return v == null ? !!window.CONFIG?.show_nsfw : v === '1'; },
   init() {
@@ -27,7 +27,7 @@ const BB = {
     $('#bb-go').onclick = () => this.search(true);
     const fb = $('#bb-fav');
     fb.classList.toggle('on', this.fav);
-    fb.onclick = () => { this.fav = !this.fav; fb.classList.toggle('on', this.fav); localStorage.setItem('wai-bb-fav', this.fav ? '1' : '0'); this.search(true); };
+    fb.onclick = () => { this.fav = !this.fav; fb.classList.toggle('on', this.fav); this.search(true); };
     $('#bb-q').onkeydown = e => { if (e.key === 'Enter') this.search(true); };
     $('#bb-more').onclick = () => this.search(false);
     // weiter unten automatisch nachladen
@@ -53,6 +53,8 @@ const BB = {
     }
     if (n !== this.seq) return;
     this.loading = false;
+    // alter Server (Update ohne Neustart) kennt den Favoriten-Schalter nicht und zeigt sonst einfach die normale Suche
+    if (this.fav && !('user' in r)) { $('#bb-info').innerHTML = '<span class="err">Die Favoriten-Funktion ist neu – bitte WAI Studio einmal schließen und neu starten.</span>'; return; }
     const start = this.posts.length;
     this.posts.push(...r.posts);
     this.more = r.more; this.page++;
@@ -108,6 +110,10 @@ const BB = {
   },
 };
 BB.init();
+/* Beim Öffnen: noch nichts da (oder letzter Versuch fehlgeschlagen) → Startseite laden */
+BB.ensure = function () { if (!this.posts.length && !this.loading) this.search(true); };
+// Startseite schon kurz nach dem Programmstart im Hintergrund holen – beim Öffnen sind die Bilder dann sofort da
+setTimeout(() => { if (!BB.loaded) BB.search(true); }, document.getElementById('tab-booru')?.classList.contains('active') ? 0 : 2500);
 // ← / → blättern, solange die Großansicht offen ist
 document.addEventListener('keydown', e => {
   if (!$('#modal-body .bb-detail') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
