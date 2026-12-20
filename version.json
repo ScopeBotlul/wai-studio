@@ -1,8 +1,7 @@
 {
-  "version": "1.5.77",
+  "version": "1.5.78",
   "name": "WAI Studio",
   "changes": [
-    "Aktive LoRAs direkt im Prompt-Bereich favorisieren (☆/★ vor dem Namen)",
-    "Maus über einem Prompt-Feld: nach 0,3 s erscheint die deutsche Bedeutung der Tags (auch Negativ-Prompt und Personen-Felder)"
+    "Fehler behoben: Bei LoRAs mit Klammer-Triggern wie „(net overlay, tangled net …)“ (z. B. Net Captured) kamen beim Umschalten von Aussehen/Kleidung/Outfit immer mehr Tags in den Prompt – solche Gruppen bleiben jetzt zusammen und werden sauber entfernt"
   ]
 }

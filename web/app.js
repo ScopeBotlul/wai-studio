@@ -786,6 +786,8 @@ async function editActivation(name, onSaved) {
 function escapeTagParens(text) {
   const weights = [];
   let t = String(text).replace(/\((?:[^()]*?):\s*-?[0-9.]+\)/g, m => `\u0000${weights.push(m) - 1}\u0000`);
+  // Klammergruppe mit Komma, z. B. „(net overlay, tangled net)“ aus Civitai-Triggern: Betonung, kein Teil eines Namens → nicht schützen
+  t = t.replace(/(^|[^\\])(\([^()]*,[^()]*\))/g, (m, pre, g) => `${pre}\u0000${weights.push(g) - 1}\u0000`);
   t = t.replace(/(^|[^\\])\(/g, '$1\\(').replace(/(^|[^\\])\)/g, '$1\\)');
   t = t.replace(/(^|[^\\])\(/g, '$1\\(').replace(/(^|[^\\])\)/g, '$1\\)'); // direkt aufeinanderfolgende
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => weights[+i]);
