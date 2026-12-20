@@ -1080,3 +1080,4 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .ba-head { display: flex; align-items: center; gap: 8px; }
 .ba-row input { flex: 1; min-width: 150px; }
 #bb-site button.authed::after { content: ' 🔑'; font-size: 10px; }
+#bb-fav.on { border-color: #ffc93c; color: #ffc93c; background: color-mix(in srgb, #ffc93c 14%, transparent); }

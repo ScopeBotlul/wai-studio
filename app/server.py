@@ -793,11 +793,11 @@ def tag_categories(body: dict):
 
 
 @app.get("/api/booru/search")
-def booru_search(site: str, q: str = "", page: int = 1, sfw: bool = False):
+def booru_search(site: str, q: str = "", page: int = 1, sfw: bool = False, fav: bool = False):
     """Booru-Browser: Bilder auf Danbooru & Co. suchen (sexualisierte Minderjährige werden ausgefiltert)."""
     from . import booru
     try:
-        return booru.search(site, q, page, sfw, _booru_auth(load_config()))
+        return booru.search(site, q, page, sfw, _booru_auth(load_config()), fav)
     except ValueError as e:
         _err(e)
 

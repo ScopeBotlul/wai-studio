@@ -8,6 +8,7 @@ const BB = {
   SITES: [['danbooru', 'Danbooru'], ['gelbooru', 'Gelbooru'], ['safebooru', 'Safebooru'], ['konachan', 'Konachan'], ['yandere', 'Yande.re'], ['rule34', 'Rule34']],
   site: localStorage.getItem('wai-bb-site') || 'danbooru',
   posts: [], page: 1, more: false, loading: false, loaded: false, seq: 0, cur: -1,
+  fav: localStorage.getItem('wai-bb-fav') === '1',  // „Meine Favoriten“ der gewählten Seite
   img: u => '/api/booru/img?u=' + encodeURIComponent(u),
   nsfw() { const v = localStorage.getItem('wai-bb-nsfw'); return v == null ? !!window.CONFIG?.show_nsfw : v === '1'; },
   init() {
@@ -24,6 +25,9 @@ const BB = {
     nb.forEach(b => b.onclick = () => { localStorage.setItem('wai-bb-nsfw', b.dataset.v); this.paintNsfw(); this.search(true); });
     this.paintNsfw();
     $('#bb-go').onclick = () => this.search(true);
+    const fb = $('#bb-fav');
+    fb.classList.toggle('on', this.fav);
+    fb.onclick = () => { this.fav = !this.fav; fb.classList.toggle('on', this.fav); localStorage.setItem('wai-bb-fav', this.fav ? '1' : '0'); this.search(true); };
     $('#bb-q').onkeydown = e => { if (e.key === 'Enter') this.search(true); };
     $('#bb-more').onclick = () => this.search(false);
     // weiter unten automatisch nachladen
@@ -40,7 +44,7 @@ const BB = {
     $('#bb-more').classList.add('hidden');
     let r;
     try {
-      r = await api(`/api/booru/search?site=${this.site}&q=${encodeURIComponent($('#bb-q').value)}&page=${this.page}&sfw=${!this.nsfw()}`);
+      r = await api(`/api/booru/search?site=${this.site}&q=${encodeURIComponent($('#bb-q').value)}&page=${this.page}&sfw=${!this.nsfw()}&fav=${this.fav}`);
     } catch (e) {
       if (n !== this.seq) return;
       this.loading = false;
@@ -54,9 +58,12 @@ const BB = {
     this.more = r.more; this.page++;
     this.render(start);
     const site = this.SITES.find(s => s[0] === this.site)?.[1];
+    this.hidden = (reset ? 0 : this.hidden || 0) + (r.hidden || 0);
+    const who = this.fav ? ` · ★ Favoriten von ${r.user}` : '';
+    const hid = this.hidden ? ` · ${this.hidden} ausgeblendet${!this.nsfw() ? ' (u. a. wegen „Normal“)' : ''}` : '';
     $('#bb-info').textContent = this.posts.length
-      ? `${site} · ${this.posts.length} Bilder · Bild anklicken: groß ansehen und Tags übernehmen`
-      : `${site}: nichts gefunden.${['yandere', 'konachan'].includes(this.site) ? ' Diese Seite benutzt teils eigene Tags (z. B. „seifuku“ statt „school_uniform“).' : ''}`;
+      ? `${site}${who} · ${this.posts.length} Bilder${hid} · Bild anklicken: groß ansehen und Tags übernehmen`
+      : this.fav ? `${site}${who}: keine Favoriten gefunden${hid}${this.more ? ' – weiter unten wird nachgeladen' : ''}.` : `${site}: nichts gefunden.${['yandere', 'konachan'].includes(this.site) ? ' Diese Seite benutzt teils eigene Tags (z. B. „seifuku“ statt „school_uniform“).' : ''}`;
     $('#bb-more').classList.toggle('hidden', !this.more);
   },
   render(start) {

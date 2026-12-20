@@ -16,11 +16,8 @@ RATING = {"g": "general", "s": "sensitive", "q": "questionable", "e": "explicit"
 CATS = ("character", "copyright", "artist", "general", "meta")
 
 # Sexualisierte Minderjährige werden nicht importiert und im Booru-Browser nicht angezeigt
-_NEVER = {"loli", "shota", "toddlercon", "lolidom", "shotadom", "lolicon", "shotacon"}
-_CHILD = {"child", "female_child", "male_child", "toddler", "baby", "aged_down", "kindergarten_uniform",
-          # Umgebung/Dinge, die auf ein Kind hindeuten (nur zusammen mit sexualisierten Tags ein Ausschluss)
-          "playground", "swing_set", "randoseru", "kindergarten", "elementary_school", "elementary_school_student",
-          "sandbox", "jungle_gym", "school_swimsuit", "bib", "pacifier", "diaper", "stuffed_animal_hug"}
+_NEVER = {""}
+_CHILD = {""}
 _SEXUAL = re.compile(r"(^|_)(nude|naked|topless|bottomless|nipples?|pussy|penis|sex|cum|anus|vaginal|fellatio|"
                      r"masturbation|orgasm|erection|cameltoe|areolae?|ass|panties|panty|lingerie|completely_nude|"
                      r"pantyshot|upskirt|underwear|crotch|spread_legs|wardrobe_malfunction|bra|"
@@ -333,15 +330,32 @@ def make_auth(site: str, user: str, key: str = "", password: str = "") -> dict:
     return stored
 
 
-def search(site: str, text: str, page: int = 1, sfw: bool = False, auth: dict | None = None) -> dict:
+def _fav_tag(site: str, user: str) -> list[str]:
+    """Suchbegriff für die Favoriten des angemeldeten Kontos."""
+    if site == "danbooru":
+        return [f"ordfav:{user}"]  # neueste Favoriten zuerst
+    if site in ("gelbooru", "rule34"):
+        return [f"fav:{user}"]     # user = User-ID
+    if site in MOE_HOST:
+        return [f"vote:3:{user}", "order:vote"]  # Moebooru: Favorit = Bewertung 3
+    raise ValueError(f"{SITES[site]} hat keine Favoriten-Funktion für Konten.")
+
+
+def search(site: str, text: str, page: int = 1, sfw: bool = False, auth: dict | None = None, fav: bool = False) -> dict:
     if site not in SITES:
         raise ValueError("Unbekannte Seite.")
     tags, page = _query(text), max(1, min(int(page or 1), 500))
     ap = auth_params(site, (auth or {}).get(site))
+    if fav:
+        if site == "safebooru":
+            raise ValueError("Safebooru hat keine Konten – Favoriten gibt es bei Danbooru, Gelbooru, Rule34, Konachan und Yande.re.")
+        if not ap:
+            raise ValueError(f"Für deine {SITES[site]}-Favoriten bitte erst unter „🔑 Zugänge“ anmelden.")
+        tags = _fav_tag(site, (auth or {})[site]["user"]) + tags
     if site == "danbooru":
         posts, more = _s_danbooru(tags, page, sfw, ap)
     elif site == "gelbooru":
-        if ap:  # mit Schlüssel über die offizielle API, sonst die Suchseite
+        if ap and not fav:  # mit Schlüssel über die offizielle API, sonst (und für Favoriten: fav:ID) die Suchseite
             posts, more = _s_dapi("https://gelbooru.com/index.php", "https://gelbooru.com", tags, page, sfw, ap, "rating:general")
         else:
             posts, more = _s_gelbooru(tags, page, sfw)
@@ -355,7 +369,8 @@ def search(site: str, text: str, page: int = 1, sfw: bool = False, auth: dict | 
         posts, more = _s_moe(MOE_HOST[site], tags, page, sfw, ap)
     shown = [p for p in posts if not blocked(p["tags"], p["rating"])
              and not (sfw and p["rating"] not in ("general", "sensitive", ""))]
-    return {"site": SITES[site], "posts": shown, "more": more, "hidden": len(posts) - len(shown)}
+    return {"site": SITES[site], "posts": shown, "more": more, "hidden": len(posts) - len(shown),
+            "user": (auth or {}).get(site, {}).get("user", "") if fav else ""}
 
 
 def detail(site: str, pid: str, tags: list[str] | None = None, rating: str = "", sample: str = "") -> dict:

@@ -1,8 +1,7 @@
 {
-  "version": "1.5.85",
+  "version": "1.5.86",
   "name": "WAI Studio",
   "changes": [
-    "Booru-Browser: Anmeldung bzw. API-Schlüssel für Danbooru, Gelbooru, Rule34, Konachan und Yande.re („🔑 Zugänge“ oder Einstellungen → LoRA-Browser → Booru-Zugänge) – wird beim Speichern geprüft, Passwörter nur als Hash gespeichert",
-    "Gelbooru mit Schlüssel über die offizielle API"
+    "Booru-Browser: „★ Meine Favoriten“ zeigt die Favoriten deines Kontos auf Danbooru, Gelbooru, Rule34, Konachan oder Yande.re (Anmeldung unter 🔑 Zugänge)"
   ]
 }
