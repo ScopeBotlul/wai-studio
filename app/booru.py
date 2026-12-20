@@ -16,8 +16,11 @@ RATING = {"g": "general", "s": "sensitive", "q": "questionable", "e": "explicit"
 CATS = ("character", "copyright", "artist", "general", "meta")
 
 # Sexualisierte Minderjährige werden nicht importiert und im Booru-Browser nicht angezeigt
-_NEVER = {""}
-_CHILD = {""}
+_NEVER = {"loli", "shota", "toddlercon", "lolidom", "shotadom", "lolicon", "shotacon"}
+_CHILD = {"child", "female_child", "male_child", "toddler", "baby", "aged_down", "kindergarten_uniform",
+          # Umgebung/Dinge, die auf ein Kind hindeuten (nur zusammen mit sexualisierten Tags ein Ausschluss)
+          "playground", "swing_set", "randoseru", "kindergarten", "elementary_school", "elementary_school_student",
+          "sandbox", "jungle_gym", "school_swimsuit", "bib", "pacifier", "diaper", "stuffed_animal_hug"}
 _SEXUAL = re.compile(r"(^|_)(nude|naked|topless|bottomless|nipples?|pussy|penis|sex|cum|anus|vaginal|fellatio|"
                      r"masturbation|orgasm|erection|cameltoe|areolae?|ass|panties|panty|lingerie|completely_nude|"
                      r"pantyshot|upskirt|underwear|crotch|spread_legs|wardrobe_malfunction|bra|"
