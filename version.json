@@ -1,8 +1,9 @@
 {
-  "version": "1.5.90",
+  "version": "1.5.91",
   "name": "WAI Studio",
   "changes": [
-    "Mac-Sparmodus für Macs mit wenig Arbeitsspeicher (8–16 GB): Bild und VAE werden in Stücken berechnet, damit macOS weniger auf die SSD auslagert – schaltet sich bis 16 GB automatisch ein, umstellbar unter Einstellungen → Generieren → Grafikkarte",
-    "Im Mac-Sparmodus nennt WAI nach dem Bild, was zusätzlich bremst (große Auflösung, mehrere Bilder, Hires-Fix, Referenzbild/Pose)"
+    "Mac-Sparmodus: die Text-Encoder (~1,6 GB) rechnen auf dem Prozessor statt im Grafikspeicher – der hat auf dem Mac eine feste Obergrenze (Fehler „MPS backend out of memory“ bei 8 GB)",
+    "Mac-Sparmodus: nur die gerade benutzten LoRAs bleiben geladen",
+    "„MPS backend out of memory“ wird als verständlicher Hinweis angezeigt (kleinere Bildgröße, 1 Bild, ohne Hires-Fix …)"
   ]
 }

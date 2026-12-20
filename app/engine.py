@@ -559,7 +559,14 @@ class Engine:
                         job["message"] += " · " + " · ".join(job["warnings"])
             except Exception as e:
                 traceback.print_exc()
-                job["status"], job["error"], job["message"] = "fehler", str(e), f"Fehler: {e}"
+                msg = str(e)
+                if "MPS backend out of memory" in msg:
+                    msg = ("Zu wenig Speicher auf dem Mac. Hilft: kleinere Bildgröße (z. B. 832×832), 1 Bild pro "
+                           "Durchgang, ohne Hires-Fix, weniger LoRAs, Referenzbild/Pose weglassen, andere Programme "
+                           "schließen. „Mac: Speicher sparen“ (Einstellungen → Generieren) sollte an sein.")
+                    from . import gpu
+                    gpu.empty_cache()
+                job["status"], job["error"], job["message"] = "fehler", msg, f"Fehler: {msg}"
             finally:
                 self.state = "bereit"
                 # Die letzten 200 Aufträge bleiben für die Statusabfrage im Speicher – ohne ihre großen Teile:
@@ -616,6 +623,7 @@ class Engine:
         low_vram = bool(cfg.get("low_vram"))
         if self.pipe is not None and self.ckpt_name == name and self.low_vram == low_vram:
             self.mac_save = self._mac_save_on(cfg)
+            self._place_te()
             if self._vae_choice(cfg) != getattr(self, "vae_choice", None):
                 job["message"] = "Wechsle VAE …"
                 self._set_vae(self.pipe, cfg, job=job)  # nur den VAE tauschen, Modell bleibt geladen
@@ -672,9 +680,15 @@ class Engine:
             # v-prediction-Modelle (NoobAI V-Pred): Zero-Terminal-SNR, "trailing"-Zeitschritte
             self.base_sched_config.update(prediction_type="v_prediction", rescale_betas_zero_snr=True,
                                           timestep_spacing="trailing")
+        self.compel = self._make_compel()
+        self._place_te()
+
+    def _make_compel(self):
+        """Compel für die aktuellen Text-Encoder – merkt sich deren Gerät, daher nach einem Umzug neu anlegen."""
+        pipe = self.pipe
         try:
             from compel import Compel, ReturnedEmbeddingsType
-            self.compel = Compel(
+            return Compel(
                 tokenizer=[pipe.tokenizer, pipe.tokenizer_2],
                 text_encoder=[pipe.text_encoder, pipe.text_encoder_2],
                 returned_embeddings_type=ReturnedEmbeddingsType.PENULTIMATE_HIDDEN_STATES_NON_NORMALIZED,
@@ -683,7 +697,7 @@ class Engine:
             )
         except Exception as e:
             print("Compel nicht verfügbar – lange Prompts werden gekürzt:", e)
-            self.compel = None
+            return None
 
     def _mac_save_on(self, cfg: dict) -> bool:
         """Mac-Sparmodus: nur mit Apple-Chip. Einstellung „mac_save“: True/False, sonst automatisch bei
@@ -696,6 +710,26 @@ class Engine:
         from .sysinfo import memory
         total = (memory() or {}).get("total") or 0
         return 0 < total <= 16.5
+
+    def _place_te(self):
+        """Mac-Sparmodus: die beiden Text-Encoder (~1,6 GB) rechnen auf dem Prozessor. Sie laufen nur kurz pro
+        Prompt; der Grafikteil hat auf dem Mac eine feste Obergrenze (MPS), normaler Arbeitsspeicher kann von
+        macOS komprimiert bzw. ausgelagert werden. LoRA-Anteile in den Text-Encodern wandern mit."""
+        if self.pipe is None or self.device != "mps":
+            return
+        # ohne Compel rechnet die Pipeline den Prompt selbst – dann alles auf einem Gerät lassen
+        target = "cpu" if self.mac_save and self.compel is not None else self.device
+        moved = False
+        for te in (self.pipe.text_encoder, self.pipe.text_encoder_2):
+            if te is not None and te.device.type != target:
+                te.to(target)
+                moved = True
+        if not moved:
+            return
+        self._empty_cond = {}
+        self.compel = self._make_compel()
+        from . import gpu
+        gpu.empty_cache()
 
     def _slice_attention(self):
         """Mac-Sparmodus: Aufmerksamkeit im UNet in Stücken rechnen – kleinere Speicherspitzen, etwas langsamer.
@@ -847,7 +881,8 @@ class Engine:
             self._te_key = None
         # Speicher: höchstens LORA_POOL LoRAs behalten, die am längsten unbenutzten zuerst entfernen
         unused = [a for a in self.loaded_loras if a not in names]
-        drop = unused[:max(0, len(self.loaded_loras) - max(LORA_POOL, len(names)))]
+        pool = 0 if self.mac_save else LORA_POOL
+        drop = unused[:max(0, len(self.loaded_loras) - max(pool, len(names)))]
         # geänderte Dateien (neuer Hash, gleicher Name) sofort entfernen
         drop += [a for a in unused if a not in drop and self.loaded_loras[a] in amap]
         if drop:
@@ -900,6 +935,7 @@ class Engine:
                                       image_encoder_folder="models/image_encoder")
             if not self.low_vram:
                 self.pipe.to(self.device)
+                self._place_te()
             self.ip_variant = wanted
             self.pipe.set_ip_adapter_scale(float(ip.get("scale", 0.35)))
 
@@ -968,8 +1004,9 @@ class Engine:
                 self._empty_cond[key], _ = self.compel("")
             cond, ncond = self.compel.pad_conditioning_tensors_to_same_length(
                 [cond, ncond], precomputed_padding=self._empty_cond[key].to(cond.dtype))
-        return {"prompt_embeds": cond, "pooled_prompt_embeds": pooled,
-                "negative_prompt_embeds": ncond, "negative_pooled_prompt_embeds": npooled}
+        d = {"prompt_embeds": cond, "pooled_prompt_embeds": pooled,
+             "negative_prompt_embeds": ncond, "negative_pooled_prompt_embeds": npooled}
+        return {k: v.to(self.device) for k, v in d.items()}  # Text-Encoder können im Mac-Sparmodus auf der CPU liegen
 
     def _compel(self, prompt: str):
         """Compel mit Rückfallstufen: A1111-Syntax -> ohne Klammern -> ohne jede Syntax (Tags wie „+_+“)."""
@@ -1252,7 +1289,7 @@ class Engine:
 
     def _embed_pos(self, prompt: str):
         cond, _ = self._compel(prompt)
-        return cond
+        return cond.to(self.device)
 
     def _region_contexts(self, texts: list[str]) -> list:
         """Text jedes Bereichs – in den Text-Encodern wirkt dabei nur die LoRA dieses Bereichs (plus globale)."""
