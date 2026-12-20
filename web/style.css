@@ -1073,3 +1073,10 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .bb-side h3 { margin: 0; }
 .bb-tg { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; margin: 0 0 0 auto; }
 .bb-side .imp-go { position: sticky; bottom: 0; background: var(--panel); padding: 8px 0 2px; margin: 0; border-top: 1px solid var(--line); }
+
+/* Booru-Zugänge */
+.ba-row { padding: 10px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 5px; }
+.ba-row:first-child { border-top: 0; }
+.ba-head { display: flex; align-items: center; gap: 8px; }
+.ba-row input { flex: 1; min-width: 150px; }
+#bb-site button.authed::after { content: ' 🔑'; font-size: 10px; }

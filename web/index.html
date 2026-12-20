@@ -181,6 +181,7 @@
       <input id="bb-q" placeholder="Tags, z. B. long_hair blue_eyes  oder  long hair, blue eyes – leer = neueste" autocomplete="off" data-noac>
       <div class="seg mini" id="bb-nsfw" title="Normal = nur jugendfreie Bilder, 18+ = auch Erwachseneninhalte"><button data-v="0">Normal</button><button data-v="1">18+</button></div>
       <button class="btn primary" id="bb-go">Suchen</button>
+      <button class="btn" id="bb-auth" title="Anmelden bzw. API-Schlüssel eintragen (Einstellungen)">🔑 Zugänge</button>
     </div>
     <div class="hint" id="bb-info">Seite wählen und suchen – Bild anklicken, um es groß zu sehen und seine Tags in den Prompt zu übernehmen.</div>
     <div class="bb-grid" id="bb-grid"></div>
@@ -411,12 +412,10 @@
               <input type="checkbox" class="tgl" id="set-noobai"></label>
           </div>
           <p class="hint">Die Galerie hat eine eigene Auswahl: „Alles zeigen“, „18+ unscharf“ oder „Alle unscharf“.</p>
-          <div class="set-card">
-            <h3>Booru-Browser: Rule34-Zugang</h3>
-            <p class="hint">Rule34 lässt Suchen nur mit einem kostenlosen API-Schlüssel zu: auf rule34.xxx anmelden → <b>My Account → Options → API Access Credentials</b> → Schlüssel erzeugen. Dort stehen auch API-Key und User-ID. Wird nur lokal in <code>config.json</code> gespeichert. Die anderen Seiten brauchen nichts.</p>
-            <div class="sfield"><b>User-ID</b><input id="set-r34-uid" placeholder="z. B. 1234567" data-noac></div>
-            <div class="sfield"><b>API-Key</b><input id="set-r34-key" type="password" placeholder="nur zum Ändern eingeben" data-noac></div>
-            <div class="row"><button class="btn primary" id="set-r34-save">Speichern</button><span class="hint" id="set-r34-state"></span></div>
+          <div class="set-card" id="set-booru-auth">
+            <h3>Booru-Browser: Zugänge</h3>
+            <p class="hint">Anmeldung bzw. API-Schlüssel für die Seiten im Booru-Browser. Wird geprüft und nur lokal in <code>config.json</code> gespeichert – Passwörter nur als der Hash, den die Seite verlangt. Safebooru braucht nichts.</p>
+            <div id="ba-list"></div>
           </div>
         </div>
 

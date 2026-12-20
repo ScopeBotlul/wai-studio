@@ -36,8 +36,9 @@ DEFAULTS = {
     "civitai_base_url": "https://civitai.red",
     "civitai_api_key": "",
     "civitai_username": "",
-    "rule34_user_id": "",    # Booru-Browser: Rule34 verlangt einen (kostenlosen) API-Schlüssel
+    "rule34_user_id": "",    # alt (1.5.83) – jetzt in booru_auth["rule34"]
     "rule34_api_key": "",
+    "booru_auth": {},        # Booru-Browser: Zugänge je Seite {site: {user, key | hash}} – nie an die Oberfläche
     "show_nsfw": False,
     "show_console": False,
     "theme": None,           # Farbschema (Einstellungen), wird von web/theme.js verwaltet   # Konsole zur Fehlersuche (Einstellungen)

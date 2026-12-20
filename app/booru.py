@@ -189,14 +189,18 @@ def _post(pid, thumb, sample, tags, rating, url, groups=None, w=0, h=0) -> dict:
             "url": url, "groups": groups, "w": w or 0, "h": h or 0}
 
 
-def _s_danbooru(tags, page, sfw):
+def _s_danbooru(tags, page, sfw, auth=None):
     host = "safebooru.donmai.us" if sfw else "danbooru.donmai.us"
-    r = _sget(f"https://{host}/posts.json", tags=" ".join(tags), page=page, limit=PER_PAGE)
+    r = _sget(f"https://{host}/posts.json", tags=" ".join(tags), page=page, limit=PER_PAGE, **(auth or {}))
     data = r.json() if r.headers.get("content-type", "").startswith("application/json") else None
     if r.status_code != 200:
         msg = (data or {}).get("message") if isinstance(data, dict) else ""
-        if msg and "more than 2 tags" in msg:
-            raise ValueError("Danbooru erlaubt ohne Konto höchstens 2 Tags pro Suche.")
+        if msg and "more than" in msg and "tags" in msg:
+            n = re.search(r"more than (\d+) tags", msg)
+            raise ValueError(f"Danbooru erlaubt mit {'deinem Konto' if auth else 'ohne Konto'} höchstens {n.group(1) if n else 2} Tags pro Suche"
+                             + ("." if auth else " – mehr geht nur mit einem Gold-Konto."))
+        if r.status_code == 401:
+            raise ValueError("Danbooru: Benutzername oder API-Key falsch (Einstellungen → LoRA-Browser → Booru-Zugänge).")
         raise ValueError(f"Danbooru: {msg or f'HTTP {r.status_code}'}")
     out = []
     for p in data or []:
@@ -213,10 +217,12 @@ def _s_danbooru(tags, page, sfw):
     return out, len(data or []) >= PER_PAGE
 
 
-def _s_dapi(base, site_url, tags, page, sfw, extra=None):
-    """Gelbooru-artige API (Safebooru, Rule34)."""
-    r = _sget(base, page="dapi", s="post", q="index", json="1", tags=" ".join(tags + (["rating:safe"] if sfw and "safebooru" not in base else [])),
+def _s_dapi(base, site_url, tags, page, sfw, extra=None, sfw_tag="rating:safe"):
+    """Gelbooru-artige API (Safebooru, Rule34, Gelbooru mit Schlüssel)."""
+    r = _sget(base, page="dapi", s="post", q="index", json="1", tags=" ".join(tags + ([sfw_tag] if sfw and "safebooru" not in base else [])),
               limit=PER_PAGE, pid=page - 1, **(extra or {}))
+    if r.status_code == 401:
+        raise ValueError("Die Seite hat den API-Schlüssel abgelehnt – bitte unter Einstellungen → LoRA-Browser → Booru-Zugänge prüfen.")
     if r.status_code != 200:
         raise ValueError(f"Die Seite hat die Anfrage abgelehnt (HTTP {r.status_code}).")
     try:
@@ -236,8 +242,9 @@ def _s_dapi(base, site_url, tags, page, sfw, extra=None):
     return out, len(data) >= PER_PAGE
 
 
-def _s_moe(host, tags, page, sfw):
-    r = _sget(f"https://{host}/post.json", ua=BROWSER_UA, tags=" ".join(tags + (["rating:s"] if sfw else [])), page=page, limit=PER_PAGE)
+def _s_moe(host, tags, page, sfw, auth=None):
+    r = _sget(f"https://{host}/post.json", ua=BROWSER_UA, tags=" ".join(tags + (["rating:s"] if sfw else [])), page=page, limit=PER_PAGE,
+              **(auth or {}))
     if r.status_code != 200:
         raise ValueError(f"Die Seite hat die Anfrage abgelehnt (HTTP {r.status_code}).")
     data = r.json()
@@ -265,24 +272,87 @@ def _s_gelbooru(tags, page, sfw):
     return out, len(out) >= 42
 
 
-def search(site: str, text: str, page: int = 1, sfw: bool = False, keys: dict | None = None) -> dict:
+# ---- Zugänge (API-Schlüssel / Anmeldung) – gespeichert in config.json unter "booru_auth": {site: {...}}
+AUTH_SITES = ("danbooru", "gelbooru", "rule34", "konachan", "yandere")
+MOE_HOST = {"konachan": "konachan.com", "yandere": "yande.re"}
+# Moebooru-Seiten erwarten statt des Passworts dessen SHA1 mit seitenspezifischem Zusatz
+_MOE_SALT = {"konachan": "So-I-Heard-You-Like-Mupkids-?--{}--", "yandere": "choujin-steiner--{}--"}
+
+
+def auth_params(site: str, a: dict | None) -> dict:
+    """Gespeicherter Zugang → Parameter für die Anfragen der Seite ({} = ohne Anmeldung)."""
+    a = a or {}
+    if not a.get("user"):
+        return {}
+    if site == "danbooru" and a.get("key"):
+        return {"login": a["user"], "api_key": a["key"]}
+    if site in ("gelbooru", "rule34") and a.get("key"):
+        return {"user_id": a["user"], "api_key": a["key"]}
+    if site in MOE_HOST and a.get("hash"):
+        return {"login": a["user"], "password_hash": a["hash"]}
+    return {}
+
+
+def make_auth(site: str, user: str, key: str = "", password: str = "") -> dict:
+    """Neuen Zugang prüfen und das zu Speichernde zurückgeben (Passwörter nur als Hash)."""
+    user, key = (user or "").strip(), (key or "").strip()
+    if site not in AUTH_SITES:
+        raise ValueError("Diese Seite braucht keinen Zugang.")
+    if not user:
+        raise ValueError("Bitte Benutzername bzw. User-ID eintragen.")
+    if site in MOE_HOST:
+        if not password:
+            raise ValueError("Bitte das Passwort eintragen.")
+        import hashlib
+        stored = {"user": user, "hash": hashlib.sha1(_MOE_SALT[site].format(password).encode("utf-8")).hexdigest()}
+        r = _sget(f"https://{MOE_HOST[site]}/user.json", ua=BROWSER_UA, name=user)
+        if r.status_code == 200 and isinstance(r.json(), list) and not r.json():
+            raise ValueError(f"Den Benutzer „{user}“ gibt es auf {SITES[site]} nicht.")
+        return stored
+    if not key:
+        raise ValueError("Bitte den API-Key eintragen.")
+    if site in ("gelbooru", "rule34") and not user.isdigit():
+        raise ValueError("Die User-ID ist eine Zahl – sie steht zusammen mit dem API-Key unter My Account → Options → API Access Credentials.")
+    stored = {"user": user, "key": key}
+    p = auth_params(site, stored)
+    if site == "danbooru":
+        r = _sget("https://danbooru.donmai.us/profile.json", **p)
+        if r.status_code != 200:
+            raise ValueError("Danbooru hat Benutzername oder API-Key abgelehnt.")
+    else:
+        base = "https://gelbooru.com/index.php" if site == "gelbooru" else "https://api.rule34.xxx/index.php"
+        r = _sget(base, page="dapi", s="post", q="index", json="1", limit=1, **p)
+        ok = r.status_code == 200
+        if ok:
+            try:
+                ok = not isinstance(r.json(), str)
+            except ValueError:
+                ok = False
+        if not ok:
+            raise ValueError(f"{SITES[site]} hat User-ID oder API-Key abgelehnt.")
+    return stored
+
+
+def search(site: str, text: str, page: int = 1, sfw: bool = False, auth: dict | None = None) -> dict:
     if site not in SITES:
         raise ValueError("Unbekannte Seite.")
     tags, page = _query(text), max(1, min(int(page or 1), 500))
+    ap = auth_params(site, (auth or {}).get(site))
     if site == "danbooru":
-        posts, more = _s_danbooru(tags, page, sfw)
+        posts, more = _s_danbooru(tags, page, sfw, ap)
     elif site == "gelbooru":
-        posts, more = _s_gelbooru(tags, page, sfw)
+        if ap:  # mit Schlüssel über die offizielle API, sonst die Suchseite
+            posts, more = _s_dapi("https://gelbooru.com/index.php", "https://gelbooru.com", tags, page, sfw, ap, "rating:general")
+        else:
+            posts, more = _s_gelbooru(tags, page, sfw)
     elif site == "safebooru":
         posts, more = _s_dapi("https://safebooru.org/index.php", "https://safebooru.org", tags, page, sfw)
     elif site == "rule34":
-        k = keys or {}
-        if not (k.get("user_id") and k.get("api_key")):
-            raise ValueError("Rule34 verlangt einen kostenlosen API-Schlüssel – unter Einstellungen → LoRA-Browser → „Rule34-Zugang“ eintragen.")
-        posts, more = _s_dapi("https://api.rule34.xxx/index.php", "https://rule34.xxx", tags, page, sfw,
-                              {"user_id": k["user_id"], "api_key": k["api_key"]})
+        if not ap:
+            raise ValueError("Rule34 verlangt einen kostenlosen API-Schlüssel – unter Einstellungen → LoRA-Browser → „Booru-Zugänge“ eintragen.")
+        posts, more = _s_dapi("https://api.rule34.xxx/index.php", "https://rule34.xxx", tags, page, sfw, ap)
     else:
-        posts, more = _s_moe("konachan.com" if site == "konachan" else "yande.re", tags, page, sfw)
+        posts, more = _s_moe(MOE_HOST[site], tags, page, sfw, ap)
     shown = [p for p in posts if not blocked(p["tags"], p["rating"])
              and not (sfw and p["rating"] not in ("general", "sensitive", ""))]
     return {"site": SITES[site], "posts": shown, "more": more, "hidden": len(posts) - len(shown)}

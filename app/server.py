@@ -217,7 +217,9 @@ def get_config():
     cfg = load_config()
     key = cfg.pop("civitai_api_key", "")
     cfg["has_api_key"] = bool(key)
-    cfg["has_r34_key"] = bool(cfg.pop("rule34_api_key", "") and cfg.get("rule34_user_id"))
+    cfg.pop("rule34_api_key", None)
+    cfg["booru_users"] = {k: v.get("user", "") for k, v in _booru_auth(load_config()).items()}
+    cfg.pop("booru_auth", None)
     cfg["platform"] = "mac" if sys.platform == "darwin" else "win" if sys.platform == "win32" else "linux"
     return cfg
 
@@ -239,7 +241,8 @@ def set_config(body: dict):
             print("Konsole:", e)
     cfg = save_config(body)
     cfg.pop("civitai_api_key", None)
-    cfg["has_r34_key"] = bool(cfg.pop("rule34_api_key", "") and cfg.get("rule34_user_id"))
+    cfg.pop("rule34_api_key", None)
+    cfg.pop("booru_auth", None)
     return cfg
 
 
@@ -793,9 +796,8 @@ def tag_categories(body: dict):
 def booru_search(site: str, q: str = "", page: int = 1, sfw: bool = False):
     """Booru-Browser: Bilder auf Danbooru & Co. suchen (sexualisierte Minderjährige werden ausgefiltert)."""
     from . import booru
-    cfg = load_config()
     try:
-        return booru.search(site, q, page, sfw, {"user_id": cfg.get("rule34_user_id", ""), "api_key": cfg.get("rule34_api_key", "")})
+        return booru.search(site, q, page, sfw, _booru_auth(load_config()))
     except ValueError as e:
         _err(e)
 
@@ -820,14 +822,46 @@ def booru_img(u: str):
     return Response(content=data, media_type=ctype, headers={"Cache-Control": "public, max-age=86400"})
 
 
-@app.post("/api/booru/rule34")
-def booru_rule34(body: dict):
-    """Rule34-Zugang speichern (leer = entfernen). Der Schlüssel wird nie zurückgegeben."""
-    uid, key = str(body.get("user_id") or "").strip(), str(body.get("api_key") or "").strip()
-    if uid and not uid.isdigit():
-        _err(ValueError("Die User-ID ist eine Zahl (steht auf rule34.xxx unter My Account → Options)."))
-    save_config({"rule34_user_id": uid, "rule34_api_key": key})
-    return {"ok": True, "has_r34_key": bool(uid and key)}
+def _booru_auth(cfg: dict) -> dict:
+    """Gespeicherte Booru-Zugänge; der Rule34-Schlüssel aus 1.5.83 (eigene Felder) zählt mit."""
+    a = {k: v for k, v in (cfg.get("booru_auth") or {}).items() if isinstance(v, dict)}
+    if "rule34" not in a and cfg.get("rule34_user_id") and cfg.get("rule34_api_key"):
+        a["rule34"] = {"user": cfg["rule34_user_id"], "key": cfg["rule34_api_key"]}
+    return a
+
+
+@app.get("/api/booru/auth")
+def booru_auth_get():
+    """Welche Seiten einen Zugang haben (nur Benutzername, nie Schlüssel/Passwort)."""
+    return {k: {"user": v.get("user", "")} for k, v in _booru_auth(load_config()).items()}
+
+
+@app.post("/api/booru/auth")
+def booru_auth_set(body: dict):
+    """Zugang prüfen und speichern; remove=true entfernt ihn."""
+    from . import booru
+    from .config import update as update_config
+    site = str(body.get("site") or "")
+    if site not in booru.AUTH_SITES:
+        _err(ValueError("Diese Seite braucht keinen Zugang."))
+    stored = None
+    if not body.get("remove"):
+        try:
+            stored = booru.make_auth(site, str(body.get("user") or ""), str(body.get("key") or ""), str(body.get("password") or ""))
+        except ValueError as e:
+            _err(e)
+
+    def change(cfg):
+        a = _booru_auth(cfg)
+        if stored:
+            a[site] = stored
+        else:
+            a.pop(site, None)
+        cfg["booru_auth"] = a
+        if site == "rule34":  # alte Einzelfelder nicht mehr nötig
+            cfg["rule34_user_id"] = cfg["rule34_api_key"] = ""
+    update_config(change)
+    return booru_auth_get()
 
 
 @app.post("/api/tags/import")

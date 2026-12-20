@@ -108,21 +108,68 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight') { e.preventDefault(); $('#modal-body .bb-nav.next')?.click(); }
 });
 
-/* Einstellungen → Booru-Browser: Rule34-Zugang */
-(() => {
-  const save = $('#set-r34-save');
-  if (!save) return;
-  const state = () => api('/api/config').then(c => {
-    $('#set-r34-state').textContent = c.has_r34_key ? '✓ Schlüssel gespeichert' : 'kein Schlüssel';
-    $('#set-r34-uid').value = c.rule34_user_id || '';
-  }).catch(() => {});
-  save.onclick = async () => {
-    try {
-      const r = await post('/api/booru/rule34', { user_id: $('#set-r34-uid').value, api_key: $('#set-r34-key').value });
-      $('#set-r34-key').value = '';
-      toast(r.has_r34_key ? 'Rule34-Zugang gespeichert' : 'Rule34-Zugang entfernt', 'ok');
-      state();
-    } catch (e) { toast(e.message, 'err'); }
-  };
-  state();
-})();
+/* Einstellungen → Booru-Zugänge: je Seite Anmeldung bzw. API-Schlüssel */
+const BAUTH = {
+  INFO: {
+    danbooru: { name: 'Danbooru', u: 'Benutzername', k: 'API-Key', need: false,
+      help: 'Optional. danbooru.donmai.us → My Account → <b>API Key</b> erstellen. Mehr als 2 Tags pro Suche gibt es dort erst mit einem Gold-Konto.' },
+    gelbooru: { name: 'Gelbooru', u: 'User-ID', k: 'API-Key', need: false,
+      help: 'Optional – mit Schlüssel über die offizielle API (zuverlässiger). gelbooru.com → My Account → Options → <b>API Access Credentials</b>: dort stehen user_id und api_key.' },
+    rule34: { name: 'Rule34', u: 'User-ID', k: 'API-Key', need: true,
+      help: '<b>Nötig</b> – ohne Schlüssel blockt Rule34 jede Suche. rule34.xxx → My Account → Options → <b>API Access Credentials</b> → Schlüssel erzeugen; dort stehen user_id und api_key.' },
+    konachan: { name: 'Konachan', u: 'Benutzername', k: 'Passwort', pw: true, need: false,
+      help: 'Optional – Anmeldung mit deinem Konachan-Konto (zeigt z. B. nur angemeldet sichtbare Beiträge).' },
+    yandere: { name: 'Yande.re', u: 'Benutzername', k: 'Passwort', pw: true, need: false,
+      help: 'Optional – Anmeldung mit deinem Yande.re-Konto.' },
+  },
+  users: {},
+  async load() {
+    try { this.users = await api('/api/booru/auth'); } catch { this.users = {}; }
+    this.render();
+    BB.paintAuth?.();
+  },
+  render() {
+    const box = $('#ba-list');
+    if (!box) return;
+    box.innerHTML = Object.entries(this.INFO).map(([k, f]) => {
+      const u = this.users[k]?.user;
+      return `<div class="ba-row" data-site="${k}">
+        <div class="ba-head"><b>${f.name}</b>${u ? `<span class="chip ok">✓ ${f.pw ? 'angemeldet als' : 'Schlüssel für'} ${esc(u)}</span>` : `<span class="chip">${f.need ? 'nötig' : 'nicht angemeldet'}</span>`}</div>
+        <div class="hint">${f.help}</div>
+        <div class="row wrap">
+          <input data-f="user" placeholder="${f.u}" value="${esc(u || '')}" data-noac autocomplete="off">
+          <input data-f="key" type="password" placeholder="${u ? f.k + ' – nur zum Ändern' : f.k}" data-noac autocomplete="new-password">
+          <button class="btn primary small" data-a="save">${f.pw ? 'Anmelden' : 'Speichern'}</button>
+          ${u ? `<button class="btn small" data-a="remove">${f.pw ? 'Abmelden' : 'Entfernen'}</button>` : ''}
+        </div></div>`;
+    }).join('');
+    $$('.ba-row', box).forEach(row => {
+      const site = row.dataset.site, f = this.INFO[site];
+      const go = async remove => {
+        const user = $('[data-f=user]', row).value, secret = $('[data-f=key]', row).value;
+        const btn = $('[data-a=save]', row);
+        btn.disabled = true; btn.textContent = 'Prüfe …';
+        try {
+          this.users = await post('/api/booru/auth', remove ? { site, remove: true } : { site, user, ...(f.pw ? { password: secret } : { key: secret }) });
+          toast(remove ? `${f.name}: ${f.pw ? 'abgemeldet' : 'Schlüssel entfernt'}` : `${f.name}: ${f.pw ? 'angemeldet' : 'Schlüssel gespeichert'}`, 'ok');
+          this.render(); BB.paintAuth?.();
+          if (BB.site === site && BB.loaded) BB.search(true);
+        } catch (e) { toast(e.message, 'err'); btn.disabled = false; btn.textContent = f.pw ? 'Anmelden' : 'Speichern'; }
+      };
+      $('[data-a=save]', row).onclick = () => go(false);
+      $('[data-f=key]', row).onkeydown = e => { if (e.key === 'Enter') go(false); };
+      const rm = $('[data-a=remove]', row); if (rm) rm.onclick = () => go(true);
+    });
+  },
+};
+BB.paintAuth = () => $$('#bb-site button').forEach(b => {
+  const u = BAUTH.users[b.dataset.site]?.user;
+  b.classList.toggle('authed', !!u);
+  b.title = u ? `Angemeldet / Schlüssel: ${u}` : b.dataset.site === 'rule34' ? 'Braucht einen API-Schlüssel (🔑 Zugänge)' : '';
+});
+$('#bb-auth').onclick = () => {
+  showTab('settings');
+  $('#set-nav [data-s=browser]')?.click();
+  setTimeout(() => $('#set-booru-auth')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 50);
+};
+BAUTH.load();
