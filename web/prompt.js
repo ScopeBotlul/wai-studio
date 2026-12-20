@@ -326,7 +326,6 @@ const PromptUI = (() => {
         <button class="btn small" id="${id}-psort" title="Tags automatisch den Kategorien zuordnen">⇅ Sortieren</button>
         <button class="btn small" data-char="${id}" title="Charakter-Bibliothek: Figur einsetzen oder speichern">👤 Charakter</button>
         <button class="btn small" data-de="${id}" title="Auf Deutsch beschreiben und als Tags einfügen">🇩🇪 → Tags</button>
-        <button class="btn small${localStorage.getItem('wai-de-view') === '1' ? ' on' : ''}" data-deview title="Unter jedem Prompt-Feld anzeigen, was die Tags auf Deutsch bedeuten (bearbeitet wird weiter auf Englisch – das versteht das Bildmodell)">🇩🇪 Deutsch</button>
         <button class="btn small" data-booru="${id}" title="Tags aus einem Bild erkennen (lokaler Tagger) oder von Danbooru, AIBooru, Safebooru, Gelbooru bzw. aus einer kopierten Liste übernehmen">⇩ Import</button>
         <button class="btn small ghost" id="${id}-pclear" title="Alle Prompt-Felder leeren" aria-label="Leeren">✕</button></div>
       <div class="psearch"><input id="${id}-psearch" type="search" autocomplete="off" spellcheck="false" placeholder="🔍 In den Tags suchen – Treffer werden markiert"><span class="hint" id="${id}-psearch-n"></span>

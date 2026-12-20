@@ -1,7 +1,8 @@
 {
-  "version": "1.5.81",
+  "version": "1.5.82",
   "name": "WAI Studio",
   "changes": [
-    "Fehler behoben: Das App-Fenster vergaß beim Schließen alles Gemerkte (Hires-Fix, Sortierung, Favoriten-Filter, Übersetzer-Kürzel, Scroll-Stellen …) – es speichert jetzt dauerhaft in data/webview. Einmal komplett neu starten."
+    "Knopf „🇩🇪 Deutsch“ (Übersetzung unter jedem Feld) entfernt",
+    "Maus über einem Prompt-Feld übersetzt jetzt nur den Tag unter dem Zeiger statt des ganzen Feldes"
   ]
 }
