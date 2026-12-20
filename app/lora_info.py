@@ -241,10 +241,13 @@ def kohya_analysis(p: Path) -> dict | None:
         freq = json.loads(raw)
     except Exception:
         return None
-    dirs = []
+    dirs, raw = [], {}
     for d, tags in freq.items():
         if not tags:
             continue
+        for t in tags:  # trainierte Schreibweise merken (z. B. „hinoki_deep_voice“ mit Unterstrichen)
+            if norm(t):
+                raw.setdefault(norm(t), t.strip())
         tags = {norm(t): c for t, c in tags.items() if norm(t)}
         if not tags:  # nur leere/ungültige Tags in diesem Ordner
             continue
@@ -271,13 +274,18 @@ def kohya_analysis(p: Path) -> dict | None:
                 key = tuple(trig) or tuple(vt[:4])
                 if not any((tuple(v["trigger"]) or tuple(v["tags"][:4])) == key for v in variants):
                     variants.append({"name": name, "trigger": trig, "tags": [t for t in vt if t not in trig]})
-    trigger = [t for t in core if is_custom(t)]
+    v = vocab()
+    known = lambda t: bool(v) and (t in v or t.rstrip("s") in v or t + "s" in v)  # noqa: E731
+    # Trigger: Kunstwort – oder ein Tag in (fast) jedem Bild, den keine Tagliste kennt, auch aus mehreren Wörtern
+    # („hinoki_deep_voice“ in 291 von 291 Bildern)
+    trigger = [t for t in core if is_custom(t) or (g[t] >= 0.9 and v and not known(t))]
     # Trigger, die nur in Varianten vorkommen, aber insgesamt häufig sind (z. B. 60 %)
     trigger += [t for t, f in g.items() if f >= 0.5 and is_custom(t) and t not in trigger
                 and not any(t in v["trigger"] for v in variants)]
-    return {"trigger": trigger, "core": [t for t in core if t not in trigger][:25],
+    person = max(g.get("1girl", 0), g.get("1boy", 0), g.get("solo", 0))
+    return {"trigger": [raw.get(t, t) for t in trigger], "core": [t for t in core if t not in trigger][:25],
             "variants": [v for v in variants if v["trigger"] or len(variants) > 1][:8],
-            "images": total, "output_name": m.get("ss_output_name")}
+            "images": total, "output_name": m.get("ss_output_name"), "person": person}
 
 
 def example_prompts(version_id: int) -> list[str]:
@@ -341,12 +349,17 @@ def ensure_hints(p: Path, meta: dict, refresh: bool = False) -> dict:
     return meta
 
 
-def _kind(meta: dict) -> str:
+def _kind(meta: dict, k: dict | None = None) -> str:
     tags = [t.lower() for t in meta.get("modelTags") or []]
     for key, kind in KIND_BY_TAG:
         if key in tags:
             return kind
-    return "charakter" if any(is_custom(t) for t in meta.get("trainedWords", [])[:1]) else "sonstiges"
+    if any(is_custom(t) for t in meta.get("trainedWords", [])[:1]):
+        return "charakter"
+    # ohne Civitai-Angaben: eigener Trigger und die Trainingsbilder zeigen fast immer eine einzelne Figur → Charakter
+    if not meta.get("trainedWords") and k and k.get("trigger") and k.get("person", 0) >= 0.8:
+        return "charakter"
+    return "sonstiges"
 
 
 def analyze(p: Path, refresh: bool = False, online: bool = True) -> dict:
@@ -414,7 +427,7 @@ def analyze(p: Path, refresh: bool = False, online: bool = True) -> dict:
                     core.append(t)
 
     meta["activation"] = {"trigger": trigger, "core": core[:25], "variants": variants,
-                          "kind": _kind(meta), "sources": sources, "analyzed": time.time(),
+                          "kind": _kind(meta, k), "sources": sources, "analyzed": time.time(),
                           "edited": False}
     meta.setdefault("modelName", (k or {}).get("output_name") or p.stem)
     save_meta(p, meta)

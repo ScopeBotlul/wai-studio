@@ -1,7 +1,8 @@
 {
-  "version": "1.5.88",
+  "version": "1.5.89",
   "name": "WAI Studio",
   "changes": [
-    "Booru-Browser: Tag-Vorschläge beim Tippen wie auf der Website – von der gewählten Seite, mit Beitragszahl und Farbe nach Art; ↑↓ wählen, Enter/Tab übernehmen, auch mit „-“ zum Ausschließen"
+    "LoRAs ohne Civitai-Daten: ein Trigger-Wort aus mehreren Wörtern (z. B. hinoki_deep_voice), das in fast jedem Trainingsbild steht, wird jetzt erkannt und in den Prompt eingefügt",
+    "Solche LoRAs werden anhand der Trainingsbilder als Charakter erkannt (vorher „sonstiges“, dadurch kam gar nichts in den Prompt)"
   ]
 }
