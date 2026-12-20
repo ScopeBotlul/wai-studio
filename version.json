@@ -1,7 +1,7 @@
 {
-  "version": "1.5.78",
+  "version": "1.5.79",
   "name": "WAI Studio",
   "changes": [
-    "Fehler behoben: Bei LoRAs mit Klammer-Triggern wie „(net overlay, tangled net …)“ (z. B. Net Captured) kamen beim Umschalten von Aussehen/Kleidung/Outfit immer mehr Tags in den Prompt – solche Gruppen bleiben jetzt zusammen und werden sauber entfernt"
+    "Neu: Übersetzer Deutsch ↔ Englisch – von überall mit F2 öffnen; Hintergrund wird unscharf, zwei Felder in der Mitte, Tippen in einem übersetzt ins andere (offline). Kürzel in Einstellungen → Aussehen änderbar"
   ]
 }

@@ -163,7 +163,7 @@ def _model(name: str):
         return _models[name]
 
 
-def _mt(texts: list[str], name: str, beams: int = 2, batch: int = 32, progress=None) -> list[str]:
+def _mt(texts: list[str], name: str, beams: int = 2, batch: int = 32, progress=None, max_new: int = 96) -> list[str]:
     global _busy, _last_use
     import torch
     with _lock:
@@ -175,7 +175,7 @@ def _mt(texts: list[str], name: str, beams: int = 2, batch: int = 32, progress=N
             chunk = texts[i:i + batch]
             with torch.no_grad():
                 enc = tok(chunk, return_tensors="pt", padding=True, truncation=True, max_length=128)
-                gen = mdl.generate(**enc, num_beams=beams, max_new_tokens=96)
+                gen = mdl.generate(**enc, num_beams=beams, max_new_tokens=max_new)
             out += tok.batch_decode(gen, skip_special_tokens=True)
             if progress:
                 progress(len(out))
@@ -632,6 +632,25 @@ def _protected() -> tuple[set, dict]:
     chars = set(lora_info.character_tags())
     trig = {t.lower(): t for t, _ in tagmod._lora_triggers()}
     return chars, trig
+
+
+def translate_text(text: str, direction: str = "de-en") -> str:
+    """Freier Text für den Übersetzer: Zeilen bleiben erhalten, lange Zeilen werden in Sätze zerlegt
+    (das Modell schneidet sonst nach ~128 Token ab)."""
+    name = EN_DE if direction == "en-de" else DE_EN
+    lines = text.split("\n")
+    parts = []  # (Zeile, Satz) – leere Zeilen bleiben leer
+    for i, ln in enumerate(lines):
+        for s in re.split(r"(?<=[.!?…])\s+", ln.strip()):
+            if s.strip():
+                parts.append((i, s.strip()))
+    if not parts:
+        return ""
+    out = _mt([s for _, s in parts], name, beams=4, batch=16, max_new=256)
+    res = [[] for _ in lines]
+    for (i, _), t in zip(parts, out):
+        res[i].append(t.strip())
+    return "\n".join(" ".join(r) for r in res)
 
 
 def translate_prompt(text: str) -> dict:

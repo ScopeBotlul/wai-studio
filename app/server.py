@@ -815,6 +815,19 @@ def translate_text(body: dict):
         _err(e, 500)
 
 
+@app.post("/api/translate/text")
+def translate_free(body: dict):
+    """Übersetzer Deutsch ↔ Englisch (freier Text)."""
+    text = str(body.get("text") or "")[:5000]
+    direction = "en-de" if body.get("dir") == "en-de" else "de-en"
+    if not text.strip():
+        return {"text": ""}
+    try:
+        return {"text": translate.translate_text(text, direction)}
+    except Exception as e:
+        _err(e, 500)
+
+
 @app.get("/api/translate/status")
 def translate_status():
     return translate.status()
