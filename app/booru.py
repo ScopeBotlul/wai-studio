@@ -15,18 +15,29 @@ UA = {"User-Agent": "tag-import/1.0"}
 RATING = {"g": "general", "s": "sensitive", "q": "questionable", "e": "explicit"}
 CATS = ("character", "copyright", "artist", "general", "meta")
 
-_NEVER = {""}
-_CHILD = {""}
-_SEXUAL = re.compile("")
+# Sexualisierte Minderjährige werden nicht importiert und im Booru-Browser nicht angezeigt
+_NEVER = {"loli", "shota", "toddlercon", "lolidom", "shotadom", "lolicon", "shotacon"}
+_CHILD = {"child", "female_child", "male_child", "toddler", "baby", "aged_down", "kindergarten_uniform",
+          # Umgebung/Dinge, die auf ein Kind hindeuten (nur zusammen mit sexualisierten Tags ein Ausschluss)
+          "playground", "swing_set", "randoseru", "kindergarten", "elementary_school", "elementary_school_student",
+          "sandbox", "jungle_gym", "school_swimsuit", "bib", "pacifier", "diaper", "stuffed_animal_hug"}
+_SEXUAL = re.compile(r"(^|_)(nude|naked|topless|bottomless|nipples?|pussy|penis|sex|cum|anus|vaginal|fellatio|"
+                     r"masturbation|orgasm|erection|cameltoe|areolae?|ass|panties|panty|lingerie|completely_nude|"
+                     r"pantyshot|upskirt|underwear|crotch|spread_legs|wardrobe_malfunction|bra|"
+                     r"undressing|groping|bdsm|bondage)(_|$)")
 
 
 def _key(t: str) -> str:
     return re.sub(r"\\([()])", r"\1", t).strip().lower().replace(" ", "_")
 
 
-def _check(names: list[str], rating: str):
+def blocked(names: list[str], rating: str) -> bool:
     keys = {_key(n) for n in names}
-    if keys & _NEVER or (keys & _CHILD and (rating in ("questionable", "explicit") or any(_SEXUAL.search(k) for k in keys))):
+    return bool(keys & _NEVER or (keys & _CHILD and (rating in ("questionable", "explicit") or any(_SEXUAL.search(k) for k in keys))))
+
+
+def _check(names: list[str], rating: str):
+    if blocked(names, rating):
         raise ValueError("Dieser Beitrag wird nicht importiert (sexualisierte Darstellung Minderjähriger).")
 
 
@@ -136,3 +147,184 @@ def load(source: str) -> dict:
     _check([t for l in groups.values() for t in l], rating)
     return {"site": site, "rating": rating, "url": url,
             "groups": {c: list(dict.fromkeys(_nice(t) for t in groups[c])) for c in CATS}}
+
+
+# ------------------------------------------------------------------ Booru-Browser: auf den Seiten suchen
+SITES = {
+    "danbooru": "Danbooru", "gelbooru": "Gelbooru", "safebooru": "Safebooru",
+    "konachan": "Konachan", "yandere": "Yande.re", "rule34": "Rule34",
+}
+IMG_HOSTS = ("donmai.us", "gelbooru.com", "safebooru.org", "konachan.com", "konachan.net", "yande.re", "rule34.xxx")
+BROWSER_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                            "Chrome/131.0 Safari/537.36"}
+_MOE_RATING = {"s": "general", "q": "questionable", "e": "explicit"}
+PER_PAGE = 40
+
+
+def _rating(r: str) -> str:
+    r = (r or "").lower()
+    return RATING.get(r) or _MOE_RATING.get(r) or ("general" if r == "safe" else r)
+
+
+def _query(text: str) -> list[str]:
+    """Suchtext → Booru-Tags. Mit Komma: „long hair, blue eyes“; ohne: wie auf der Seite „long_hair blue_eyes“."""
+    t = (text or "").strip()
+    parts = [p.strip() for p in t.split(",")] if "," in t else t.split()
+    tags = [re.sub(r"\s+", "_", p) for p in parts if p]
+    if any(_key(x) in _NEVER for x in tags):
+        raise ValueError("Nach diesem Begriff wird nicht gesucht.")
+    return tags
+
+
+def _sget(url: str, ua=None, **params):
+    try:
+        r = requests.get(url, params=params or None, headers=ua or UA, timeout=20)
+    except requests.RequestException as e:
+        raise ValueError("Seite nicht erreichbar – Internetverbindung prüfen.") from e
+    return r
+
+
+def _post(pid, thumb, sample, tags, rating, url, groups=None, w=0, h=0) -> dict:
+    return {"id": str(pid), "thumb": thumb, "sample": sample or thumb, "tags": tags, "rating": _rating(rating),
+            "url": url, "groups": groups, "w": w or 0, "h": h or 0}
+
+
+def _s_danbooru(tags, page, sfw):
+    host = "safebooru.donmai.us" if sfw else "danbooru.donmai.us"
+    r = _sget(f"https://{host}/posts.json", tags=" ".join(tags), page=page, limit=PER_PAGE)
+    data = r.json() if r.headers.get("content-type", "").startswith("application/json") else None
+    if r.status_code != 200:
+        msg = (data or {}).get("message") if isinstance(data, dict) else ""
+        if msg and "more than 2 tags" in msg:
+            raise ValueError("Danbooru erlaubt ohne Konto höchstens 2 Tags pro Suche.")
+        raise ValueError(f"Danbooru: {msg or f'HTTP {r.status_code}'}")
+    out = []
+    for p in data or []:
+        if not p.get("id") or not (p.get("preview_file_url") or p.get("media_asset")):
+            continue
+        var = {v.get("type"): v.get("url") for v in (p.get("media_asset") or {}).get("variants", [])}
+        thumb = var.get("360x360") or p.get("preview_file_url")
+        if not thumb:
+            continue
+        groups = {c: p.get(f"tag_string_{c}", "").split() for c in CATS}
+        out.append(_post(p["id"], thumb, p.get("large_file_url") or var.get("sample") or var.get("720x720"),
+                         p.get("tag_string", "").split(), p.get("rating"), f"https://{host}/posts/{p['id']}", groups,
+                         p.get("image_width"), p.get("image_height")))
+    return out, len(data or []) >= PER_PAGE
+
+
+def _s_dapi(base, site_url, tags, page, sfw, extra=None):
+    """Gelbooru-artige API (Safebooru, Rule34)."""
+    r = _sget(base, page="dapi", s="post", q="index", json="1", tags=" ".join(tags + (["rating:safe"] if sfw and "safebooru" not in base else [])),
+              limit=PER_PAGE, pid=page - 1, **(extra or {}))
+    if r.status_code != 200:
+        raise ValueError(f"Die Seite hat die Anfrage abgelehnt (HTTP {r.status_code}).")
+    try:
+        data = r.json() if r.text.strip() else []
+    except ValueError:
+        t = r.text.strip().strip('"')
+        raise ValueError(t[:200] or "Unerwartete Antwort der Seite.")
+    if isinstance(data, dict):
+        data = data.get("post") or []
+    if isinstance(data, str):
+        raise ValueError(data[:200])
+    out = []
+    for p in data:
+        tg = html.unescape(p.get("tags", "")).split()
+        out.append(_post(p.get("id"), p.get("preview_url"), p.get("sample_url") or p.get("file_url"), tg, p.get("rating"),
+                         f"{site_url}/index.php?page=post&s=view&id={p.get('id')}", None, p.get("width"), p.get("height")))
+    return out, len(data) >= PER_PAGE
+
+
+def _s_moe(host, tags, page, sfw):
+    r = _sget(f"https://{host}/post.json", ua=BROWSER_UA, tags=" ".join(tags + (["rating:s"] if sfw else [])), page=page, limit=PER_PAGE)
+    if r.status_code != 200:
+        raise ValueError(f"Die Seite hat die Anfrage abgelehnt (HTTP {r.status_code}).")
+    data = r.json()
+    out = []
+    for p in data:
+        if not p.get("preview_url"):
+            continue
+        out.append(_post(p["id"], p["preview_url"], p.get("sample_url") or p.get("jpeg_url"), p.get("tags", "").split(), _MOE_RATING.get(p.get("rating"), ""),
+                         f"https://{host}/post/show/{p['id']}", None, p.get("width"), p.get("height")))
+    return out, len(data) >= PER_PAGE
+
+
+def _s_gelbooru(tags, page, sfw):
+    # Die Gelbooru-API braucht einen Schlüssel – die normale Suchseite enthält Vorschaubild, Tags und Einstufung
+    r = _sget("https://gelbooru.com/index.php", ua=BROWSER_UA, page="post", s="list",
+              tags=" ".join(tags + (["rating:general"] if sfw else [])), pid=(page - 1) * 42)
+    if r.status_code != 200:
+        raise ValueError(f"Gelbooru hat die Anfrage abgelehnt (HTTP {r.status_code}).")
+    out = []
+    for pid, src, title in re.findall(r'<a id="p(\d+)"[^>]*>\s*<img src="([^"]+)" title="([^"]*)"', r.text):
+        title = html.unescape(title)
+        m = re.search(r"rating:(\w+)", title)
+        tg = [t for t in title.split() if not re.match(r"(score|rating):", t)]
+        out.append(_post(pid, src, None, tg, m.group(1) if m else "", f"https://gelbooru.com/index.php?page=post&s=view&id={pid}"))
+    return out, len(out) >= 42
+
+
+def search(site: str, text: str, page: int = 1, sfw: bool = False, keys: dict | None = None) -> dict:
+    if site not in SITES:
+        raise ValueError("Unbekannte Seite.")
+    tags, page = _query(text), max(1, min(int(page or 1), 500))
+    if site == "danbooru":
+        posts, more = _s_danbooru(tags, page, sfw)
+    elif site == "gelbooru":
+        posts, more = _s_gelbooru(tags, page, sfw)
+    elif site == "safebooru":
+        posts, more = _s_dapi("https://safebooru.org/index.php", "https://safebooru.org", tags, page, sfw)
+    elif site == "rule34":
+        k = keys or {}
+        if not (k.get("user_id") and k.get("api_key")):
+            raise ValueError("Rule34 verlangt einen kostenlosen API-Schlüssel – unter Einstellungen → LoRA-Browser → „Rule34-Zugang“ eintragen.")
+        posts, more = _s_dapi("https://api.rule34.xxx/index.php", "https://rule34.xxx", tags, page, sfw,
+                              {"user_id": k["user_id"], "api_key": k["api_key"]})
+    else:
+        posts, more = _s_moe("konachan.com" if site == "konachan" else "yande.re", tags, page, sfw)
+    shown = [p for p in posts if not blocked(p["tags"], p["rating"])
+             and not (sfw and p["rating"] not in ("general", "sensitive", ""))]
+    return {"site": SITES[site], "posts": shown, "more": more, "hidden": len(posts) - len(shown)}
+
+
+def detail(site: str, pid: str, tags: list[str] | None = None, rating: str = "", sample: str = "") -> dict:
+    """Tags eines Beitrags nach Kategorien (für den Import). Danbooru liefert sie selbst, sonst die lokale Tagliste."""
+    if site not in SITES or not re.fullmatch(r"\d{1,12}", str(pid)):
+        raise ValueError("Unbekannter Beitrag.")
+    if site == "danbooru":
+        groups, rating, _ = _danbooru("danbooru.donmai.us", pid)
+    elif site == "gelbooru":
+        groups, rating, _ = _gelbooru(pid)
+        t = _sget("https://gelbooru.com/index.php", ua=BROWSER_UA, page="post", s="view", id=pid).text
+        m = re.search(r'<img[^>]*id="image"[^>]*>', t)
+        src = re.search(r'src="([^"]+)"', m.group(0)) if m else None
+        sample = html.unescape(src.group(1)) if src else sample
+    else:
+        groups, rating = _grouped(list(tags or [])[:500]), _rating(rating)
+    _check([t for l in groups.values() for t in l], rating)
+    return {"site": SITES[site], "rating": rating, "sample": sample,
+            "groups": {c: list(dict.fromkeys(_nice(t) for t in groups[c])) for c in CATS}}
+
+
+def image(url: str) -> tuple[bytes, str]:
+    """Vorschaubild über den Server laden (manche Seiten blocken eingebettete Bilder fremder Seiten)."""
+    u = urlparse(url)
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or not any(host == h or host.endswith("." + h) for h in IMG_HOSTS):
+        raise ValueError("Nicht erlaubte Bildadresse.")
+    site = next(h for h in IMG_HOSTS if host == h or host.endswith("." + h))
+    try:
+        # Danbooru lässt nur eine ehrliche Programm-Kennung durch, die anderen wollen Browser + Herkunftsseite
+        hdr = dict(UA) if site == "donmai.us" else {**BROWSER_UA, "Referer": f"https://{site}/"}
+        r = requests.get(url, headers=hdr, timeout=25, stream=True)
+    except requests.RequestException as e:
+        raise ValueError("Bild nicht erreichbar.") from e
+    if r.status_code != 200:
+        raise ValueError(f"Bild nicht verfügbar (HTTP {r.status_code}).")
+    data = b""
+    for chunk in r.iter_content(65536):
+        data += chunk
+        if len(data) > 25 * 1024 * 1024:
+            raise ValueError("Bild zu groß.")
+    return data, r.headers.get("content-type", "image/jpeg").split(";")[0]

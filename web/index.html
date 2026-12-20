@@ -31,6 +31,7 @@
   <button data-tab="video"><i>🎬</i>Bild → Video</button>
   <button data-tab="comic"><i>▦</i>Comic Studio</button>
   <button data-tab="browser"><i>⌕</i>LoRA-Browser</button>
+  <button data-tab="booru"><i>⊞</i>Booru-Browser</button>
   <button data-tab="gallery"><i>▣</i>Galerie</button>
   <button data-tab="imginfo"><i>ℹ</i>Bild-Info</button>
   <button data-tab="train"><i>🎓</i>LoRA trainieren</button>
@@ -171,6 +172,20 @@
       </div>
       <aside class="comic-right" id="cm-right"></aside>
     </div>
+  </section>
+
+  <!-- ============ Booru-Browser ============ -->
+  <section class="tab" id="tab-booru">
+    <div class="browser-head">
+      <div class="seg" id="bb-site"></div>
+      <input id="bb-q" placeholder="Tags, z. B. long_hair blue_eyes  oder  long hair, blue eyes – leer = neueste" autocomplete="off" data-noac>
+      <div class="seg mini" id="bb-nsfw" title="Normal = nur jugendfreie Bilder, 18+ = auch Erwachseneninhalte"><button data-v="0">Normal</button><button data-v="1">18+</button></div>
+      <button class="btn primary" id="bb-go">Suchen</button>
+    </div>
+    <div class="hint" id="bb-info">Seite wählen und suchen – Bild anklicken, um es groß zu sehen und seine Tags in den Prompt zu übernehmen.</div>
+    <div class="bb-grid" id="bb-grid"></div>
+    <div id="bb-sentinel"></div>
+    <div class="center"><button class="btn hidden" id="bb-more">Mehr laden</button></div>
   </section>
 
   <!-- ============ LoRA-Browser ============ -->
@@ -396,6 +411,13 @@
               <input type="checkbox" class="tgl" id="set-noobai"></label>
           </div>
           <p class="hint">Die Galerie hat eine eigene Auswahl: „Alles zeigen“, „18+ unscharf“ oder „Alle unscharf“.</p>
+          <div class="set-card">
+            <h3>Booru-Browser: Rule34-Zugang</h3>
+            <p class="hint">Rule34 lässt Suchen nur mit einem kostenlosen API-Schlüssel zu: auf rule34.xxx anmelden → <b>My Account → Options → API Access Credentials</b> → Schlüssel erzeugen. Dort stehen auch API-Key und User-ID. Wird nur lokal in <code>config.json</code> gespeichert. Die anderen Seiten brauchen nichts.</p>
+            <div class="sfield"><b>User-ID</b><input id="set-r34-uid" placeholder="z. B. 1234567" data-noac></div>
+            <div class="sfield"><b>API-Key</b><input id="set-r34-key" type="password" placeholder="nur zum Ändern eingeben" data-noac></div>
+            <div class="row"><button class="btn primary" id="set-r34-save">Speichern</button><span class="hint" id="set-r34-state"></span></div>
+          </div>
         </div>
 
         <!-- Modell-Ordner -->
@@ -473,5 +495,6 @@
 <script src="imginfo.js"></script>
 <script src="upscale.js"></script>
 <script src="translator.js"></script>
+<script src="boorubrowser.js"></script>
 </body>
 </html>

@@ -1049,3 +1049,27 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .tr-st.err { color: var(--err); }
 #set-trkey { min-width: 120px; font-weight: 600; }
 #set-trkey.rec { border-color: var(--accent); color: var(--accent); }
+
+/* Booru-Browser */
+.bb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.bb-card { position: relative; aspect-ratio: 3 / 4; border-radius: 8px; overflow: hidden; background: var(--panel2); cursor: pointer; border: 1px solid var(--line); }
+.bb-card img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s, filter .2s; }
+.bb-card:hover img { transform: scale(1.04); }
+.bb-card.nsfw img { filter: blur(14px); }
+.bb-card.nsfw:hover img { filter: none; }
+.bb-r { position: absolute; top: 6px; left: 6px; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: #000a; color: #fff; }
+.bb-r.questionable { background: #b45309d0; } .bb-r.explicit { background: #b91c1cd0; } .bb-r.sensitive { background: #4b5563d0; }
+#bb-q { flex: 1; min-width: 240px; }
+#bb-sentinel { height: 1px; }
+.modal-box:has(.bb-detail) { width: min(1280px, 96vw); max-width: 96vw; }
+.bb-detail { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .bb-detail { grid-template-columns: 1fr; } }
+.bb-big { position: relative; background: var(--bg); border-radius: 10px; display: grid; place-items: center; min-height: 300px; }
+.bb-big img { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 10px; display: block; }
+.bb-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 36px; height: 56px; border: 0; border-radius: 8px; background: #0008; color: #fff; font-size: 26px; cursor: pointer; }
+.bb-nav.prev { left: 6px; } .bb-nav.next { right: 6px; }
+.bb-nav:disabled { opacity: .25; cursor: default; }
+.bb-side { max-height: 80vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.bb-side h3 { margin: 0; }
+.bb-tg { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; margin: 0 0 0 auto; }
+.bb-side .imp-go { position: sticky; bottom: 0; background: var(--panel); padding: 8px 0 2px; margin: 0; border-top: 1px solid var(--line); }

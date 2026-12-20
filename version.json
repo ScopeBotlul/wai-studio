@@ -1,8 +1,9 @@
 {
-  "version": "1.5.82",
+  "version": "1.5.83",
   "name": "WAI Studio",
   "changes": [
-    "Knopf „🇩🇪 Deutsch“ (Übersetzung unter jedem Feld) entfernt",
-    "Maus über einem Prompt-Feld übersetzt jetzt nur den Tag unter dem Zeiger statt des ganzen Feldes"
+    "Neu: Booru-Browser in der Navigation – Danbooru, Gelbooru, Safebooru, Konachan, Yande.re und Rule34 durchsuchen, Bild groß ansehen und die Tags direkt in den Prompt übernehmen (ohne Link kopieren)",
+    "Rule34-Zugang (kostenloser API-Schlüssel) unter Einstellungen → LoRA-Browser",
+    "Schutzfilter beim Tag-Import wieder aktiv (war versehentlich leer)"
   ]
 }

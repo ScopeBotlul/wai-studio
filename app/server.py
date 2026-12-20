@@ -217,6 +217,7 @@ def get_config():
     cfg = load_config()
     key = cfg.pop("civitai_api_key", "")
     cfg["has_api_key"] = bool(key)
+    cfg["has_r34_key"] = bool(cfg.pop("rule34_api_key", "") and cfg.get("rule34_user_id"))
     cfg["platform"] = "mac" if sys.platform == "darwin" else "win" if sys.platform == "win32" else "linux"
     return cfg
 
@@ -238,6 +239,7 @@ def set_config(body: dict):
             print("Konsole:", e)
     cfg = save_config(body)
     cfg.pop("civitai_api_key", None)
+    cfg["has_r34_key"] = bool(cfg.pop("rule34_api_key", "") and cfg.get("rule34_user_id"))
     return cfg
 
 
@@ -785,6 +787,47 @@ def tag_characters():
 def tag_categories(body: dict):
     names = [str(t) for t in (body.get("tags") or []) if str(t).strip()]
     return tags.categories(names)
+
+
+@app.get("/api/booru/search")
+def booru_search(site: str, q: str = "", page: int = 1, sfw: bool = False):
+    """Booru-Browser: Bilder auf Danbooru & Co. suchen (sexualisierte Minderjährige werden ausgefiltert)."""
+    from . import booru
+    cfg = load_config()
+    try:
+        return booru.search(site, q, page, sfw, {"user_id": cfg.get("rule34_user_id", ""), "api_key": cfg.get("rule34_api_key", "")})
+    except ValueError as e:
+        _err(e)
+
+
+@app.post("/api/booru/detail")
+def booru_detail(body: dict):
+    from . import booru
+    try:
+        return booru.detail(str(body.get("site") or ""), str(body.get("id") or ""), body.get("tags") or [],
+                            str(body.get("rating") or ""), str(body.get("sample") or ""))
+    except ValueError as e:
+        _err(e)
+
+
+@app.get("/api/booru/img")
+def booru_img(u: str):
+    from . import booru
+    try:
+        data, ctype = booru.image(u)
+    except ValueError as e:
+        _err(e, 404)
+    return Response(content=data, media_type=ctype, headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.post("/api/booru/rule34")
+def booru_rule34(body: dict):
+    """Rule34-Zugang speichern (leer = entfernen). Der Schlüssel wird nie zurückgegeben."""
+    uid, key = str(body.get("user_id") or "").strip(), str(body.get("api_key") or "").strip()
+    if uid and not uid.isdigit():
+        _err(ValueError("Die User-ID ist eine Zahl (steht auf rule34.xxx unter My Account → Options)."))
+    save_config({"rule34_user_id": uid, "rule34_api_key": key})
+    return {"ok": True, "has_r34_key": bool(uid and key)}
 
 
 @app.post("/api/tags/import")

@@ -36,6 +36,8 @@ DEFAULTS = {
     "civitai_base_url": "https://civitai.red",
     "civitai_api_key": "",
     "civitai_username": "",
+    "rule34_user_id": "",    # Booru-Browser: Rule34 verlangt einen (kostenlosen) API-Schlüssel
+    "rule34_api_key": "",
     "show_nsfw": False,
     "show_console": False,
     "theme": None,           # Farbschema (Einstellungen), wird von web/theme.js verwaltet   # Konsole zur Fehlersuche (Einstellungen)
