@@ -802,6 +802,13 @@ def booru_search(site: str, q: str = "", page: int = 1, sfw: bool = False, fav: 
         _err(e)
 
 
+@app.get("/api/booru/suggest")
+def booru_suggest(site: str, q: str = ""):
+    """Tag-Vorschläge beim Tippen im Booru-Browser (von der gewählten Seite)."""
+    from . import booru
+    return booru.suggest(site, q)
+
+
 @app.post("/api/booru/detail")
 def booru_detail(body: dict):
     from . import booru

@@ -28,7 +28,8 @@ const BB = {
     const fb = $('#bb-fav');
     fb.classList.toggle('on', this.fav);
     fb.onclick = () => { this.fav = !this.fav; fb.classList.toggle('on', this.fav); this.search(true); };
-    $('#bb-q').onkeydown = e => { if (e.key === 'Enter') this.search(true); };
+    $('#bb-q').onkeydown = e => { if (BBAC.key(e)) return; if (e.key === 'Enter') this.search(true); };
+    BBAC.init();
     $('#bb-more').onclick = () => this.search(false);
     // weiter unten automatisch nachladen
     new IntersectionObserver(es => { if (es[0].isIntersecting && this.more && !this.loading && this.loaded) this.search(false); }, { rootMargin: '600px' })
@@ -107,6 +108,80 @@ const BB = {
     const show = () => BooruImport.show($('#bb-target').value, d.groups);
     show();
     $('#bb-target', b).onchange = e => { localStorage.setItem('wai-bb-target', e.target.value); show(); };
+  },
+};
+/* Vorschläge beim Tippen im Suchfeld – wie auf der Seite selbst (Tag, Beitragszahl, Farbe nach Art) */
+const BBAC = {
+  items: [], sel: -1, timer: null, seq: 0,
+  /* Das Wort, an dem gerade getippt wird: ohne Komma durch Leerzeichen getrennt (wie auf der Seite), sonst durch Kommas */
+  token() {
+    const inp = $('#bb-q'), v = inp.value, pos = inp.selectionStart ?? v.length;
+    const comma = v.includes(',');
+    const sep = comma ? /,\s*/g : /\s+/g;
+    let start = 0, m;
+    while ((m = sep.exec(v)) && m.index + m[0].length <= pos) start = m.index + m[0].length;
+    const rest = v.slice(pos), endM = rest.search(comma ? /,/ : /\s/);
+    const end = endM < 0 ? v.length : pos + endM;
+    let word = v.slice(start, end), pre = '';
+    const pm = word.match(/^[-~]/); if (pm) { pre = pm[0]; word = word.slice(1); }
+    return { start, end, word, pre, comma };
+  },
+  init() {
+    const inp = $('#bb-q');
+    const box = this.box = document.createElement('div');
+    box.className = 'bb-ac'; box.hidden = true;
+    inp.parentElement.insertBefore(box, inp.nextSibling);
+    inp.addEventListener('input', () => { clearTimeout(this.timer); this.timer = setTimeout(() => this.fetch(), 120); });
+    inp.addEventListener('blur', () => setTimeout(() => this.close(), 150));
+    inp.addEventListener('click', () => this.close());
+    box.addEventListener('mousedown', e => {
+      const it = e.target.closest('[data-i]'); if (!it) return;
+      e.preventDefault(); this.pick(+it.dataset.i);
+    });
+  },
+  async fetch() {
+    const t = this.token(), n = ++this.seq;
+    if (!t.word || t.word.includes(':')) return this.close();  // Metatags wie rating:… nicht vorschlagen
+    let list;
+    try { list = await api(`/api/booru/suggest?site=${BB.site}&q=${encodeURIComponent(t.word)}`); } catch { return; }
+    if (n !== this.seq || document.activeElement !== $('#bb-q')) return;
+    this.items = list || []; this.sel = -1;
+    if (!this.items.length) return this.close();
+    const fmt = c => c >= 1e6 ? (c / 1e6).toFixed(1).replace('.0', '') + 'M' : c >= 1e3 ? Math.round(c / 1e3) + 'k' : String(c || '');
+    this.box.innerHTML = this.items.map((x, i) => `<div class="bb-ac-it c-${esc(x.cat)}" data-i="${i}">
+      <span class="v">${esc(x.value.replace(/_/g, ' '))}${x.alias ? ` <i>← ${esc(x.alias.replace(/_/g, ' '))}</i>` : ''}</span><span class="n">${fmt(x.count)}</span></div>`).join('');
+    const inp = $('#bb-q');
+    Object.assign(this.box.style, { left: inp.offsetLeft + 'px', top: inp.offsetTop + inp.offsetHeight + 2 + 'px', width: inp.offsetWidth + 'px' });
+    this.box.hidden = false;
+  },
+  close() { if (this.box) this.box.hidden = true; this.items = []; this.sel = -1; },
+  open() { return this.box && !this.box.hidden && this.items.length; },
+  mark() { $$('.bb-ac-it', this.box).forEach((e, i) => e.classList.toggle('on', i === this.sel)); $$('.bb-ac-it', this.box)[this.sel]?.scrollIntoView({ block: 'nearest' }); },
+  /* Tastatur: ↑↓ wählen, Enter/Tab übernehmen, Esc schließen. true = Taste verbraucht */
+  key(e) {
+    if (!this.open()) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = this.items.length;
+      this.sel = e.key === 'ArrowDown' ? (this.sel + 1) % n : (this.sel - 1 + n) % n;
+      this.mark(); return true;
+    }
+    if (e.key === 'Tab' || (e.key === 'Enter' && this.sel >= 0)) { e.preventDefault(); this.pick(this.sel >= 0 ? this.sel : 0); return true; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.close(); return true; }
+    if (e.key === 'Enter') this.close();
+    return false;
+  },
+  pick(i) {
+    const x = this.items[i]; if (!x) return;
+    const inp = $('#bb-q'), t = this.token(), v = inp.value;
+    const tag = t.comma ? x.value.replace(/_/g, ' ') : x.value;
+    const after = t.comma ? ', ' : ' ';
+    const rest = v.slice(t.end).replace(t.comma ? /^\s*,?\s*/ : /^\s*/, '');
+    inp.value = v.slice(0, t.start) + t.pre + tag + after + rest;
+    const pos = t.start + t.pre.length + tag.length + after.length;
+    inp.setSelectionRange(pos, pos);
+    inp.focus();
+    this.close();
   },
 };
 BB.init();

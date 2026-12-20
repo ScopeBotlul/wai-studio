@@ -376,6 +376,52 @@ def search(site: str, text: str, page: int = 1, sfw: bool = False, auth: dict | 
             "user": (auth or {}).get(site, {}).get("user", "") if fav else ""}
 
 
+_BAD_SUGGEST = re.compile(r"(^|[_\-])(loli(?!ta)|shota|toddlercon)")  # auch Zusammensetzungen wie „…-loli“, „loli…“
+_DAN_CAT = {0: "general", 1: "artist", 3: "copyright", 4: "character", 5: "meta"}
+_MOE_CAT = {0: "general", 1: "artist", 3: "copyright", 4: "character", 5: "meta", 6: "meta"}
+_sug_cache: dict = {}
+
+
+def suggest(site: str, q: str) -> list[dict]:
+    """Tag-Vorschläge beim Tippen – von der jeweiligen Seite, wie in ihrem eigenen Suchfeld."""
+    q = (q or "").strip().lower().replace(" ", "_")
+    if site not in SITES or not q or len(q) > 60:
+        return []
+    key = (site, q)
+    if key in _sug_cache:
+        return _sug_cache[key]
+    out = []
+    try:
+        if site == "danbooru":
+            r = _sget("https://danbooru.donmai.us/autocomplete.json", **{"search[query]": q, "search[type]": "tag_query", "limit": 12})
+            for t in r.json():
+                out.append({"value": t.get("value", ""), "count": t.get("post_count") or 0, "cat": _DAN_CAT.get(t.get("category"), "general"),
+                            "alias": t.get("antecedent") or ""})
+        elif site == "gelbooru":
+            r = _sget("https://gelbooru.com/index.php", ua=BROWSER_UA, page="autocomplete2", term=q, type="tag_query", limit=12)
+            for t in r.json():
+                c = t.get("category", "tag")
+                out.append({"value": t.get("value", ""), "count": int(t.get("post_count") or 0),
+                            "cat": {"tag": "general", "metadata": "meta"}.get(c, c)})
+        elif site in ("rule34", "safebooru"):
+            base = "https://api.rule34.xxx/autocomplete.php" if site == "rule34" else "https://safebooru.org/autocomplete.php"
+            r = _sget(base, ua=BROWSER_UA, q=q)
+            for t in r.json()[:12]:
+                m = re.search(r"\((\d+)\)\s*$", t.get("label", ""))
+                out.append({"value": t.get("value", ""), "count": int(m.group(1)) if m else 0, "cat": "general"})
+        else:
+            r = _sget(f"https://{MOE_HOST[site]}/tag.json", ua=BROWSER_UA, name=q + "*", order="count", limit=12)
+            for t in r.json():
+                out.append({"value": t.get("name", ""), "count": t.get("count") or 0, "cat": _MOE_CAT.get(t.get("type"), "general")})
+    except (ValueError, requests.RequestException, AttributeError, TypeError):
+        return []
+    out = [t for t in out if t["value"] and not _BAD_SUGGEST.search(_key(t["value"]))]
+    if len(_sug_cache) > 2000:
+        _sug_cache.clear()
+    _sug_cache[key] = out
+    return out
+
+
 def detail(site: str, pid: str, tags: list[str] | None = None, rating: str = "", sample: str = "") -> dict:
     """Tags eines Beitrags nach Kategorien (für den Import). Danbooru liefert sie selbst, sonst die lokale Tagliste."""
     if site not in SITES or not re.fullmatch(r"\d{1,12}", str(pid)):

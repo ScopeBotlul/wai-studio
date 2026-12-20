@@ -1081,3 +1081,13 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .ba-row input { flex: 1; min-width: 150px; }
 #bb-site button.authed::after { content: ' 🔑'; font-size: 10px; }
 #bb-fav.on { border-color: #ffc93c; color: #ffc93c; background: color-mix(in srgb, #ffc93c 14%, transparent); }
+/* Booru-Browser: Vorschläge beim Tippen */
+.browser-head { position: relative; }
+.bb-ac { position: absolute; z-index: 50; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px #0008;
+  max-height: 360px; overflow: auto; padding: 4px 0; }
+.bb-ac-it { display: flex; justify-content: space-between; gap: 12px; padding: 5px 12px; cursor: pointer; font-size: 13px; }
+.bb-ac-it:hover, .bb-ac-it.on { background: var(--panel2); }
+.bb-ac-it .n { color: var(--muted); font-size: 12px; }
+.bb-ac-it i { color: var(--muted); font-style: normal; font-size: 12px; }
+.bb-ac-it.c-general .v { color: #4ea3ff; } .bb-ac-it.c-artist .v { color: #ff8a8a; } .bb-ac-it.c-copyright .v { color: #c797ff; }
+.bb-ac-it.c-character .v { color: #35c64a; } .bb-ac-it.c-meta .v { color: #fd9200; }

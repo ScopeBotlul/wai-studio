@@ -1,9 +1,7 @@
 {
-  "version": "1.5.87",
+  "version": "1.5.88",
   "name": "WAI Studio",
   "changes": [
-    "Booru-Browser lädt die Startseite schon beim Programmstart im Hintergrund – beim Öffnen sind die Bilder sofort da",
-    "Beim Öffnen immer erst die Startseite (Favoriten-Ansicht wird nicht mehr gemerkt)",
-    "Hinweis auf Neustart, falls der laufende Server die Favoriten-Funktion noch nicht kennt"
+    "Booru-Browser: Tag-Vorschläge beim Tippen wie auf der Website – von der gewählten Seite, mit Beitragszahl und Farbe nach Art; ↑↓ wählen, Enter/Tab übernehmen, auch mit „-“ zum Ausschließen"
   ]
 }
