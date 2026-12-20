@@ -1,8 +1,8 @@
 {
-  "version": "1.5.89",
+  "version": "1.5.90",
   "name": "WAI Studio",
   "changes": [
-    "LoRAs ohne Civitai-Daten: ein Trigger-Wort aus mehreren Wörtern (z. B. hinoki_deep_voice), das in fast jedem Trainingsbild steht, wird jetzt erkannt und in den Prompt eingefügt",
-    "Solche LoRAs werden anhand der Trainingsbilder als Charakter erkannt (vorher „sonstiges“, dadurch kam gar nichts in den Prompt)"
+    "Mac-Sparmodus für Macs mit wenig Arbeitsspeicher (8–16 GB): Bild und VAE werden in Stücken berechnet, damit macOS weniger auf die SSD auslagert – schaltet sich bis 16 GB automatisch ein, umstellbar unter Einstellungen → Generieren → Grafikkarte",
+    "Im Mac-Sparmodus nennt WAI nach dem Bild, was zusätzlich bremst (große Auflösung, mehrere Bilder, Hires-Fix, Referenzbild/Pose)"
   ]
 }

@@ -49,6 +49,7 @@ DEFAULTS = {
     "extra_lora_dirs": [],
     "fav_creators": [],  # Lieblings-Ersteller auf Civitai
     "low_vram": False,
+    "mac_save": None,  # Mac-Sparmodus: None = automatisch (bis 16 GB Arbeitsspeicher), True/False = an/aus
     "vae_fp16_fix": True,
     # VAE: "" = wie vae_fp16_fix (fp16-fix bzw. im Modell), "builtin", "fp16fix" oder Dateiname aus models/vae
     "vae": "",

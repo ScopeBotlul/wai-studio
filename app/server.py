@@ -226,13 +226,15 @@ def get_config():
 
 # Was die Einstellungen frei ändern dürfen. Civitai-Login, Update-Quelle, Ordner, Favoriten, Checkpoint haben
 # eigene Endpunkte (mit Prüfung).
-_CONFIG_KEYS = {"show_nsfw", "blur_nsfw", "include_noobai", "low_vram", "default_positive", "default_negative",
+_CONFIG_KEYS = {"show_nsfw", "blur_nsfw", "include_noobai", "low_vram", "mac_save", "default_positive", "default_negative",
                 "vae", "vae_fp16_fix", "show_console", "theme", "styles"}
 
 
 @app.post("/api/config")
 def set_config(body: dict):
     body = {k: v for k, v in body.items() if k in _CONFIG_KEYS}  # Rest (z. B. github_repo) wird ignoriert
+    if "mac_save" in body and not isinstance(body["mac_save"], bool):
+        body["mac_save"] = None  # automatisch
     if "show_console" in body:  # Konsole sofort ein-/ausblenden
         from . import console
         try:

@@ -392,7 +392,9 @@
           </div>
           <div class="set-card">
             <h3>Grafikkarte</h3>
-            <label class="srow"><span><b>Wenig VRAM</b><span class="hint">Modell-Offloading für Grafikkarten ab ~6 GB – langsamer. Wirkt beim nächsten Modell-Laden.</span></span>
+            <div class="srow" id="set-macsave-row" hidden><span><b>Mac: Speicher sparen</b><span class="hint">Für Macs mit wenig Arbeitsspeicher (8–16 GB): rechnet Bild und VAE in Stücken – weniger Auslagern, etwas langsamer. „Automatisch“ schaltet es bis 16 GB ein. Wirkt ab dem nächsten Bild.</span></span>
+              <select id="set-macsave"><option value="auto">Automatisch</option><option value="on">An</option><option value="off">Aus</option></select></div>
+            <label class="srow" id="set-lowvram-row"><span><b>Wenig VRAM</b><span class="hint">Modell-Offloading für Grafikkarten ab ~6 GB – langsamer. Wirkt beim nächsten Modell-Laden.</span></span>
               <input type="checkbox" class="tgl" id="set-lowvram"></label>
             <div class="srow"><span><b>VAE</b><span class="hint">Wandelt das Ergebnis in Pixel um – beeinflusst Farben &amp; feine Details. Wirkt beim nächsten Bild.</span></span>
               <select id="set-vae"></select></div>

@@ -273,7 +273,9 @@ def _regional_processor(inner, ctl: RegionCtl):
             self.ctl = ctl
 
         def __call__(self, attn, hidden_states, encoder_hidden_states=None, attention_mask=None, temb=None, **kw):
-            out = self.inner(attn, hidden_states, encoder_hidden_states, attention_mask, temb, **kw)
+            if temb is not None:
+                kw["temb"] = temb
+            out = self.inner(attn, hidden_states, encoder_hidden_states, attention_mask, **kw)
             c = self.ctl
             if c.face is not None or not c.contexts or encoder_hidden_states is None or hidden_states.ndim != 3:
                 return out
@@ -292,7 +294,7 @@ def _regional_processor(inner, ctl: RegionCtl):
                 e = (t, ip) if isinstance(encoder_hidden_states, tuple) else t
                 c.cur = i
                 try:
-                    res = res + self.inner(attn, hs, e, None, temb, **kw) * W[i + 1][None, :, None]
+                    res = res + self.inner(attn, hs, e, None, **kw) * W[i + 1][None, :, None]
                 finally:
                     c.cur = -1
             return torch.cat([out[:B - n], res], 0)
@@ -454,6 +456,7 @@ class Engine:
         self.controlnets: dict = {}
         self.depth_estimator = None
         self.low_vram = False
+        self.mac_save = False  # Mac mit wenig Speicher: Aufmerksamkeit und VAE in Stücken (siehe _mac_save_on)
         self.vpred = False
         self.family = None
         self.jobs: dict[str, dict] = {}
@@ -475,7 +478,7 @@ class Engine:
         d = {"loaded": self.pipe is not None, "checkpoint": self.ckpt_name, "state": self.state,
              "vpred": self.vpred, "family": self.family,
              "device": self.device, "loras_in_memory": list(dict(self.loaded_loras).values()),
-             "ip_adapter": self.ip_variant, "queue": self.q.qsize(), "gpu": None}
+             "ip_adapter": self.ip_variant, "queue": self.q.qsize(), "gpu": None, "mac_save": self.mac_save}
         if importlib.util.find_spec("torch"):
             from . import gpu
             d["gpu"] = gpu.info()
@@ -612,6 +615,7 @@ class Engine:
             raise RuntimeError(f"Modell '{name}' nicht gefunden.")
         low_vram = bool(cfg.get("low_vram"))
         if self.pipe is not None and self.ckpt_name == name and self.low_vram == low_vram:
+            self.mac_save = self._mac_save_on(cfg)
             if self._vae_choice(cfg) != getattr(self, "vae_choice", None):
                 job["message"] = "Wechsle VAE …"
                 self._set_vae(self.pipe, cfg, job=job)  # nur den VAE tauschen, Modell bleibt geladen
@@ -647,6 +651,7 @@ class Engine:
         self.vpred = info["vpred"]
         self.family = info["family"]
         self.low_vram = low_vram and self.device == "cuda"
+        self.mac_save = self._mac_save_on(cfg)
         # VAE aus dem Checkpoint, für „Im Modell enthalten“. Eigene Kopie der Gewichte: Sie zeigen sonst in die
         # eingeblendete Modelldatei – bleibt der VAE (bei fp16-fix) als Reserve im Arbeitsspeicher, hielte er die
         # ganze Datei (~6,5 GB) belegt, obwohl das Modell längst auf der Grafikkarte liegt.
@@ -679,6 +684,33 @@ class Engine:
         except Exception as e:
             print("Compel nicht verfügbar – lange Prompts werden gekürzt:", e)
             self.compel = None
+
+    def _mac_save_on(self, cfg: dict) -> bool:
+        """Mac-Sparmodus: nur mit Apple-Chip. Einstellung „mac_save“: True/False, sonst automatisch bei
+        höchstens 16 GB Arbeitsspeicher (Programm, macOS und Modell teilen sich denselben Speicher)."""
+        if self.device != "mps":
+            return False
+        v = cfg.get("mac_save")
+        if isinstance(v, bool):
+            return v
+        from .sysinfo import memory
+        total = (memory() or {}).get("total") or 0
+        return 0 < total <= 16.5
+
+    def _slice_attention(self):
+        """Mac-Sparmodus: Aufmerksamkeit im UNet in Stücken rechnen – kleinere Speicherspitzen, etwas langsamer.
+        Nur über den Standard-Prozessoren (IP-Adapter bringt eigene mit, die bleiben unangetastet)."""
+        try:
+            from diffusers.models.attention_processor import AttnProcessor, AttnProcessor2_0, SlicedAttnProcessor
+            unet = self.pipe.unet
+            procs = list(unet.attn_processors.values())
+            if self.mac_save:
+                if self.ip_variant is None and all(isinstance(p, (AttnProcessor, AttnProcessor2_0)) for p in procs):
+                    unet.set_attention_slice("auto")
+            elif procs and all(isinstance(p, SlicedAttnProcessor) for p in procs):
+                unet.set_attn_processor(AttnProcessor2_0())  # Sparmodus ausgeschaltet -> wieder normal
+        except Exception as e:
+            print("Aufmerksamkeit in Stücken nicht möglich:", e)
 
     # ---------------------------------------------------- VAE
     @staticmethod
@@ -976,6 +1008,8 @@ class Engine:
     def _prepare(self, run_pipe):
         if self.low_vram:
             run_pipe.enable_model_cpu_offload()
+        if self.device == "mps":
+            self._slice_attention()
         run_pipe.set_progress_bar_config(disable=True)
         return run_pipe
 
@@ -1137,8 +1171,21 @@ class Engine:
         per_image = effective_steps + hires_steps + face_steps
         job["total"] = per_image * batch
 
-        large = width * height > 1.6e6 or bool(hires)
+        large = width * height > 1.6e6 or bool(hires) or self.mac_save
         (self.pipe.vae.enable_tiling if large else self.pipe.vae.disable_tiling)()
+        if self.mac_save:
+            # Hinweise (Bild wird trotzdem erzeugt): was auf einem Mac mit wenig Speicher viel Auslagern kostet
+            tips = []
+            if width * height > 1_050_000:
+                tips.append("kleiner als 1024×1024")
+            if batch > 1:
+                tips.append("1 Bild pro Durchgang")
+            if hires:
+                tips.append("ohne Hires-Fix")
+            if self.ip_variant or p.get("controlnet"):
+                tips.append("ohne Referenzbild/Pose")
+            if tips:
+                job.setdefault("warnings", []).append("Mac-Sparmodus: schneller mit " + ", ".join(tips))
 
         prompt_t, neg_t = p.get("prompt", ""), p.get("negative", "")
         dynamic = bool(re.search(r"\{[^{}]*\|[^{}]*\}", " ".join([prompt_t, neg_t] + [r["prompt"] for r in regions])))

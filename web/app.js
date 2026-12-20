@@ -3514,6 +3514,12 @@ const SET = {
       $('#' + i).onchange = () => { clearTimeout(this._st); this.save(true); };
     });
     ['set-repo', 'set-appurl'].forEach(i => $('#' + i).onchange = () => this.save(true));
+    $('#set-macsave').onchange = async () => {
+      const v = $('#set-macsave').value;
+      try { CONFIG = await post('/api/config', { mac_save: v === 'on' ? true : v === 'off' ? false : null }); }
+      catch (e) { return toast('Nicht gespeichert: ' + e.message, 'err'); }
+      toast('Mac-Sparmodus: ' + $('#set-macsave').selectedOptions[0].textContent + ' – gilt ab dem nächsten Bild', 'ok'); this.flash();
+    };
     $('#set-vae').onchange = async () => {
       const v = $('#set-vae').value;
       try { CONFIG = await post('/api/config', { vae: v, vae_fp16_fix: v === 'fp16fix' }); }
@@ -3539,6 +3545,10 @@ const SET = {
     $('#set-base').value = CONFIG.civitai_base_url; $('#set-base').oninput();
     $('#set-nsfw').checked = CONFIG.show_nsfw; $('#set-blur').checked = CONFIG.blur_nsfw;
     $('#set-noobai').checked = CONFIG.include_noobai; $('#set-lowvram').checked = CONFIG.low_vram;
+    // Mac: „Wenig VRAM“ (nur NVIDIA) aus, dafür der Mac-Sparmodus
+    const mac = CONFIG.platform === 'mac';
+    $('#set-macsave-row').hidden = !mac; $('#set-lowvram-row').hidden = mac;
+    $('#set-macsave').value = CONFIG.mac_save === true ? 'on' : CONFIG.mac_save === false ? 'off' : 'auto';
     this.dim();
     this.vaes();
     $('#set-pos').value = CONFIG.default_positive; $('#set-neg').value = CONFIG.default_negative;

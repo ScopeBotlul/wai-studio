@@ -798,6 +798,7 @@ label.srow { cursor: pointer; }
 .srow b, .sfield b { font-weight: 600; color: var(--text); font-size: 13px; }
 .srow select { width: 300px; max-width: 45%; flex: none; }
 .srow.off { opacity: .45; }
+.srow[hidden] { display: none; }
 /* Feld: Titel, Hinweis, Eingabe untereinander */
 .sfield { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-top: 1px solid var(--line); }
 .set-card > .sfield:first-child, .set-card > h3 + .sfield, .set-card > #login-state + .sfield { border-top: 0; }
