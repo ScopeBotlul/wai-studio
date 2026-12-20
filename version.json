@@ -1,7 +1,7 @@
 {
-  "version": "1.5.79",
+  "version": "1.5.80",
   "name": "WAI Studio",
   "changes": [
-    "Neu: Übersetzer Deutsch ↔ Englisch – von überall mit F2 öffnen; Hintergrund wird unscharf, zwei Felder in der Mitte, Tippen in einem übersetzt ins andere (offline). Kürzel in Einstellungen → Aussehen änderbar"
+    "Hires-Fix wird gemerkt: an/aus, Faktor, Denoise und Schritte bleiben nach einem Neustart erhalten"
   ]
 }

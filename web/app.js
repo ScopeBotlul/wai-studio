@@ -493,7 +493,22 @@ function initGenPanel(id, container, i2i = false) {
     };
     renderCN(id);
   }
+  keepHires(id);
   updateSums(id);
+}
+
+/* Hires-Fix (an/aus, Faktor, Denoise, Schritte) über einen Neustart hinweg merken */
+function keepHires(id) {
+  const box = $('#' + id + '-hires');
+  if (!box) return;
+  const keys = ['hscale', 'hden', 'hsteps'], k = 'wai-hires-' + id;
+  try {
+    const v = JSON.parse(localStorage.getItem(k) || 'null');
+    if (v) { box.checked = !!v.on; keys.forEach(n => { if (v[n] != null) setNum(id + '-' + n, v[n]); }); }
+  } catch { /* kaputter Eintrag: Standard */ }
+  const save = () => localStorage.setItem(k, JSON.stringify({ on: box.checked, ...Object.fromEntries(keys.map(n => [n, num(id + '-' + n)])) }));
+  box.addEventListener('change', save);
+  keys.forEach(n => [$('#' + id + '-' + n), $('#' + id + '-' + n + '-n')].forEach(el => el && el.addEventListener('change', save)));
 }
 
 function renderIP(id) {
