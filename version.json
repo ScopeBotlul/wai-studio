@@ -1,9 +1,7 @@
 {
-  "version": "1.5.83",
+  "version": "1.5.84",
   "name": "WAI Studio",
   "changes": [
-    "Neu: Booru-Browser in der Navigation – Danbooru, Gelbooru, Safebooru, Konachan, Yande.re und Rule34 durchsuchen, Bild groß ansehen und die Tags direkt in den Prompt übernehmen (ohne Link kopieren)",
-    "Rule34-Zugang (kostenloser API-Schlüssel) unter Einstellungen → LoRA-Browser",
-    "Schutzfilter beim Tag-Import wieder aktiv (war versehentlich leer)"
+    "Statt „Not Found“ erscheint ein Hinweis, WAI Studio neu zu starten, wenn eine neue Funktion den laufenden Server noch nicht erreicht hat"
   ]
 }
