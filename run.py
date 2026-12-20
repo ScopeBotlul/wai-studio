@@ -496,7 +496,14 @@ def _window(args, url: str, webview):
             win.load_html(LOADING)
 
     threading.Thread(target=supervise, daemon=True).start()
-    webview.start(icon=str(ICON))
+    # private_mode=False: sonst löscht das Fenster beim Schließen alles Gemerkte (localStorage: Hires-Fix, Sortierung,
+    # Favoriten-Filter, Übersetzer-Kürzel …). Eigener Speicherordner im Programmordner.
+    store = ROOT / "data" / "webview"
+    try:
+        store.mkdir(parents=True, exist_ok=True)
+        webview.start(icon=str(ICON), private_mode=False, storage_path=str(store))
+    except TypeError:  # sehr alte pywebview-Version ohne diese Schalter
+        webview.start(icon=str(ICON))
     state["closing"] = True
     print(f"Fenster geschlossen – beende WAI Studio ({time.strftime('%H:%M:%S')})")
     sys.stdout.flush()

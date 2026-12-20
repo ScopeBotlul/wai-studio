@@ -24,7 +24,7 @@ import requests
 
 from .config import ROOT, app_version, load_config
 
-KEEP = {"config.json", "models", "outputs", ".venv", ".venv-new", ".venv-old", "venv", "backup", ".git", "logs",
+KEEP = {"config.json", "models", "outputs", ".venv", ".venv-new", ".venv-old", "venv", "backup", ".git", "logs", "data",
         "__pycache__", "_python_wechsel.bat"}  # niemals überschreiben
 ALLOW = {"models/tagger/tags_de.json"}  # gehört trotz models/ zum Programm (deutsches Tag-Wörterbuch)
 PRUNE = ("app", "web")  # nur hier werden Dateien gelöscht, die es im neuen Stand nicht mehr gibt

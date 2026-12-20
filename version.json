@@ -1,7 +1,7 @@
 {
-  "version": "1.5.80",
+  "version": "1.5.81",
   "name": "WAI Studio",
   "changes": [
-    "Hires-Fix wird gemerkt: an/aus, Faktor, Denoise und Schritte bleiben nach einem Neustart erhalten"
+    "Fehler behoben: Das App-Fenster vergaß beim Schließen alles Gemerkte (Hires-Fix, Sortierung, Favoriten-Filter, Übersetzer-Kürzel, Scroll-Stellen …) – es speichert jetzt dauerhaft in data/webview. Einmal komplett neu starten."
   ]
 }
