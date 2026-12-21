@@ -2086,14 +2086,15 @@ const BR = {
       const favs = list.filter(l => l.fav).length, favOnly = this.favOnly && ff !== 'unpassend';
       const items = this.sorted((ff === 'unpassend' ? unfit : list).filter(l => (!favOnly || l.fav) && loraMatches(l, f) && famOk(l) && (ff === 'unpassend' || loraCat.ok(l, cat))));
       const missing = list.filter(l => !l.activation).length;
-      const noPrev = list.filter(l => !l.preview && !LPREV.busy(l.name));
+      const noPrev = list.filter(l => !LPREV.url(l) && !LPREV.busy(l.name));
       const upd = list.filter(l => l.update);
       const famSel = `<select id="br-fam" title="Nach Modellfamilie filtern">${[['', 'Alle Familien'], ['passend', `Passend zu ${FAM_NAME[MODELS.fam] || 'aktivem Modell'}`], ['wai', 'WAI'], ['noobai', 'NoobAI'], ['beide', 'WAI + NoobAI'], ['unbekannt', 'unbekannt'], ['unpassend', `Unpassend (Pony, SDXL, andere)${unfit.length ? ' · ' + unfit.length : ''}`]]
         .map(([v, t]) => `<option value="${v}" ${v === ff ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select> `;
       const favBtn = `<button class="btn small${this.favOnly ? ' on' : ''}" id="br-favonly" title="Nur als Favorit markierte LoRAs zeigen (★ auf der Karte)">★ Favoriten${favs ? ' · ' + favs : ''}</button> `;
       $('#br-info').innerHTML = this.sortSel() + famSel + favBtn + (ff === 'unpassend' ? `${items.length} unpassende LoRAs (eingebundene lassen sich hier nicht löschen)` : `${items.length} installierte ${loraCat.def(cat)[4]}LoRAs`) + (missing
         ? ` · <b>${missing}</b> ohne ermittelte Aktivierung <button class="btn small primary" id="br-analyze">Aktivierung für alle ermitteln</button>` : ' · Aktivierung für alle ermittelt ✓')
-        + (noPrev.length ? ` · <b>${noPrev.length}</b> ohne Vorschau <button class="btn small" id="br-prev-all">🖼 Vorschau für alle erzeugen</button>` : '')
+        + (noPrev.length && !LPREV.run ? ` · <b>${noPrev.length}</b> ohne Vorschau <button class="btn small" id="br-prev-all">🖼 Vorschau für alle erzeugen</button>` : '')
+        + ` <span id="br-prev-run" class="prev-run hidden"> · <span></span> <button class="btn small" id="br-prev-stop" title="Wartende Vorschaubilder verwerfen und das gerade laufende abbrechen">■ Stopp</button></span>`
         + (upd.length ? ` · <b class="upd-txt">${upd.length} Update${upd.length > 1 ? 's' : ''} verfügbar</b>` : '')
         + ' <button class="btn small" id="br-upd-check" title="Auf Civitai nach neueren Versionen suchen">⬆ Nach Updates suchen</button>'
         + ' <button class="btn small" id="br-file" title="LoRA-Datei (.safetensors) vom PC installieren – oder die Datei einfach ins Fenster ziehen">📂 Datei importieren</button>'
@@ -2119,7 +2120,13 @@ const BR = {
       $('#br-favonly').onclick = () => { this.favOnly = !this.favOnly; localStorage.setItem('wai-br-fav', this.favOnly ? '1' : '0'); this.local(); };
       this.bindSort(() => this.local());
       if ($('#br-analyze')) $('#br-analyze').onclick = () => this.analyzeAll();
-      if ($('#br-prev-all')) $('#br-prev-all').onclick = () => { noPrev.forEach(l => LPREV.make(l.name)); toast(`${noPrev.length} Vorschaubilder werden erzeugt (Warteschlange)`); };
+      if ($('#br-prev-all')) $('#br-prev-all').onclick = () => {
+        LPREV.all(noPrev.map(l => l.name));
+        toast(`${noPrev.length} Vorschaubilder werden nacheinander erzeugt – eigene Bilder kommen zwischendurch dran`);
+        $('#br-prev-all').remove();
+      };
+      $('#br-prev-stop').onclick = () => { LPREV.stop(); toast('Vorschau-Erzeugung gestoppt'); };
+      LPREV.status();
       $('#br-upd-check').onclick = () => UPD.checkLoras(true);
       $('#br-more').classList.add('hidden');
       const actText = a => {
@@ -2302,28 +2309,87 @@ const DL = {
 };
 
 // ============================================================ LoRA-Vorschau erzeugen (Testbild)
+/* „Vorschau für alle“ schickt die LoRAs nicht alle auf einmal an den Server (Hunderte Aufträge, die alle
+   gleichzeitig abgefragt werden, legen Browser und Server lahm und blockieren eigene Bilder), sondern
+   nacheinander: immer nur ein Vorschau-Auftrag in der Warteschlange, eigene Generierungen kommen dazwischen dran. */
 const LPREV = {
   jobs: {},   // name -> letzter Job-Status
+  ids: {},    // name -> Job-Nummer (zum Abbrechen)
   fresh: {},  // name -> URL des gerade erzeugten Vorschaubilds (bis die LoRA-Liste neu geladen wird)
-  busy(name) { return name in this.jobs; },
+  queue: [],  // LoRAs, die bei „Vorschau für alle“ noch drankommen
+  run: null,  // { total, done, failed, streak } – laufende Reihe
+  busy(name) { return name in this.jobs || this.queue.includes(name); },
+  all(names) {
+    names = names.filter(n => !this.busy(n));
+    if (!names.length) return;
+    if (!this.run) this.run = { total: 0, done: 0, failed: 0, streak: 0 };
+    this.run.total += names.length;
+    this.queue.push(...names);
+    names.forEach(n => this.paint(n));
+    this.status();
+    if (!this.pumping) this.pump();
+  },
+  async pump() {
+    this.pumping = true;
+    while (this.queue.length) {
+      const name = this.queue.shift(), r = this.run;
+      const ok = await this.make(name, true);
+      if (!this.run) break;  // gestoppt
+      if (this.run !== r) continue;  // gestoppt und gleich neu gestartet – zählt zur alten Reihe
+      this.run.done++;
+      if (ok) this.run.streak = 0;
+      else if (++this.run.failed && ++this.run.streak >= 3) {
+        toast('Vorschau-Erzeugung angehalten: drei Fehler hintereinander.', 'err');
+        this.stop(false);
+        break;
+      }
+      this.status();
+    }
+    this.pumping = false;
+    if (this.run) {
+      const r = this.run; this.run = null;
+      toast(`Vorschaubilder fertig: ${r.done - r.failed} erzeugt${r.failed ? `, ${r.failed} fehlgeschlagen` : ''}`, r.failed ? 'err' : '');
+    }
+    this.status();
+    if (BR.src === 'local' && activeTab() === 'browser') BR.local();
+  },
+  /* Reihe anhalten: Wartende fallen weg, der gerade laufende Auftrag wird abgebrochen. */
+  stop(cancelRunning = true) {
+    const rest = this.queue.splice(0);
+    rest.forEach(n => this.release(n));
+    if (cancelRunning) Object.values(this.ids).forEach(id => post(`/api/jobs/${id}/cancel`).catch(() => {}));
+    this.run = null;
+    this.status();
+  },
+  /* Fortschritt in der Kopfzeile des LoRA-Browsers („Installiert“), ohne die ganze Liste neu zu zeichnen */
+  status() {
+    const el = $('#br-prev-run');
+    if (!el) return;
+    const r = this.run;
+    el.classList.toggle('hidden', !r);
+    if (!r) return;
+    $('span', el).textContent = `🖼 Vorschau ${Math.min(r.done + 1, r.total)} von ${r.total}${r.failed ? ` · ${r.failed} Fehler` : ''}`;
+  },
   // Karten im LoRA-Browser („Installiert“) und in der LoRA-Auswahl
   hosts(name) { return $$(`#br-grid .lcard[data-n="${CSS.escape(name)}"] .thumb, #lp-grid .lcard[data-n="${CSS.escape(name)}"] .thumb`); },
   url(l) { return this.fresh[l.name] || l.preview; },
   attach(name, host) {
     if (!this.busy(name) || !host) return;
     host.dataset.busy = '1';
-    setRing(host, jobRingState(this.jobs[name]));
+    setRing(host, name in this.jobs ? jobRingState(this.jobs[name]) : { label: '⏳', sub: 'in der Reihe' });
   },
   paint(name) { this.hosts(name).forEach(h => this.attach(name, h)); },
-  async make(name) {
-    if (this.busy(name)) return;
+  async make(name, inRun = false) {
+    if (name in this.jobs) return false;
+    if (!inRun && this.queue.includes(name)) { this.queue.splice(this.queue.indexOf(name), 1); this.run && this.run.total--; this.status(); }
     this.jobs[name] = null;
     this.paint(name);
     let jobId;
     try { jobId = (await post('/api/loras/preview', { name })).job_id; }
-    catch (e) { delete this.jobs[name]; toast(e.message, 'err'); return this.release(name); }
+    catch (e) { delete this.jobs[name]; toast(`Vorschau für ${name}: ${e.message}`, 'err'); this.release(name); return false; }
+    this.ids[name] = jobId;
     const j = await pollJob(jobId, j => { this.jobs[name] = j; this.paint(name); });
-    delete this.jobs[name];
+    delete this.jobs[name]; delete this.ids[name];
     if (j.status === 'fehler') toast(`Vorschau für ${name}: ${j.error}`, 'err');
     const hs = this.release(name);
     if (j.images?.length) {
@@ -2336,7 +2402,8 @@ const LPREV = {
       // aktive LoRA-Chips im Prompt (Prompt → Bild, Bild → Bild, Comic) mit neuem Bild
       Object.keys(GEN).forEach(id => { if (GEN[id].loras?.some(l => l.name === name) && $('#' + id + '-loras')) renderLoraChips(id); });
     }
-    if (!Object.keys(this.jobs).length && BR.src === 'local' && activeTab() === 'browser') BR.local();
+    if (!inRun && !this.pumping && !Object.keys(this.jobs).length && BR.src === 'local' && activeTab() === 'browser') BR.local();
+    return j.status === 'fertig' && !!j.images?.length;
   },
   release(name) {
     const hs = this.hosts(name);

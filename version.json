@@ -1,7 +1,8 @@
 {
-  "version": "1.5.94",
+  "version": "1.5.95",
   "name": "WAI Studio",
   "changes": [
-    "„Abbrechen“ wird nach dem Klick gesperrt und zeigt „Wird abgebrochen …“, bis der laufende Schritt fertig ist (Bilder, Video, Training)"
+    "„Vorschau für alle erzeugen“ funktioniert jetzt auch mit sehr vielen LoRAs: die Vorschaubilder werden nacheinander erzeugt statt alle auf einmal, eigene Bilder kommen zwischendurch dran",
+    "Fortschritt („Vorschau 12 von 300“) und „■ Stopp“ in der Kopfzeile unter LoRA-Browser → Installiert; nach drei Fehlern hintereinander hält die Reihe an"
   ]
 }

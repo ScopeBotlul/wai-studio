@@ -141,7 +141,7 @@ Suche nach Prompt-Tags, Seed oder Dateiname, Filter nach LoRA und Zeitraum, Favo
 
 ### LoRA-Updates & Vorschau
 - Installierte LoRAs werden einmal täglich (oder per „Jetzt prüfen“) auf neuere WAI-kompatible Versionen geprüft – Anzeige im Update-Center und im LoRA-Browser, Download mit einem Klick. Die alte Version bleibt erhalten.
-- LoRAs ohne Vorschaubild: „🖼 Vorschau erzeugen“ generiert ein Testbild mit dem ermittelten Aktivierungs-Prompt (auch für alle auf einmal).
+- LoRAs ohne Vorschaubild: „🖼 Vorschau erzeugen“ generiert ein Testbild mit dem ermittelten Aktivierungs-Prompt (auch für alle auf einmal: „🖼 Vorschau für alle erzeugen“ arbeitet sie nacheinander ab, eigene Bilder kommen zwischendurch dran; Fortschritt und „■ Stopp“ stehen in der Kopfzeile unter „Installiert“).
 - Während eines Downloads oder einer Vorschau-Erzeugung zeigt die Vorschau einen Ladekreis mit Fortschritt in Prozent.
 - Hat eine andere LoRA schon denselben Dateinamen, wird die neue als `name_v<Version>` gespeichert statt sie zu überschreiben. Abgebrochene Downloads setzen beim nächsten Mal fort.
 
