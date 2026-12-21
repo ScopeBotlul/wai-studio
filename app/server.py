@@ -821,6 +821,27 @@ def booru_detail(body: dict):
         _err(e)
 
 
+@app.get("/api/booru/fav")
+def booru_fav_state(site: str, id: str):
+    """Booru-Browser: ist der Beitrag in den Favoriten des eigenen Kontos?"""
+    from . import booru
+    try:
+        return booru.fav_state(site, id, _booru_auth(load_config()))
+    except ValueError as e:
+        _err(e)
+
+
+@app.post("/api/booru/fav")
+def booru_fav_set(body: dict):
+    """Booru-Browser: Beitrag im eigenen Konto der Seite favorisieren bzw. entfernen."""
+    from . import booru
+    try:
+        return booru.set_fav(str(body.get("site") or ""), str(body.get("id") or ""), bool(body.get("on")),
+                             _booru_auth(load_config()))
+    except ValueError as e:
+        _err(e)
+
+
 @app.get("/api/booru/img")
 def booru_img(u: str):
     from . import booru

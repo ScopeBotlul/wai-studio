@@ -1,8 +1,8 @@
 {
-  "version": "1.5.92",
+  "version": "1.5.93",
   "name": "WAI Studio",
   "changes": [
-    "Mac-Sparmodus: der VAE rechnet schon ab 512 px in Stücken (vorher erst über 1024 px) – das Umwandeln in Pixel am Ende war der Schritt mit dem größten Speicherbedarf",
-    "Mac: weniger „MallocStackLogging“-Zeilen im Terminal – die Speicheranzeige startet nur noch höchstens alle 10 s ein Hilfsprogramm"
+    "Booru-Browser: Bilder favorisieren – „☆ Favorisieren“ in der Großansicht (oder Taste F) setzt bzw. entfernt den Favoriten direkt in deinem Konto auf Danbooru, Konachan und Yande.re",
+    "Gelbooru und Rule34 erlauben Favorisieren nur auf der Seite selbst – dort öffnet der Knopf den Beitrag"
   ]
 }

@@ -344,6 +344,76 @@ def _fav_tag(site: str, user: str) -> list[str]:
     raise ValueError(f"{SITES[site]} hat keine Favoriten-Funktion für Konten.")
 
 
+FAV_SITES = ("danbooru", "konachan", "yandere")  # Favorisieren über die Schnittstelle der Seite
+_FAV_WEB = ("gelbooru", "rule34")                  # nur auf der Seite selbst (keine Schnittstelle mit API-Key)
+
+
+def _fav_auth(site: str, auth: dict | None) -> tuple[dict, str]:
+    if not re.fullmatch(r"[a-z0-9]+", site or "") or site not in SITES:
+        raise ValueError("Unbekannte Seite.")
+    if site not in FAV_SITES:
+        raise ValueError(f"{SITES[site]} erlaubt Favorisieren nur auf der Seite selbst.")
+    a = (auth or {}).get(site) or {}
+    ap = auth_params(site, a)
+    if not ap:
+        raise ValueError(f"Zum Favorisieren auf {SITES[site]} bitte erst unter „🔑 Zugänge“ anmelden.")
+    return ap, a["user"]
+
+
+def fav_state(site: str, pid: str, auth: dict | None) -> dict:
+    """Ist der Beitrag in den Favoriten des angemeldeten Kontos? supported=False: nur auf der Seite möglich."""
+    if site not in FAV_SITES:
+        return {"supported": False, "web": site in _FAV_WEB}
+    if not re.fullmatch(r"\d{1,12}", str(pid)):
+        raise ValueError("Unbekannter Beitrag.")
+    if not auth_params(site, (auth or {}).get(site)):
+        return {"supported": True, "login": False, "on": False}
+    ap, user = _fav_auth(site, auth)
+    if site == "danbooru":
+        r = _sget("https://danbooru.donmai.us/favorites.json", **ap, **{"search[user_name]": user, "search[post_id]": pid})
+        data = r.json() if r.status_code == 200 else None
+        if not isinstance(data, list):
+            raise ValueError("Danbooru hat den Favoriten-Status nicht geliefert.")
+        return {"supported": True, "login": True, "on": bool(data)}
+    r = _sget(f"https://{MOE_HOST[site]}/post.json", ua=BROWSER_UA, tags=f"id:{pid} vote:3:{user}", limit=1, **ap)
+    data = r.json() if r.status_code == 200 else None
+    if not isinstance(data, list):
+        raise ValueError(f"{SITES[site]} hat den Favoriten-Status nicht geliefert.")
+    return {"supported": True, "login": True, "on": bool(data)}
+
+
+def set_fav(site: str, pid: str, on: bool, auth: dict | None) -> dict:
+    """Beitrag im Konto der Seite favorisieren bzw. entfernen."""
+    if not re.fullmatch(r"\d{1,12}", str(pid)):
+        raise ValueError("Unbekannter Beitrag.")
+    ap, _ = _fav_auth(site, auth)
+    try:
+        if site == "danbooru":
+            if on:
+                r = requests.post("https://danbooru.donmai.us/favorites.json", params=ap, data={"post_id": pid},
+                                  headers=UA, timeout=20)
+                # 422: schon favorisiert – Ziel erreicht
+                ok = r.status_code in (200, 201) or (r.status_code == 422 and "already" in r.text.lower())
+            else:
+                r = requests.delete(f"https://danbooru.donmai.us/favorites/{pid}.json", params=ap, headers=UA, timeout=20)
+                ok = r.status_code in (200, 204, 404)  # 404: war kein Favorit
+        else:
+            # Moebooru: Favorit = Bewertung 3, entfernen = Bewertung 0
+            r = requests.post(f"https://{MOE_HOST[site]}/post/vote.json", data={"id": pid, "score": 3 if on else 0, **ap},
+                              headers=BROWSER_UA, timeout=20)
+            try:
+                ok = r.status_code == 200 and r.json().get("success") is not False
+            except ValueError:
+                ok = False
+    except requests.RequestException as e:
+        raise ValueError("Seite nicht erreichbar – Internetverbindung prüfen.") from e
+    if not ok:
+        if r.status_code in (401, 403):
+            raise ValueError(f"{SITES[site]} hat die Anmeldung abgelehnt – Zugang unter „🔑 Zugänge“ prüfen.")
+        raise ValueError(f"{SITES[site]} hat das Favorisieren abgelehnt (HTTP {r.status_code}).")
+    return {"on": bool(on)}
+
+
 def search(site: str, text: str, page: int = 1, sfw: bool = False, auth: dict | None = None, fav: bool = False) -> dict:
     if site not in SITES:
         raise ValueError("Unbekannte Seite.")

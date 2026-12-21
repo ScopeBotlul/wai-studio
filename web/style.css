@@ -1072,6 +1072,12 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .bb-nav:disabled { opacity: .25; cursor: default; }
 .bb-side { max-height: 80vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
 .bb-side h3 { margin: 0; }
+.bb-side h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#bb-favbox { margin-left: auto; margin-right: 26px; font-size: 13px; font-weight: 500; }
+.bb-favbtn { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; font: inherit; text-decoration: none; }
+.bb-favbtn:hover { border-color: #f5c518; }
+.bb-favbtn.on { background: #f5c51822; border-color: #f5c518; color: #f5c518; }
+.bb-card.unfav { opacity: .4; }
 .bb-tg { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; margin: 0 0 0 auto; }
 .bb-side .imp-go { position: sticky; bottom: 0; background: var(--panel); padding: 8px 0 2px; margin: 0; border-top: 1px solid var(--line); }
 

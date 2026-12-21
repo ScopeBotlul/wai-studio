@@ -88,7 +88,7 @@ const BB = {
         <button class="bb-nav prev" title="Vorheriges Bild (←)" ${i <= 0 ? 'disabled' : ''}>‹</button>
         <button class="bb-nav next" title="Nächstes Bild (→)">›</button></div>
       <div class="bb-side">
-        <h3>${esc(name)} #${esc(p.id)} <span class="hint">${esc(p.rating || '')}</span></h3>
+        <h3>${esc(name)} #${esc(p.id)} <span class="hint">${esc(p.rating || '')}</span><span id="bb-favbox"></span></h3>
         <div class="row wrap"><a href="${esc(p.url)}" target="_blank">Auf der Seite öffnen ↗</a>
           <label class="bb-tg">Importieren nach <select id="bb-target"><option value="t2i">Prompt → Bild</option><option value="i2i">Bild → Bild</option></select></label></div>
         <div id="bo-out"><div class="hint">Lade Tags …</div></div>
@@ -100,6 +100,7 @@ const BB = {
       if (this.posts[i + 1]) this.open(i + 1);
     };
     const gen = MODAL_GEN;
+    this.favBox(p, i, gen);
     let d;
     try { d = await post('/api/booru/detail', { site: this.site, id: p.id, tags: p.tags, rating: p.rating, sample: p.sample }); }
     catch (e) { if (gen === MODAL_GEN && this.cur === i) $('#bo-out').innerHTML = `<div class="hint err">${esc(e.message)}</div>`; return; }
@@ -109,6 +110,34 @@ const BB = {
     show();
     $('#bb-target', b).onchange = e => { localStorage.setItem('wai-bb-target', e.target.value); show(); };
   },
+};
+/* ★ in der Großansicht: Favorit im eigenen Konto der Seite (Danbooru, Konachan, Yande.re); Gelbooru/Rule34 nur
+   auf der Seite selbst. Taste F schaltet um. */
+BB.favBox = async function (p, i, gen) {
+  const box = $('#bb-favbox'), site = this.site;
+  if (!box) return;
+  if (p.fav == null) {
+    try { p.fav = await api(`/api/booru/fav?site=${site}&id=${encodeURIComponent(p.id)}`); }
+    catch (e) { p.fav = null; if (gen === MODAL_GEN && this.cur === i) box.innerHTML = `<span class="hint err" title="${esc(e.message)}">★ ?</span>`; return; }
+  }
+  if (gen !== MODAL_GEN || this.cur !== i || site !== this.site) return;
+  const f = p.fav;
+  if (!f.supported) {
+    box.innerHTML = f.web ? `<a class="bb-favbtn" href="${esc(p.url)}" target="_blank" title="${esc(this.SITES.find(s => s[0] === site)?.[1] || '')} erlaubt Favorisieren nur auf der Seite selbst">☆ Auf der Seite favorisieren ↗</a>` : '';
+    return;
+  }
+  box.innerHTML = `<button class="bb-favbtn${f.on ? ' on' : ''}" title="${f.login ? (f.on ? 'Aus deinen Favoriten entfernen (F)' : 'Zu deinen Favoriten hinzufügen (F)') : 'Zum Favorisieren erst unter „🔑 Zugänge“ anmelden'}">${f.on ? '★ Favorit' : '☆ Favorisieren'}</button>`;
+  $('button', box).onclick = async () => {
+    if (!f.login) { toast('Zum Favorisieren bitte erst unter „🔑 Zugänge“ anmelden', 'err'); closeModal(); return $('#bb-auth').click(); }
+    const btn = $('button', box); btn.disabled = true;
+    try {
+      const r = await post('/api/booru/fav', { site, id: p.id, on: !f.on });
+      f.on = r.on;
+      toast(f.on ? '★ Zu deinen Favoriten hinzugefügt' : 'Aus deinen Favoriten entfernt', 'ok');
+      $(`#bb-grid .bb-card[data-i="${i}"]`)?.classList.toggle('unfav', this.fav && !f.on);
+    } catch (e) { toast(e.message, 'err'); }
+    if (gen === MODAL_GEN && this.cur === i) this.favBox(p, i, gen);
+  };
 };
 /* Vorschläge beim Tippen im Suchfeld – wie auf der Seite selbst (Tag, Beitragszahl, Farbe nach Art) */
 const BBAC = {
@@ -194,6 +223,7 @@ document.addEventListener('keydown', e => {
   if (!$('#modal-body .bb-detail') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
   if (e.key === 'ArrowLeft') { e.preventDefault(); $('#modal-body .bb-nav.prev')?.click(); }
   if (e.key === 'ArrowRight') { e.preventDefault(); $('#modal-body .bb-nav.next')?.click(); }
+  if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) { const fb = $('#bb-favbox button'); if (fb && !fb.disabled) { e.preventDefault(); fb.click(); } }
 });
 
 /* Einstellungen → Booru-Zugänge: je Seite Anmeldung bzw. API-Schlüssel */
