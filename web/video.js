@@ -93,7 +93,11 @@ const VID = {
     $('#vid-lora-add').onclick = () => this.pickLora();
     $('#vid-lora-find').onclick = () => BR.videoMode($('#vid-model').value || 'wan22-14b');
     $('#vid-go').onclick = () => this.go();
-    $('#vid-stop').onclick = () => this.job && post(`/api/jobs/${this.job}/cancel`, {}).catch(e => toast(e.message, 'err'));
+    $('#vid-stop').onclick = () => {
+      if (!this.job) return;
+      stopLock($('#vid-stop'), true);
+      post(`/api/jobs/${this.job}/cancel`, {}).catch(e => { stopLock($('#vid-stop'), false); $('#vid-stop').disabled = !this.busy; toast(e.message, 'err'); });
+    };
     $('#vid-again').onclick = () => { if (this.busy) return; $('#vid-seed').value = -1; this.go(); };
     $('#vid-togif').onclick = () => this.toGif();
     $('#vid-next').onclick = async () => {
@@ -271,7 +275,8 @@ const VID = {
   /* Während ein Auftrag läuft: „Video erzeugen“ und „↻ Nochmal“ gesperrt, „Abbrechen“ frei. */
   setBusy(on) {
     this.busy = on;
-    $('#vid-go').disabled = on; $('#vid-again').disabled = on; $('#vid-stop').disabled = !on;
+    $('#vid-go').disabled = on; $('#vid-again').disabled = on;
+    stopLock($('#vid-stop'), false); $('#vid-stop').disabled = !on;
   },
   done() {
     clearTimeout(this.timer);

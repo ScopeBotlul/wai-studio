@@ -72,7 +72,11 @@ const TRAIN = (() => {
     $('#tr-trig').onchange = $('#tr-kind').onchange = saveInfo;
     $('#tr-kind').addEventListener('change', () => { $('#tr-flip').checked = $('#tr-kind').value === 'stil'; });
     $('#tr-go').onclick = start;
-    $('#tr-stop').onclick = () => job && post(`/api/jobs/${job}/cancel`).catch(e => toast(e.message, 'err'));
+    $('#tr-stop').onclick = () => {
+      if (!job) return;
+      stopLock($('#tr-stop'), true);
+      post(`/api/jobs/${job}/cancel`).catch(e => { stopLock($('#tr-stop'), false); $('#tr-stop').disabled = !job; toast(e.message, 'err'); });
+    };
     const drop = $('#tab-train');
     drop.addEventListener('dragover', e => { if (cur) { e.preventDefault(); drop.classList.add('drag'); } });
     drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
@@ -246,7 +250,7 @@ const TRAIN = (() => {
 
   async function follow(id) {
     job = id;
-    $('#tr-go').disabled = true; $('#tr-stop').disabled = false; $('#tr-done').innerHTML = '';
+    $('#tr-go').disabled = true; stopLock($('#tr-stop'), false); $('#tr-stop').disabled = false; $('#tr-done').innerHTML = '';
     let j;
     try {
       j = await pollJob(job, s => {
@@ -255,7 +259,7 @@ const TRAIN = (() => {
       });
     } catch (e) { j = { status: 'fehler', error: e.message }; }
     job = null; mem.set(null);
-    $('#tr-stop').disabled = true; $('#tr-bar').style.width = '0%'; flow();
+    stopLock($('#tr-stop'), false); $('#tr-stop').disabled = true; $('#tr-bar').style.width = '0%'; flow();
     if (!j || j.status === 'fehler') {
       const err = j?.error || 'Auftrag nicht mehr vorhanden (Server neu gestartet?)';
       busyMsg('Fehler: ' + err); return toast(err, 'err');

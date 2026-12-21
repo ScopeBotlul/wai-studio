@@ -1186,7 +1186,16 @@ function initOutput(id, container, collect) {
     OUT[id].cancelReq = true;  // greift auch, wenn der Auftrag gerade erst abgeschickt wird
     OUT[id].jobs.forEach(j => post(`/api/jobs/${j}/cancel`));
     $('#' + id + '-msg').textContent = 'Wird abgebrochen …';
+    stopLock($('#' + id + '-stop'), true);
   };
+}
+
+/* „Abbrechen“ wirkt erst nach dem laufenden Schritt: Knopf bis zum Ende sperren und das anzeigen. */
+function stopLock(btn, on) {
+  if (!btn) return;
+  btn.classList.toggle('stopping', on);
+  btn.textContent = on ? 'Wird abgebrochen …' : '■ Abbrechen';
+  if (on) btn.disabled = true;
 }
 
 /* Während einer Generierung: „Generieren“ gesperrt (kein versehentlicher Doppelklick), „Abbrechen“ aktiv. */
@@ -1194,7 +1203,7 @@ function setBusy(id, busy) {
   OUT[id].busy = busy;
   const go = $('#' + id + '-go'), stop = $('#' + id + '-stop');
   if (go) { go.disabled = busy; go.classList.toggle('busy', busy); const L = OUT[id].goLabel || 'Generieren'; go.firstChild.textContent = busy ? (L === 'Generieren' ? 'Generiert … ' : 'Läuft … ') : L + ' '; }
-  if (stop) stop.disabled = !busy;
+  if (stop && !(busy && stop.classList.contains('stopping'))) { stopLock(stop, false); stop.disabled = !busy; }
 }
 
 /* Fragt den Auftrag ab, bis er fertig ist. Kennt der Server ihn nicht mehr (404, z. B. nach einem Neustart)

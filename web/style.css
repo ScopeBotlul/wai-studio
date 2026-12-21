@@ -408,6 +408,7 @@ label.date input { padding: 4px 6px; }
 .go-row { display: flex; gap: 8px; }
 .go-row #t2i-go, .go-row #i2i-go { flex: 1; }
 .go-row .btn.big.stop { width: auto; flex: 0 0 auto; padding: 13px 18px; }
+.btn.stop.stopping:disabled { opacity: .85; cursor: wait; color: #ffb36b; border-color: rgba(255, 170, 90, .5); background: rgba(255, 170, 90, .12); }
 .go-row .btn.big.stop:not(:disabled) { background: rgba(230, 80, 80, .18); border-color: rgba(230, 80, 80, .55); color: #ff8b8b; }
 .btn.primary.busy { cursor: progress; }
 .saved-ok { color: #6fdc95; font-size: 12.5px; align-self: center; margin-right: 4px; }

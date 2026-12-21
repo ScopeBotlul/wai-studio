@@ -1,8 +1,7 @@
 {
-  "version": "1.5.93",
+  "version": "1.5.94",
   "name": "WAI Studio",
   "changes": [
-    "Booru-Browser: Bilder favorisieren – „☆ Favorisieren“ in der Großansicht (oder Taste F) setzt bzw. entfernt den Favoriten direkt in deinem Konto auf Danbooru, Konachan und Yande.re",
-    "Gelbooru und Rule34 erlauben Favorisieren nur auf der Seite selbst – dort öffnet der Knopf den Beitrag"
+    "„Abbrechen“ wird nach dem Klick gesperrt und zeigt „Wird abgebrochen …“, bis der laufende Schritt fertig ist (Bilder, Video, Training)"
   ]
 }
