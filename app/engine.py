@@ -1209,7 +1209,14 @@ class Engine:
         job["total"] = per_image * batch
 
         large = width * height > 1.6e6 or bool(hires) or self.mac_save
-        (self.pipe.vae.enable_tiling if large else self.pipe.vae.disable_tiling)()
+        vae = self.pipe.vae
+        (vae.enable_tiling if large else vae.disable_tiling)()
+        if hasattr(vae, "tile_sample_min_size") and getattr(vae, "config", None) is not None:
+            # SDXL-VAE teilt normal erst ab 1024 px – im Mac-Sparmodus schon ab 512 px (das Umwandeln in Pixel
+            # ist am Ende der Schritt mit dem größten Speicherbedarf)
+            size = 512 if self.mac_save else int(vae.config.sample_size)
+            vae.tile_sample_min_size = size
+            vae.tile_latent_min_size = int(size / (2 ** (len(vae.config.block_out_channels) - 1)))
         if self.mac_save:
             # Hinweise (Bild wird trotzdem erzeugt): was auf einem Mac mit wenig Speicher viel Auslagern kostet
             tips = []

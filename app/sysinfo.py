@@ -35,11 +35,24 @@ def memory() -> dict | None:
     return d
 
 
+_mac_cache: list = [0.0, None]
+
+
 def _memory_mac() -> dict | None:
-    """Mac: gesamt aus sysctl, „frei“ = freie + wieder verwendbare Seiten aus vm_stat (wie „Speicherdruck“ grob).
-    Eine Auslagerungsdatei mit fester Grenze gibt es dort nicht – daher keine commit-Werte."""
+    """Mac: gesamt ohne Hilfsprogramm (sysconf), „frei“ = freie + wieder verwendbare Seiten aus vm_stat (wie
+    „Speicherdruck“ grob). Eine Auslagerungsdatei mit fester Grenze gibt es dort nicht – daher keine commit-Werte.
+    Höchstens alle 10 s neu: jeder Start eines Hilfsprogramms schreibt auf neueren macOS-Versionen eine
+    „MallocStackLogging“-Zeile ins Terminal."""
+    import time
+    if time.time() - _mac_cache[0] < 10 and _mac_cache[1] is not None:
+        return dict(_mac_cache[1])
     try:
-        total = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5).stdout)
+        total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, AttributeError):
+        total = 0
+    try:
+        if not total:
+            total = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5).stdout)
         vm = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
@@ -49,7 +62,8 @@ def _memory_mac() -> dict | None:
     g = 1024 ** 3
     d = {"total": round(total / g, 1), "used": round((total - free) / g, 1), "free": round(free / g, 1)}
     d["warn"] = d["free"] < 2.5
-    return d
+    _mac_cache[:] = [time.time(), d]
+    return dict(d)
 
 
 def _top_mac(n: int) -> list[dict]:

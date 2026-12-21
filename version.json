@@ -1,9 +1,8 @@
 {
-  "version": "1.5.91",
+  "version": "1.5.92",
   "name": "WAI Studio",
   "changes": [
-    "Mac-Sparmodus: die Text-Encoder (~1,6 GB) rechnen auf dem Prozessor statt im Grafikspeicher – der hat auf dem Mac eine feste Obergrenze (Fehler „MPS backend out of memory“ bei 8 GB)",
-    "Mac-Sparmodus: nur die gerade benutzten LoRAs bleiben geladen",
-    "„MPS backend out of memory“ wird als verständlicher Hinweis angezeigt (kleinere Bildgröße, 1 Bild, ohne Hires-Fix …)"
+    "Mac-Sparmodus: der VAE rechnet schon ab 512 px in Stücken (vorher erst über 1024 px) – das Umwandeln in Pixel am Ende war der Schritt mit dem größten Speicherbedarf",
+    "Mac: weniger „MallocStackLogging“-Zeilen im Terminal – die Speicheranzeige startet nur noch höchstens alle 10 s ein Hilfsprogramm"
   ]
 }
