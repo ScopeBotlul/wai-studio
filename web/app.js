@@ -3670,6 +3670,7 @@ const SET = {
   async mobile() {
     const draw = m => {
       $('#mob-on').checked = m.on; $('#mob-lan').checked = m.lan; $('#mob-https').checked = m.https;
+      $$('.mob-allow').forEach(e => { e.checked = m.allow[e.value]; });
       const wait = m.https && m.running && m.tailscale === 'ok' && !m.https_url && !m.https_error, hs = $('#mob-https-state');
       hs.textContent = !m.https || !m.on ? '' : m.https_error || (m.https_url ? '✓ Eingerichtet. Am Handy unter „Mehr“ einschalten.' : wait ? 'Wird eingerichtet, das dauert beim ersten Mal bis zu einer Minute …' : 'Wartet auf Tailscale.');
       hs.style.color = m.https_error ? 'var(--err)' : m.https_url ? 'var(--ok)' : '';
@@ -3702,6 +3703,7 @@ const SET = {
     $('#mob-on').onchange = e => send('/api/mobile', { on: e.target.checked });
     $('#mob-https').onchange = e => send('/api/mobile', { https: e.target.checked });
     $('#mob-lan').onchange = e => send('/api/mobile', { lan: e.target.checked });
+    $$('.mob-allow').forEach(b => { b.onchange = () => send('/api/mobile', { allow: { [b.value]: b.checked } }); });
     $('#mob-pw-save').onclick = async () => {
       if (await send('/api/mobile', { password: $('#mob-pw').value })) { $('#mob-pw').value = ''; toast('Passwort gespeichert', 'ok'); }
     };

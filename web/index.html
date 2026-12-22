@@ -510,8 +510,17 @@
             <div class="srow"><span><b>Angemeldete Geräte</b><span class="hint" id="mob-dev"></span></span>
               <button class="btn small" id="mob-out">Alle abmelden</button></div>
           </div>
+          <div class="set-card">
+            <h3>Was das Handy darf</h3>
+            <label class="srow"><span><b>LoRA-Browser</b><span class="hint">Auf Civitai suchen und LoRAs auf diesen PC herunterladen. Normal oder 18+ gilt wie hier im LoRA-Browser.</span></span>
+              <input type="checkbox" class="tgl mob-allow" value="browser"></label>
+            <label class="srow"><span><b>LoRAs löschen</b><span class="hint">Gelöschte LoRAs kommen in den Papierkorb dieses PCs.</span></span>
+              <input type="checkbox" class="tgl mob-allow" value="del_loras"></label>
+            <label class="srow"><span><b>Bilder löschen</b><span class="hint">Bilder aus der Galerie. Auch sie kommen in den Papierkorb dieses PCs.</span></span>
+              <input type="checkbox" class="tgl mob-allow" value="del_images"></label>
+          </div>
           <div class="set-card" id="mob-links"></div>
-          <p class="hint">Vom Handy aus geht nur Generieren, Galerie ansehen, Speichern, Favoriten und Abbrechen. Löschen, Einstellungen, Ordner und deine gespeicherten Zugänge sind von dort nicht erreichbar.</p>
+          <p class="hint">Generieren, Galerie ansehen, Speichern, Favoriten und Abbrechen gehen vom Handy aus immer. Einstellungen, Ordner und deine gespeicherten Zugänge sind von dort nie erreichbar.</p>
         </div>
 
         <!-- Updates -->

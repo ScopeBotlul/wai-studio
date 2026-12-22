@@ -1,8 +1,8 @@
 """WAI Studio auf dem Handy: eigener, kleiner Webserver mit Passwort (Oberfläche: web/mobile).
 
 Der normale Server bleibt nur auf diesem PC erreichbar. Hier läuft ein zweiter mit eigener, kurzer Liste von
-Funktionen: generieren, Fortschritt, Galerie ansehen, LoRAs auswählen. Löschen, Einstellungen, Ordner, Downloads und
-gespeicherte Zugänge gibt es auf diesem Weg gar nicht.
+Funktionen: generieren, Fortschritt, Galerie ansehen, LoRAs auswählen. LoRA-Browser und Löschen gehen nur, wenn sie am PC
+einzeln freigeschaltet sind (Standard: aus). Einstellungen, Ordner und gespeicherte Zugänge gibt es auf diesem Weg gar nicht.
 
 Erreichbar ist er über Tailscale (verschlüsselt, auch von unterwegs) und auf Wunsch zusätzlich im Heimnetz.
 Meldungen aufs Handy und der Installieren-Knopf auf Android brauchen HTTPS: dafür richtet „tailscale serve“ eine
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html
 import ipaddress
 import json
 import os
@@ -25,7 +26,7 @@ import time
 import zlib
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import config as config_mod
@@ -184,7 +185,7 @@ class _Gate:
     """Vor jeder Anfrage: angemeldet? von der eigenen Seite? nicht zu groß? Neue Adressen sind damit automatisch
     geschützt – frei ist nur, was in _PUBLIC steht."""
     HEADERS = [(b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"DENY"), (b"referrer-policy", b"no-referrer"),
-               (b"content-security-policy", b"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+               (b"content-security-policy", b"default-src 'self'; img-src 'self' data: https://*.civitai.com; style-src 'self' 'unsafe-inline'; "
                                             b"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")]
 
     def __init__(self, app):
@@ -285,7 +286,7 @@ def state():
         jobs = [j for j in ENGINE.jobs.values() if j.get("status") in ("wartet", "läuft") and not j.get("cancel")]
     return {"version": app_version(), "model": Path(ENGINE.ckpt_name or cfg.get("checkpoint") or "").stem,
             "samplers": SAMPLERS, "styles": [s.get("name", "") for s in cfg.get("styles") or []],
-            "negative": cfg.get("default_negative") or "", "https": _net["https_url"],
+            "negative": cfg.get("default_negative") or "", "https": _net["https_url"], "can": _allowed(),
             "jobs": [{"id": j["id"], "status": j["status"], "step": j["step"], "total": j["total"], "message": j["message"],
                       "remote": bool((j.get("params") or {}).get("_remote")),
                       "kind": "LoRA-Vorschau" if (j.get("params") or {}).get("lora_preview")
@@ -438,18 +439,166 @@ def loras():
     """Installierte, passende LoRAs – nur, was die Auswahl am Handy zeigt (keine Ordnerpfade).
     fav = None: aus einem eingebundenen Ordner, lässt sich wie am PC nicht favorisieren."""
     return [{"name": l["name"], "title": l["title"], "fav": None if l["external"] else l["fav"], "added": l["added"], "preview": l["preview"],
-             "kind": (l.get("activation") or {}).get("kind") or "",
+             "kind": (l.get("activation") or {}).get("kind") or "", "vid": l.get("versionId"), "mb": l["size_mb"],
              "family": l.get("compat") or l.get("family") or "",
-             "words": " ".join([*l.get("trainedWords", []), *(l.get("activation") or {}).get("trigger", [])])[:300]}
+             "words": ", ".join([*l.get("trainedWords", []), *(l.get("activation") or {}).get("trigger", [])])[:300]}
             for l in _srv().local_loras(all=False)]
 
 
 @api.post("/api/loras/favorite")
 def lora_favorite(body: dict):
+    return {"fav": _srv().lora_fav_set({"name": _own_lora(body), "on": body.get("on") is True})["fav"]}
+
+
+def _own_lora(body: dict) -> str:
+    """Name einer LoRA aus der Auswahl – keine anderen Dateien, nichts aus eingebundenen Ordnern."""
     name = str(body.get("name") or "")
-    if not any(l["name"] == name and not l["external"] for l in _srv().local_loras(all=False)):  # nur, was die Auswahl zeigt
+    if not any(l["name"] == name and not l["external"] for l in _srv().local_loras(all=False)):
         raise HTTPException(404, "LoRA nicht gefunden")
-    return {"fav": _srv().lora_fav_set({"name": name, "on": body.get("on") is True})["fav"]}
+    return name
+
+
+# ------------------------------------------------------------------ LoRA-Browser und Löschen
+# Am PC einzeln freigeschaltet. Geprüft wird bei jeder Anfrage, die Oberfläche blendet nur passend aus.
+ALLOW = ("browser", "del_loras", "del_images")
+
+
+def _allowed() -> dict:
+    a = _cfg().get("allow")
+    return {k: isinstance(a, dict) and a.get(k) is True for k in ALLOW}
+
+
+def _need(key: str):
+    def check():
+        if not _allowed()[key]:
+            raise HTTPException(403, "Am PC ausgeschaltet (Einstellungen → Handy).")
+    return [Depends(check)]
+
+
+_CATS = {"charakter": "character", "stil": "style", "kleidung": "clothing", "pose": "poses", "sonstiges": "concept", "ort": "background"}
+_SORTS = ("Relevance", "Most Downloaded", "Highest Rated", "Newest")
+_PERIODS = ("AllTime", "Year", "Month", "Week", "Day")
+_models: dict[int, dict] = {}  # zuletzt gezeigte Modelle: die Detailansicht fragt Civitai dann nicht nochmal
+
+
+def _still(img: dict, key: str = "url") -> dict:
+    """Bild für die Handy-Seite. Videos als Standbild, das spart mobile Daten."""
+    from . import downloads
+    return {"url": downloads._still(img[key]), "n": (img["nsfwLevel"] or 1) > 1}
+
+
+def _plain(text: str) -> str:
+    """Beschreibung von Civitai ohne HTML."""
+    s = re.sub(r"(?is)<(script|style)\b.*?</\1>", "", text or "")
+    s = re.sub(r"(?i)<li\b[^>]*>", "• ", re.sub(r"(?i)<(br|/p|/h\d|/li|/div)\b[^>]*>", "\n", s))
+    s = html.unescape(re.sub(r"<[^>]+>", "", s)).replace("\xa0", " ")
+    return re.sub(r"\s*\n\s*\n\s*", "\n\n", s).strip()[:4000]
+
+
+def _model(mid) -> dict:
+    """Modell von Civitai (nur WAI-taugliche Versionen), mit aktuellem „installiert“."""
+    from . import civitai
+    mid = _num(mid, 0, 2 ** 53, 0, int)
+    m = _models.get(mid) or _srv().civitai_model(mid)
+    have = civitai.installed_version_ids()
+    return {**m, "versions": [{**v, "installed": v["id"] in have} for v in m["versions"]]}
+
+
+def _stats(m: dict) -> dict:
+    return {"id": m["id"], "name": m["name"], "creator": m["creator"], "downs": m["stats"]["downloadCount"], "likes": m["stats"]["thumbsUpCount"]}
+
+
+@api.get("/api/browser", dependencies=_need("browser"))
+def browser_search(q: str = "", sort: str = "", period: str = "", cat: str = "", creator: str = "", cursor: str = ""):
+    r = _srv().civitai_loras(q.strip()[:200], sort if sort in _SORTS else _SORTS[0], period if period in _PERIODS else _PERIODS[0],
+                             cursor[:500] or None, _CATS.get(cat, ""), creator[:100])
+    if not cursor:
+        _models.clear()
+    _models.update((m["id"], m) for m in r["items"])
+    out = []
+    for m in r["items"]:
+        img = next((i for v in m["versions"] for i in v["images"]), None)
+        out.append({**_stats(m), "base": m["versions"][0]["baseModel"], "installed": any(v["installed"] for v in m["versions"]),
+                    "img": _still(img) if img else None})
+    return {"items": out, "next": r["nextCursor"], "creators": [f["name"] for f in load_config().get("fav_creators") or []]}
+
+
+@api.get("/api/browser/model", dependencies=_need("browser"))
+def browser_model(id: int):
+    m = _model(id)
+    return {**_stats(m), "versions": [
+        {"id": v["id"], "name": v["name"], "base": v["baseModel"], "mb": round((v["file"]["sizeKB"] or 0) / 1024), "installed": v["installed"],
+         "words": [str(w)[:300] for w in v["trainedWords"][:30]], "desc": _plain(v["description"] or m["description"]),
+         "imgs": [_still(i, "full") for i in v["images"][:12]]} for v in m["versions"]]}
+
+
+@api.post("/api/browser/download", dependencies=_need("browser"))
+def browser_download(body: dict):
+    """Das Handy nennt nur Modell und Version. Adresse und Dateiname kommen von Civitai, nie vom Handy."""
+    from . import downloads
+    m = _model(body.get("model"))
+    v = next((v for v in m["versions"] if v["id"] == body.get("version")), None)
+    if not v:
+        raise HTTPException(404, "Version nicht gefunden.")
+    if v["installed"]:
+        raise HTTPException(409, "Diese LoRA ist schon installiert.")
+    if sum(d["status"] not in downloads._FINISHED for d in downloads.list_downloads()) >= 10:
+        raise HTTPException(429, "Es laufen schon genug Downloads. Bitte erst abwarten.")
+    pics = sorted((i for i in v["images"] if i["type"] != "video"), key=lambda i: (i["nsfwLevel"] or 1) > 1)
+    return {"id": downloads.start(v["file"]["downloadUrl"], v["file"]["name"], "lora", {
+        "modelId": m["id"], "modelName": m["name"], "versionId": v["id"], "versionName": v["name"], "baseModel": v["baseModel"],
+        "modelTags": m["tags"], "trainedWords": v["trainedWords"], "preview": pics[0]["url"] if pics else None, "creator": m["creator"]})}
+
+
+@api.get("/api/browser/downloads", dependencies=_need("browser"))
+def browser_downloads():
+    from . import downloads
+    return [{"id": d["id"], "vid": d["versionId"], "title": d["title"] or d["name"], "status": d["status"], "speed": d["speed"], "error": d["error"],
+             "pct": round(100 * d["done"] / d["total"]) if d["total"] else 0, "run": d["status"] not in downloads._FINISHED}
+            for d in downloads.list_downloads() if d["kind"] == "lora"]
+
+
+@api.post("/api/browser/cancel", dependencies=_need("browser"))
+def browser_cancel(body: dict):
+    from . import downloads
+    d = downloads.get(str(body.get("id") or ""))
+    if d and d["kind"] == "lora":
+        downloads.cancel(d["id"])
+    return {"ok": True}
+
+
+@api.post("/api/loras/delete", dependencies=_need("del_loras"))
+def lora_delete(body: dict):
+    """LoRA samt Infos und Vorschau in den Papierkorb des PCs."""
+    from . import lora_info, models
+    srv = _srv()
+    p = models.find_lora(_own_lora(body))
+    if not p or srv.LORA_DIR.resolve() not in p.resolve().parents:
+        raise HTTPException(404, "LoRA nicht gefunden")
+    try:
+        for f in (p, p.with_suffix(".civitai.json"), p.with_suffix(".preview.jpg")):
+            if f.is_file() and not srv._to_recycle_bin(f):
+                f.unlink()
+    except OSError:
+        raise HTTPException(409, "Die Datei wird gerade benutzt. Bitte später nochmal probieren.")
+    finally:
+        lora_info.touch()
+    return {"ok": True}
+
+
+@api.post("/api/gallery/delete", dependencies=_need("del_images"))
+def gallery_delete(body: dict):
+    """Bilder der Galerie in den Papierkorb des PCs. Antwort: was wirklich weg ist."""
+    paths = body.get("paths")
+    gone = []
+    for rel in [str(x) for x in paths[:100]] if isinstance(paths, list) else []:
+        try:
+            _image(rel)
+            _srv().gallery_delete(rel)
+            gone.append(rel)
+        except (HTTPException, OSError) as e:
+            print("Handy, Bild löschen:", getattr(e, "detail", e))
+    return {"deleted": gone}
 
 
 @api.get("/api/tags")
@@ -479,8 +628,8 @@ def activation(name: str):
 
 
 @api.get("/lora-preview/{name:path}")
-def lora_preview(name: str, v: str | None = None):
-    r = _srv().lora_preview(name, v, 320)
+def lora_preview(name: str, v: str | None = None, big: bool = False):
+    r = _srv().lora_preview(name, v, 800 if big else 320)
     r.headers["Cache-Control"] = "private, max-age=604800"
     return r
 
@@ -854,7 +1003,7 @@ def info_pc() -> dict:
     lan = _lan_ip() if c.get("lan") else None
     with _s_lock:
         devices = len(_load_sessions())
-    return {"on": bool(c.get("on")), "lan": bool(c.get("lan")), "has_password": bool(c.get("pw")), "running": running,
+    return {"on": bool(c.get("on")), "allow": _allowed(), "lan": bool(c.get("lan")), "has_password": bool(c.get("pw")), "running": running,
             "https": bool(c.get("https")), "https_url": _net["https_url"], "https_error": _net["https_error"],
             "error": error, "tailscale": ts_state, "devices": devices, "min_password": MIN_PASSWORD,
             "ts_url": f"http://{ts}:{PORT}" if ts else None, "lan_url": f"http://{lan}:{PORT}" if lan else None}
@@ -867,6 +1016,8 @@ def configure(body: dict) -> dict:
         raise ValueError("Bitte zuerst ein Passwort festlegen.")
     global _https_try
     _save(**{k: body[k] for k in ("on", "lan", "https") if isinstance(body.get(k), bool)})
+    if isinstance(body.get("allow"), dict):
+        _save(allow={**_allowed(), **{k: v for k, v in body["allow"].items() if k in ALLOW and isinstance(v, bool)}})
     if body.keys() & {"on", "https"}:
         _https_try = 0.0
         _net.update(https_url=None, https_error=None)

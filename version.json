@@ -1,8 +1,9 @@
 {
-  "version": "1.6.3",
+  "version": "1.6.4",
   "name": "WAI Studio",
   "changes": [
-    "Handy: Vorschläge beim Tippen im Prompt wie am PC. Auch auf Deutsch: „rote Haare“ findet „red hair“. Unter dem Prompt steht die deutsche Bedeutung der Tags",
-    "Handy: LoRAs durch Antippen des Sterns favorisieren, in der Auswahl und unter dem Prompt"
+    "Handy: LoRA-Browser. Auf Civitai suchen, ansehen und LoRAs auf den PC herunterladen, dazu alle installierten LoRAs",
+    "Handy: LoRAs und Bilder löschen, auch mehrere Bilder auf einmal. Gelöschtes kommt in den Papierkorb des PCs",
+    "Alle drei einzeln ein- und ausschaltbar unter Einstellungen → Handy → „Was das Handy darf“ (anfangs aus)"
   ]
 }

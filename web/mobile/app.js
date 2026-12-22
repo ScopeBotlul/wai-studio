@@ -28,7 +28,14 @@ async function api(path, body) {
   e.status = r.status;
   throw e;
 }
-const fail = e => { if (e.status !== 401) toast(e.message, true); };
+const fail = e => { if (e.status !== 401) toast(e.message, true); if (e.status === 403) refresh(); };
+/* Nachfrage vor dem Löschen → true/false */
+const ask = (text, ok) => new Promise(done => {
+  const end = v => { $('#ask').hidden = true; done(v); };
+  $('#ask-t').textContent = text; $('#ask-ok').textContent = ok; $('#ask').hidden = false;
+  $('#ask-ok').onclick = () => end(true); $('#ask-no').onclick = () => end(false);
+  $('#ask').onclick = e => { if (e.target.id === 'ask') end(false); };
+});
 
 // ============================================================ Gemerkter Stand (nur auf diesem Handy)
 const DEF = { prompt: '', negative: null, quality: true, style: -1, sampler: 'Euler a', steps: 28, cfg: 6, seed: '', w: 832, h: 1216, batch: 1,
@@ -64,8 +71,21 @@ async function boot() {
   $('#style').innerHTML = '<option value="-1">Keiner</option>' + INFO.styles.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
   $('#sampler').innerHTML = INFO.samplers.map(n => `<option>${esc(n)}</option>`).join('');
   $('#about').textContent = `WAI Studio ${INFO.version} · ${INFO.model || 'kein Modell'}`;
-  fill(); drawResults(); follow(); Push.init();
+  fill(); drawResults(); follow(); Push.init(); perms();
 }
+/* Was am PC fürs Handy freigeschaltet ist (Einstellungen → Handy) */
+const can = k => !!INFO.can?.[k];
+function perms() {
+  const loras = can('browser') || can('del_loras');
+  $('#nav [data-tab=lora]').hidden = !loras;
+  if (!loras && tab === 'lora') show('gen');
+  if (can('browser') !== Browser.net) { Browser.net = can('browser'); Browser.source(Browser.net ? 'net' : 'own'); }
+  $('#b-src').hidden = !can('browser');
+  $('#gal-sel').hidden = !can('del_images');
+  if (!can('del_images') && Gal.sel) Gal.select(false);
+  if (!$('#view').hidden) View.btn();
+}
+async function refresh() { try { INFO = await api('/api/state'); perms(); } catch { /* nächstes Mal */ } }
 
 // ============================================================ Formular
 function fill() {
@@ -146,8 +166,7 @@ async function favLora(name) {
   try { await api('/api/loras/favorite', { name, on }); } catch (e) { return fail(e); }
   all.forEach(l => { l.fav = on; });
   drawLoras(); save();
-  const b = $(`#l-grid button[data-n="${CSS.escape(name)}"]`);  // Karte bleibt an ihrem Platz, neu sortiert wird beim nächsten Öffnen
-  if (b) { b.classList.toggle('f', on); $('.star', b).outerHTML = star(all[0]); }
+  $$(`.lgrid button[data-n="${CSS.escape(name)}"]`).forEach(b => { b.classList.toggle('f', on); $('.star', b).outerHTML = star(all[0]); });  // Karte bleibt an ihrem Platz, neu sortiert wird beim nächsten Öffnen
   toast(on ? `„${all[0].title}“ ist jetzt Favorit` : `„${all[0].title}“ ist kein Favorit mehr`);
 }
 function drawLoras() {
@@ -188,18 +207,24 @@ const Picker = {
     $('#sheet').hidden = false; document.body.style.overflow = 'hidden';
     if (!this.list) $('#l-grid').innerHTML = '<p class="hint">Lade LoRAs …</p>';
     else this.draw();
-    try { this.list = await api('/api/loras'); } catch (e) { fail(e); if (!this.list) this.close(); return; }
+    try { await this.fetch(); } catch (e) { fail(e); if (!this.list) this.close(); return; }
+    if (!$('#sheet').hidden) this.draw();
+  },
+  async fetch() {
+    this.list = await api('/api/loras');
     S.loras.forEach(l => { l.fav = this.list.find(x => x.name === l.name)?.fav; });  // am PC inzwischen geändert?
     drawLoras(); save();
-    if (!$('#sheet').hidden) this.draw();
+  },
+  /* Karten der installierten LoRAs, Favoriten und Neueste zuerst */
+  cards(q, ok) {
+    const terms = norm(q).split(/\s+/).filter(Boolean), on = new Set(S.loras.map(l => l.name));
+    const hits = this.list.filter(l => ok(l) && terms.every(t => norm(`${l.title} ${l.name} ${l.words}`).includes(t))).sort((a, b) => b.fav - a.fav || b.added - a.added);
+    return hits.map(l => `<button data-n="${esc(l.name)}" class="${l.fav ? 'f ' : ''}${on.has(l.name) ? 'on' : ''}"><div class="th">${img(l.preview, 'im')}${star(l)}</div><span>${esc(l.title)}</span></button>`).join('')
+      || '<p class="hint">Keine passende LoRA gefunden.</p>';
   },
   close() { $('#sheet').hidden = true; document.body.style.overflow = ''; },
   draw() {
-    const terms = norm($('#l-q').value).split(/\s+/).filter(Boolean), on = new Set(S.loras.map(l => l.name));
-    const hits = this.list.filter(l => (!this.fav || l.fav) && terms.every(t => norm(`${l.title} ${l.name} ${l.words}`).includes(t)))
-      .sort((a, b) => b.fav - a.fav || b.added - a.added);
-    $('#l-grid').innerHTML = hits.length ? hits.map(l => `<button data-n="${esc(l.name)}" class="${l.fav ? 'f ' : ''}${on.has(l.name) ? 'on' : ''}"><div class="th">${img(l.preview, 'im')}${star(l)}</div><span>${esc(l.title)}</span></button>`).join('')
-      : '<p class="hint">Keine passende LoRA gefunden.</p>';
+    $('#l-grid').innerHTML = this.cards($('#l-q').value, l => !this.fav || l.fav);
   },
 };
 $('#add-lora').onclick = () => Picker.open();
@@ -381,7 +406,7 @@ async function follow() {
   following = false;
   if (!S.job) { busy(false); drawResults(); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.body.className.includes('out')) { follow(); if (tab === 'more') Jobs.poll(); Gal.live(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.body.className.includes('out')) { follow(); refresh(); if (tab === 'more') Jobs.poll(); Gal.live(); Browser.poll(); } });
 
 function progress(text, part, src) {
   const box = $('#res');
@@ -465,10 +490,39 @@ const Gal = {
     this.items.unshift(...items);
     if (y > 80) scrollTo(0, y + g.offsetHeight - before);
   },
+  /* Mehrere Bilder zum Löschen auswählen */
+  sel: null,
+  select(on) {
+    this.sel = on ? new Set() : null;
+    $$('#grid .sel').forEach(b => b.classList.remove('sel'));
+    $('#gal-sel').setAttribute('aria-pressed', on);
+    this.bar();
+    if (!on) this.live();
+  },
+  bar() {
+    $('#gal-bar').hidden = !this.sel || tab !== 'gal';
+    if (this.sel) { $('#gal-n').textContent = this.sel.size ? `${this.sel.size} ausgewählt` : 'Bilder antippen'; $('#gal-del').disabled = !this.sel.size; }
+  },
+  /* In den Papierkorb des PCs; Ergebnis: true, wenn alles geklappt hat */
+  async remove(paths) {
+    const gone = new Set();
+    try {
+      for (let i = 0; i < paths.length; i += 50) (await api('/api/gallery/delete', { paths: paths.slice(i, i + 50) })).deleted.forEach(p => gone.add(p));
+    } catch (e) { fail(e); }
+    const n = this.items.length;
+    this.items.splice(0, n, ...this.items.filter(x => !gone.has(x.path)));  // dieselbe Liste behalten, die große Ansicht blättert darin
+    this.total -= n - this.items.length;
+    $$('#grid button').forEach(b => { if (gone.has(b.dataset.p)) b.remove(); });
+    $$('#grid h3').forEach(h => { if (h.nextElementSibling?.tagName !== 'BUTTON') h.remove(); });
+    if (S.results.some(r => gone.has(pathOf(r)))) { S.results = S.results.filter(r => !gone.has(pathOf(r))); S.sel = 0; save(); drawResults(); }
+    if (tab === 'gal' && this.items.length < this.total) this.load(); else $('#gal-end').textContent = this.total ? `${this.total} Bilder` : 'Keine Bilder gefunden.';
+    toast(gone.size < paths.length ? `${paths.length - gone.size} nicht gelöscht` : gone.size === 1 ? 'Bild gelöscht' : `${gone.size} Bilder gelöscht`, gone.size < paths.length);
+    return gone.size === paths.length;
+  },
   /* Läuft nur, solange die Galerie zu sehen ist */
   async live() {
     clearTimeout(this.lt);
-    if (tab !== 'gal' || document.hidden || document.body.className.includes('out')) return;
+    if (tab !== 'gal' || this.sel || document.hidden || document.body.className.includes('out')) return;
     const req = this.req;
     if (!this.loading && !this.stale && $('#view').hidden) {
       try {
@@ -486,7 +540,19 @@ const Gal = {
     this.lt = setTimeout(() => this.live(), 5000);
   },
 };
-$('#grid').onclick = e => { const b = e.target.closest('button'); if (b) View.open(Gal.items, Gal.items.findIndex(x => x.path === b.dataset.p)); };
+$('#grid').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (!Gal.sel) return View.open(Gal.items, Gal.items.findIndex(x => x.path === b.dataset.p));
+  if (b.classList.toggle('sel')) Gal.sel.add(b.dataset.p); else Gal.sel.delete(b.dataset.p);
+  Gal.bar();
+};
+$('#gal-sel').onclick = () => Gal.select(!Gal.sel);
+$('#gal-done').onclick = () => Gal.select(false);
+$('#gal-del').onclick = async () => {
+  const p = [...Gal.sel];
+  if (await ask(p.length === 1 ? 'Dieses Bild löschen? Es kommt in den Papierkorb des PCs.' : `Diese ${p.length} Bilder löschen? Sie kommen in den Papierkorb des PCs.`, 'Löschen') && await Gal.remove(p)) Gal.select(false);
+};
 $('#gal-q').oninput = () => { clearTimeout(Gal.t); Gal.t = setTimeout(() => Gal.load(true), 350); };
 $('#gal-fav').onclick = e => { Gal.fav = !Gal.fav; e.currentTarget.setAttribute('aria-pressed', Gal.fav); Gal.load(true); };
 $('#gal-album').onchange = () => Gal.load(true);
@@ -512,6 +578,7 @@ const View = {
   },
   btn() {
     const it = this.cur, b = $('#v-main');
+    $('#v-del').hidden = !can('del_images') || (!!it.res && unsaved(it.res));
     b.disabled = !!it.res && !unsaved(it.res);
     b.textContent = it.res ? (unsaved(it.res) ? '💾 In Galerie' : '✓ In der Galerie') : it.fav ? '★ Favorit' : '☆ Favorit';
     b.setAttribute('aria-pressed', !it.res && it.fav);
@@ -534,6 +601,14 @@ const View = {
   },
 };
 $('#v-x').onclick = () => View.close();
+$('#v-del').onclick = async () => {
+  const it = View.cur;
+  if (!await ask('Dieses Bild löschen? Es kommt in den Papierkorb des PCs.', 'Löschen') || !await Gal.remove([it.path])) return;
+  if (View.list !== Gal.items) View.list.splice(View.list.indexOf(it), 1);
+  if (!View.list.length) return View.close();
+  View.i = Math.min(View.i, View.list.length - 1);
+  View.draw();
+};
 $('#v-info').onclick = () => { const p = $('#v-panel'); p.hidden = !p.hidden; if (!p.hidden) { p.innerHTML = ''; View.showInfo(); } };
 $('#v-main').onclick = async () => {
   const it = View.cur;
@@ -584,12 +659,184 @@ $('#v-use').onclick = async () => {
   }, { passive: true });
 }
 
+// ============================================================ LoRAs: Civitai durchsuchen, herunterladen, löschen
+const Browser = {
+  net: true, src: 'net', items: [], next: '', loaded: false, loading: false, req: 0, dls: [], seen: new Set(), m: null, v: null,
+  enter() {
+    this.poll();
+    if (this.src === 'own' || !this.loaded) this.load(true);
+  },
+  source(v) {
+    this.src = v;
+    $$('#b-src button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+    ['#b-sort', '#b-period', '#b-who'].forEach(s => { $(s).hidden = v === 'own'; });
+    if (tab === 'lora') this.load(true); else this.loaded = false;
+  },
+  async load(reset) {
+    if (this.loading && !reset) return;
+    const req = ++this.req, end = $('#b-end'), q = $('#b-q').value.trim();
+    this.loading = true;
+    if (reset) { this.items = []; this.next = ''; this.empty = 0; this.lastQ = q; }
+    try {
+      if (this.src === 'own') {
+        end.textContent = '';
+        if (Picker.list) this.own(); else { $('#b-grid').innerHTML = ''; end.textContent = 'Lade LoRAs …'; }
+        await Picker.fetch();
+        if (req === this.req) this.own();
+        return;
+      }
+      if (reset) { $('#b-grid').innerHTML = ''; end.textContent = 'Suche auf Civitai …'; }
+      $('#b-period').disabled = !!q && $('#b-sort').value === 'Relevance';  // Civitai sucht dann immer im ganzen Zeitraum
+      const r = await api('/api/browser?' + new URLSearchParams({ q, sort: $('#b-sort').value, period: $('#b-period').value, cat: $('#b-cat').value, creator: $('#b-who').value, cursor: this.next }));
+      if (req !== this.req) return;
+      this.loaded = true; this.next = r.next || '';
+      this.empty = r.items.length ? 0 : this.empty + 1;
+      if (this.empty > 2) this.next = '';  // Civitai liefert manchmal nur noch leere Seiten
+      const have = new Set(this.items.map(m => m.id)), add = r.items.filter(m => !have.has(m.id));
+      this.items.push(...add);
+      $('#b-grid').insertAdjacentHTML('beforeend', add.map(m => this.card(m)).join(''));
+      this.creators(r.creators);
+      end.textContent = this.next ? 'Lade weitere …' : this.items.length ? `${this.items.length} LoRAs` : 'Nichts gefunden.';
+    } catch (e) { if (req === this.req) { end.textContent = ''; this.next = ''; this.loaded = this.items.length > 0; fail(e); } }
+    finally { if (req === this.req) this.loading = false; }
+    if (req === this.req && tab === 'lora' && this.next && end.getBoundingClientRect().top < innerHeight + 600) this.load();
+  },
+  own() {
+    const cat = $('#b-cat').value;
+    $('#b-grid').innerHTML = Picker.cards($('#b-q').value, l => !cat || (l.kind || 'sonstiges') === cat);
+    $('#b-end').textContent = `${$$('#b-grid button').length} LoRAs`;
+  },
+  card: m => `<button data-id="${m.id}" class="${m.img?.n ? 'n' : ''}"><div class="th">${img(m.img?.url, 'im')}${m.img ? '' : '<p>Kein Bild</p>'}${m.installed ? '<em>✓ installiert</em>' : ''}</div><span>${esc(m.name)}</span><small>⬇&nbsp;${count(m.downs)} 👍&nbsp;${count(m.likes)}</small></button>`,
+  /* Lieblings-Ersteller vom PC zur Auswahl; dazu der, dessen LoRAs gerade gezeigt werden */
+  creators(list) {
+    const s = $('#b-who'), v = s.value;
+    s.innerHTML = '<option value="">Alle Ersteller</option>' + (v && !list.includes(v) ? `<option>${esc(v)}</option>` : '') + list.map(n => `<option value="${esc(n)}">★ ${esc(n)}</option>`).join('');
+    s.value = v;
+  },
+  sheet(title) { $('#b-title').textContent = title; $('#b-body').innerHTML = ''; $('#b-sheet').hidden = false; $('#b-sheet').scrollTop = 0; document.body.style.overflow = 'hidden'; },
+  close() { $('#b-sheet').hidden = true; $('#b-body').innerHTML = ''; document.body.style.overflow = ''; this.m = this.v = this.l = null; },
+  /* LoRA von Civitai */
+  async open(id) {
+    const it = this.items.find(m => m.id === id);
+    this.sheet(it.name);
+    $('#b-body').innerHTML = '<p class="hint">Lade …</p>';
+    try {
+      const [m] = await Promise.all([api('/api/browser/model?id=' + id), Picker.list || Picker.fetch()]);
+      if ($('#b-sheet').hidden || $('#b-title').textContent !== it.name) return;
+      this.m = m; this.v = m.versions[0];
+      this.detail();
+    } catch (e) { this.close(); fail(e); }
+  },
+  detail() {
+    const { m, v } = this;
+    $('#b-body').innerHTML = `<div class="b-imgs">${v.imgs.map(i => `<img src="${esc(i.url)}" class="${i.n ? 'n' : ''}" loading="lazy" alt="">`).join('')}</div>
+      <p class="hint">von <button class="lnk" id="b-cr">${esc(m.creator || '?')}</button> · ⬇ ${count(m.downs)} · 👍 ${count(m.likes)}<br>${esc(v.base)} · ${v.mb} MB</p>
+      ${m.versions.length > 1 ? `<select id="b-ver" aria-label="Version">${m.versions.map((x, i) => `<option value="${i}" ${x === v ? 'selected' : ''}>${esc(x.name)}${x.installed ? ' ✓' : ''}</option>`).join('')}</select>` : ''}
+      <div id="b-act"></div>
+      ${v.words.length ? `<div class="card"><b>Trigger-Wörter</b><p>${v.words.map(esc).join('<br>')}</p></div>` : ''}
+      ${v.desc ? `<details class="card"><summary>Beschreibung</summary><p>${esc(v.desc)}</p></details>` : ''}`;
+    if ($('#b-ver')) $('#b-ver').onchange = e => { this.v = m.versions[+e.target.value]; this.detail(); };
+    $('#b-cr').onclick = () => { if (!m.creator) return; this.close(); const s = $('#b-who'); s.append(new Option(m.creator, m.creator)); s.value = m.creator; $('#b-q').value = ''; scrollTo(0, 0); this.load(true); };
+    $$('.b-imgs .n').forEach(i => { i.onclick = () => i.classList.remove('n'); });
+    this.act();
+  },
+  /* Installierte LoRA */
+  local(l) {
+    this.sheet(l.title);
+    this.l = l;
+    $('#b-body').innerHTML = `${l.preview ? `<div class="b-imgs"><img src="${esc(l.preview)}&big=1" alt=""></div>` : ''}<p class="hint">${esc(l.name)}<br>${l.mb} MB</p><div id="b-act"></div>
+      ${l.words ? `<div class="card"><b>Trigger-Wörter</b><p>${esc(l.words)}</p></div>` : ''}`;
+    this.act();
+  },
+  /* Knöpfe je nach Zustand: herunterladen, läuft gerade, installiert */
+  act() {
+    const box = $('#b-act'), v = this.v;
+    if (!box) return;
+    const l = this.l || Picker.list?.find(x => x.vid === v.id), d = v && this.dls.find(x => x.vid === v.id);
+    if (d) box.innerHTML = this.bar(d);
+    else if (l) {
+      box.innerHTML = `<button class="btn primary big" id="b-use">Im Prompt verwenden</button>${can('del_loras') && l.fav != null ? '<button class="btn danger big" id="b-del">Löschen</button>' : ''}`;
+      $('#b-use').onclick = () => { if (!S.loras.some(x => x.name === l.name)) addLora(l); this.close(); show('gen'); scrollTo(0, 0); };
+      if ($('#b-del')) $('#b-del').onclick = () => this.del(l);
+    } else if (v.installed) box.innerHTML = '<p class="hint">✓ Installiert</p>';
+    else {
+      box.innerHTML = `<button class="btn primary big" id="b-get">Herunterladen (${v.mb} MB)</button>`;
+      $('#b-get').onclick = async e => {
+        e.target.disabled = true; e.target.textContent = 'Starte …';
+        try { this.seen.add((await api('/api/browser/download', { model: this.m.id, version: v.id })).id); await this.poll(); } catch (x) { fail(x); this.act(); }
+      };
+    }
+  },
+  async del(l) {
+    if (!await ask(`„${l.title}“ löschen? Die Datei kommt in den Papierkorb des PCs.`, 'Löschen')) return;
+    try { await api('/api/loras/delete', { name: l.name }); } catch (e) { return fail(e); }
+    Picker.list = Picker.list.filter(x => x.name !== l.name);
+    dropLora(l.name);
+    this.mark(l.vid, false);
+    toast(`„${l.title}“ gelöscht`);
+    if (this.l) this.close(); else this.act();
+    if (this.src === 'own') this.own();
+  },
+  /* „installiert“ in Liste und Detailansicht nachziehen */
+  mark(vid, on) {
+    const v = this.m?.versions.find(x => x.id === vid);
+    if (!v) return;
+    v.installed = on;
+    const it = this.items.find(x => x.id === this.m.id), b = $(`#b-grid button[data-id="${this.m.id}"]`);
+    if (it) it.installed = this.m.versions.some(x => x.installed);
+    if (it && b) b.outerHTML = this.card(it);
+  },
+  // ---------- Downloads: fragt nur nach, solange einer läuft
+  bar: d => `<div class="job"><div>${esc(d.title)}<small>${d.status === 'lädt' ? `${d.pct} %${d.speed ? ` · ${(d.speed / 1e6).toFixed(1).replace('.', ',')} MB/s` : ''}` : d.status === 'analysiere' ? 'wird eingerichtet …' : esc(d.status) + ' …'}</small><div class="pbar"><i style="width:${d.pct}%"></i></div></div><button class="btn small" data-x="${esc(d.id)}">Abbrechen</button></div>`,
+  async poll() {
+    clearTimeout(this.pt);
+    if (document.hidden || !can('browser')) return;
+    let r;
+    try { r = await api('/api/browser/downloads'); } catch { if (this.dls.length) this.pt = setTimeout(() => this.poll(), 4000); return; }
+    this.dls = r.filter(d => d.run);
+    this.dls.forEach(d => this.seen.add(d.id));
+    const done = r.filter(d => !d.run && this.seen.delete(d.id));  // seit dem letzten Mal fertig geworden
+    if (done.length) {
+      try { await Picker.fetch(); } catch { /* beim nächsten Öffnen */ }
+      done.forEach(d => {
+        if (d.status === 'fertig') { this.mark(d.vid, true); toast(`„${d.title}“ ist installiert`); }
+        else if (d.status === 'fehler') toast(`${d.title}: ${d.error}`, true);
+      });
+      if (this.src === 'own' && tab === 'lora') this.own();
+    }
+    $('#b-dl').innerHTML = this.dls.length ? `<div class="card">${this.dls.map(this.bar).join('')}</div>` : '';
+    if (this.v && (done.length || this.dls.length)) this.act();
+    clearTimeout(this.pt);
+    if (this.dls.length) this.pt = setTimeout(() => this.poll(), 1500);
+  },
+};
+$$('#b-src button').forEach(b => { b.onclick = () => { if (Browser.src !== b.dataset.v) { scrollTo(0, 0); Browser.source(b.dataset.v); } }; });
+$('#b-q').oninput = () => { clearTimeout(Browser.t); if (Browser.src === 'own') Browser.t = setTimeout(() => Picker.list && Browser.own(), 150); else if (!$('#b-q').value) Browser.load(true); };
+$('#b-q').onkeydown = e => { if (e.key === 'Enter') { e.target.blur(); if (Browser.src === 'net' && Browser.lastQ !== e.target.value.trim()) Browser.load(true); } };
+$('#b-q').onchange = e => { if (Browser.src === 'net' && Browser.lastQ !== e.target.value.trim()) Browser.load(true); };
+$('#b-cat').onchange = () => { if (Browser.src === 'own') Browser.own(); else Browser.load(true); };
+['#b-sort', '#b-period', '#b-who'].forEach(s => { $(s).onchange = () => Browser.load(true); });
+$('#b-x').onclick = () => Browser.close();
+$('#b-grid').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (e.target.closest('.star')) return favLora(b.dataset.n);
+  if (b.dataset.id) Browser.open(+b.dataset.id); else Browser.local(Picker.list.find(l => l.name === b.dataset.n));
+};
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-x]');
+  if (!b) return;
+  b.disabled = true;
+  try { await api('/api/browser/cancel', { id: b.dataset.x }); toast('Wird abgebrochen'); } catch (x) { fail(x); }
+});
+new IntersectionObserver(x => { if (x[0].isIntersecting && tab === 'lora' && Browser.src === 'net' && Browser.next) Browser.load(); }, { rootMargin: '600px' }).observe($('#b-end'));
+
 // ============================================================ Was läuft gerade am PC?
 const Jobs = {
   async poll() {
     clearTimeout(this.t);
     if (tab !== 'more' || document.hidden) return;
-    try { INFO = await api('/api/state'); this.draw(); } catch (e) { fail(e); if (e.status === 401) return; }
+    try { INFO = await api('/api/state'); this.draw(); perms(); } catch (e) { fail(e); if (e.status === 401) return; }
     clearTimeout(this.t);
     this.t = setTimeout(() => this.poll(), 2500);
   },
@@ -618,7 +865,8 @@ function show(t) {
   scrollTo(0, show.pos[t] || 0);
   if (t === 'gal' && (Gal.stale || !show.pos.gal)) Gal.load(true);  // oben angefangen: auch neue Bilder vom PC zeigen
   if (t === 'more') Jobs.poll();
-  Gal.live();
+  if (t === 'lora') Browser.enter();
+  Gal.live(); Gal.bar();
 }
 $$('#nav button').forEach(b => { b.onclick = () => show(b.dataset.tab); });
 

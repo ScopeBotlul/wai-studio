@@ -81,12 +81,31 @@
     </div>
   </section>
 
+  <!-- LoRAs: Civitai und installierte -->
+  <section id="tab-lora" class="tab">
+    <div class="gal-head">
+      <div class="seg" id="b-src" role="group" aria-label="Quelle"><button data-v="net" class="on">Civitai</button><button data-v="own">Installiert</button></div>
+      <input type="search" id="b-q" placeholder="LoRA suchen" enterkeyhint="search" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="LoRA suchen">
+      <div class="b-filt">
+        <select id="b-cat" aria-label="Art"><option value="">Alle Arten</option><option value="charakter">Charaktere</option><option value="stil">Stil</option><option value="kleidung">Kleidung</option>
+          <option value="pose">Posen</option><option value="ort">Hintergrund</option><option value="sonstiges">Konzept</option></select>
+        <select id="b-sort" aria-label="Sortierung"><option value="Relevance">Relevanz</option><option value="Most Downloaded">Meiste Downloads</option><option value="Highest Rated">Beste Bewertung</option><option value="Newest">Neueste</option></select>
+        <select id="b-period" aria-label="Zeitraum"><option value="AllTime">Gesamt</option><option value="Year">Jahr</option><option value="Month">Monat</option><option value="Week">Woche</option><option value="Day">Tag</option></select>
+        <select id="b-who" aria-label="Ersteller"><option value="">Alle Ersteller</option></select>
+      </div>
+    </div>
+    <div id="b-dl"></div>
+    <div class="lgrid" id="b-grid"></div>
+    <div class="hint center" id="b-end"></div>
+  </section>
+
   <!-- Galerie -->
   <section id="tab-gal" class="tab">
     <div class="gal-head">
       <input type="search" id="gal-q" placeholder="Suchen: Tags, LoRA, Seed" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Galerie durchsuchen">
       <button class="btn" id="gal-fav" aria-pressed="false" aria-label="Nur Favoriten">★</button>
       <select id="gal-album" aria-label="Album"><option value="">Alle Alben</option></select>
+      <button class="btn" id="gal-sel" aria-pressed="false" hidden>Auswählen</button>
     </div>
     <div class="grid" id="grid"></div>
     <div class="hint center" id="gal-end"></div>
@@ -104,7 +123,7 @@
     </div>
     <h2>Dieses Gerät</h2>
     <div class="card">
-      <label class="line"><span>18+-Bilder unscharf<small>In der Galerie. Antippen öffnet sie trotzdem.</small></span><input type="checkbox" class="tgl" id="blur"></label>
+      <label class="line"><span>18+-Bilder unscharf<small>In der Galerie und bei Civitai. Antippen zeigt sie trotzdem.</small></span><input type="checkbox" class="tgl" id="blur"></label>
       <div class="line" id="inst-row" hidden><span>Als App<small>Eigenes Symbol auf dem Home-Bildschirm.</small></span><button class="btn small" id="inst-open">Hinzufügen</button></div>
       <div class="line"><span>Zugang</span><button class="btn small" id="logout">Abmelden</button></div>
     </div>
@@ -114,6 +133,7 @@
 
 <nav id="nav">
   <button data-tab="gen" class="active"><i>✎</i>Generieren</button>
+  <button data-tab="lora" hidden><i>◈</i>LoRAs</button>
   <button data-tab="gal"><i>▣</i>Galerie</button>
   <button data-tab="more"><i>⋯</i>Mehr</button>
 </nav>
@@ -126,9 +146,18 @@
   <div class="lgrid" id="l-grid"></div>
 </div>
 
+<!-- Eine LoRA im Detail -->
+<div class="sheet" id="b-sheet" hidden>
+  <div class="sheet-head"><b id="b-title"></b><button class="btn" id="b-x">Fertig</button></div>
+  <div id="b-body"></div>
+</div>
+
+<!-- Mehrere Bilder ausgewählt -->
+<div class="selbar" id="gal-bar" hidden><b id="gal-n"></b><button class="btn" id="gal-done">Fertig</button><button class="btn danger" id="gal-del">Löschen</button></div>
+
 <!-- Bild groß -->
 <div class="view" id="view" hidden>
-  <div class="view-top"><button id="v-x" aria-label="Schließen">✕</button><span id="v-pos"></span><button id="v-info" aria-label="Infos">ⓘ</button></div>
+  <div class="view-top"><button id="v-x" aria-label="Schließen">✕</button><span id="v-pos"></span><span><button id="v-del" aria-label="Löschen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button><button id="v-info" aria-label="Infos">ⓘ</button></span></div>
   <div class="view-img" id="v-box"><img id="v-img" alt=""></div>
   <div class="view-info" id="v-panel" hidden></div>
   <div class="view-act"><button class="btn" id="v-main"></button><button class="btn primary" id="v-use">Einstellungen übernehmen</button></div>
@@ -154,6 +183,7 @@
 </div>
 
 <div id="ac" role="listbox" aria-label="Vorschläge" hidden></div>
+<div class="ask" id="ask" role="alertdialog" aria-labelledby="ask-t" hidden><div><p id="ask-t"></p><div class="row"><button class="btn" id="ask-no">Abbrechen</button><button class="btn danger" id="ask-ok"></button></div></div></div>
 <div id="toasts" role="status"></div>
 <script src="/app.js"></script>
 </body>
