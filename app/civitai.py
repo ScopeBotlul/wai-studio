@@ -151,11 +151,11 @@ def video_bases(model: str = "") -> list[str]:
 
 def search_loras(query: str = "", sort: str = "Most Downloaded", period: str = "AllTime",
                  cursor: str | None = None, limit: int = 24, tag: str = "", username: str = "",
-                 video: str = "") -> dict:
+                 video: str = "", nsfw: bool | None = None) -> dict:
     cfg = load_config()
     # video: "" = Bild-LoRAs (WAI/SDXL); "all"/Modell-ID = Video-LoRAs (Wan 2.2)
     bases = video_bases("" if video == "all" else video) if video else compatible_bases(cfg.get("include_noobai", False))
-    show_nsfw = bool(cfg.get("show_nsfw"))
+    show_nsfw = bool(cfg.get("show_nsfw")) if nsfw is None else nsfw  # das Handy hat einen eigenen Umschalter
     params: list[tuple[str, str]] = [("limit", str(limit)), ("nsfw", "true" if show_nsfw else "false")]
     if sort == "Relevance" and query:
         pass  # ohne sort/period sortiert Civitai nach Treffergüte. Mit Sortierung findet die Suche manche Begriffe

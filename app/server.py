@@ -370,9 +370,9 @@ def civitai_logout():
 
 @app.get("/api/civitai/loras")
 def civitai_loras(query: str = "", sort: str = "Most Downloaded", period: str = "AllTime",
-                  cursor: str | None = None, tag: str = "", username: str = "", video: str = ""):
+                  cursor: str | None = None, tag: str = "", username: str = "", video: str = "", nsfw: bool | None = None):
     try:
-        return civitai.search_loras(query, sort, period, cursor, tag=tag, username=username, video=video)
+        return civitai.search_loras(query, sort, period, cursor, tag=tag, username=username, video=video, nsfw=nsfw)
     except civitai.CivitaiError as e:
         _err(e, 502)
 
@@ -499,18 +499,19 @@ def civitai_installed_ids():
 
 
 @app.get("/api/civitai/model/{model_id}")
-def civitai_model(model_id: int, video: str = ""):
+def civitai_model(model_id: int, video: str = "", nsfw: bool | None = None):
     cfg = load_config()
+    show_nsfw = bool(cfg.get("show_nsfw")) if nsfw is None else nsfw
     try:
         m = civitai.get_model(model_id)
     except civitai.CivitaiError as e:
         _err(e, 502)
     if video:
         n = civitai.normalize_model(m, civitai.video_bases("" if video == "all" else video),
-                                    video_mod.installed_version_ids(), bool(cfg.get("show_nsfw")))
+                                    video_mod.installed_version_ids(), show_nsfw)
     else:
         n = civitai.normalize_model(m, civitai.compatible_bases(cfg.get("include_noobai")),
-                                    civitai.installed_version_ids(), bool(cfg.get("show_nsfw")))
+                                    civitai.installed_version_ids(), show_nsfw)
     if not n:
         raise HTTPException(404, "Keine WAI-kompatible Version vorhanden.")
     return n

@@ -210,6 +210,7 @@ body.blur .n img, body.blur img.n { filter: blur(18px); }
 #b-mk { width: 100%; }
 #b-mk.on { border-color: var(--accent); }
 #b-src { width: 100%; }
+#b-nsfw button { flex: auto; padding: 0 12px; }
 .b-filt { display: grid; grid-template-columns: repeat(auto-fit, minmax(40%, 1fr)); gap: 8px; width: 100%; }
 .b-filt select { width: 100%; }
 #b-grid .th p { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; font-size: 13px; color: var(--muted); }

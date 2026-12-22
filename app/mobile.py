@@ -288,7 +288,7 @@ def state():
     return {"version": app_version(), "model": Path(ENGINE.ckpt_name or cfg.get("checkpoint") or "").stem,
             "samplers": SAMPLERS, "styles": [s.get("name", "") for s in cfg.get("styles") or []],
             "negative": cfg.get("default_negative") or "", "https": _net["https_url"], "can": _allowed(),
-            "theme": cfg.get("theme") if isinstance(cfg.get("theme"), dict) else {},
+            "theme": cfg.get("theme") if isinstance(cfg.get("theme"), dict) else {}, "nsfw": bool(cfg.get("show_nsfw")),
             "jobs": [{"id": j["id"], "status": j["status"], "step": j["step"], "total": j["total"], "message": j["message"],
                       "remote": bool((j.get("params") or {}).get("_remote")),
                       "kind": "LoRA-Vorschau" if (j.get("params") or {}).get("lora_preview")
@@ -489,7 +489,12 @@ def _need(key: str):
 _CATS = {"charakter": "character", "stil": "style", "kleidung": "clothing", "pose": "poses", "sonstiges": "concept", "ort": "background"}
 _SORTS = ("Relevance", "Most Downloaded", "Highest Rated", "Newest")
 _PERIODS = ("AllTime", "Year", "Month", "Week", "Day")
-_models: dict[int, dict] = {}  # zuletzt gezeigte Modelle: die Detailansicht fragt Civitai dann nicht nochmal
+_models: dict[tuple[int, bool], dict] = {}  # zuletzt gezeigte Modelle (Nummer, 18+): die Detailansicht fragt Civitai dann nicht nochmal
+
+
+def _adult(v) -> bool:
+    """Umschalter „Normal / 18+“ am Handy. Ohne Angabe gilt die Einstellung vom PC."""
+    return v if isinstance(v, bool) else bool(load_config().get("show_nsfw"))
 
 
 def _still(img: dict, key: str = "url") -> dict:
@@ -506,19 +511,19 @@ def _plain(text: str) -> str:
     return re.sub(r"\s*\n\s*\n\s*", "\n\n", s).strip()[:4000]
 
 
-def _model(mid) -> dict:
+def _model(mid, adult: bool) -> dict:
     """Modell von Civitai (nur WAI-taugliche Versionen), mit aktuellem „installiert“."""
     from . import civitai, marks
     mid = _num(mid, 0, 2 ** 53, 0, int)
-    m = _models.get(mid)
+    m = _models.get((mid, adult))
     if not m:
         try:
-            m = _srv().civitai_model(mid)
+            m = _srv().civitai_model(mid, nsfw=adult)
         except HTTPException:  # dort gelöscht oder gerade nicht erreichbar: gemerkter Stand
             m = marks.get(mid)
             if not m or m.get("_video"):
                 raise
-            m = _shown(m)
+            m = _shown(m, adult)
     have = civitai.installed_version_ids()
     return {**m, "versions": [{**v, "installed": v["id"] in have} for v in m["versions"]]}
 
@@ -527,9 +532,9 @@ def _stats(m: dict) -> dict:
     return {"id": m["id"], "name": m["name"], "creator": m["creator"], "downs": m["stats"]["downloadCount"], "likes": m["stats"]["thumbsUpCount"]}
 
 
-def _shown(m: dict) -> dict:
-    """Gemerkte LoRA ohne 18+-Bilder, wenn der PC auf „Normal“ steht (gemerkt wurde sie vielleicht unter „18+“)."""
-    if load_config().get("show_nsfw"):
+def _shown(m: dict, adult: bool) -> dict:
+    """Gemerkte LoRA, bei „Normal“ ohne 18+-Bilder (gemerkt wurde sie vielleicht unter „18+“)."""
+    if adult:
         return m
     return {**m, "versions": [{**v, "images": [i for i in v["images"] if (i["nsfwLevel"] or 1) <= 1]} for v in m["versions"]]}
 
@@ -540,23 +545,24 @@ def _card(m: dict, installed: bool, marked: bool) -> dict:
 
 
 @api.get("/api/browser", dependencies=_need("browser"))
-def browser_search(q: str = "", sort: str = "", period: str = "", cat: str = "", creator: str = "", cursor: str = ""):
+def browser_search(q: str = "", sort: str = "", period: str = "", cat: str = "", creator: str = "", cursor: str = "", nsfw: bool | None = None):
     from . import marks
+    adult = _adult(nsfw)
     r = _srv().civitai_loras(q.strip()[:200], sort if sort in _SORTS else _SORTS[0], period if period in _PERIODS else _PERIODS[0],
-                             cursor[:500] or None, _CATS.get(cat, ""), creator[:100])
+                             cursor[:500] or None, _CATS.get(cat, ""), creator[:100], nsfw=adult)
     if not cursor:
         _models.clear()
-    _models.update((m["id"], m) for m in r["items"])
+    _models.update(((m["id"], adult), m) for m in r["items"])
     marked = marks.ids()
     return {"items": [_card(m, any(v["installed"] for v in m["versions"]), m["id"] in marked) for m in r["items"]], "next": r["nextCursor"], "creators": [f["name"] for f in load_config().get("fav_creators") or []]}
 
 
 @api.get("/api/browser/marks", dependencies=_need("browser"))
-def browser_marks():
+def browser_marks(nsfw: bool | None = None):
     """Dieselbe Merkliste wie am PC, ohne Video-LoRAs."""
     from . import civitai, marks
-    have = civitai.installed_version_ids()
-    return {"items": [_card(_shown(m), any(v["id"] in have for v in m["versions"]), True) for m in marks.load() if not m.get("_video")]}
+    have, adult = civitai.installed_version_ids(), _adult(nsfw)
+    return {"items": [_card(_shown(m, adult), any(v["id"] in have for v in m["versions"]), True) for m in marks.load() if not m.get("_video")]}
 
 
 @api.post("/api/browser/mark", dependencies=_need("browser"))
@@ -565,16 +571,16 @@ def browser_mark(body: dict):
     from . import marks
     mid, on = _num(body.get("model"), 0, 2 ** 53, 0, int), body.get("on") is True
     try:
-        marks.add(_model(mid)) if on else marks.remove(mid)
+        marks.add(_model(mid, _adult(body.get("nsfw")))) if on else marks.remove(mid)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"on": on}
 
 
 @api.get("/api/browser/model", dependencies=_need("browser"))
-def browser_model(id: int):
+def browser_model(id: int, nsfw: bool | None = None):
     from . import marks
-    m = _model(id)
+    m = _model(id, _adult(nsfw))
     return {**_stats(m), "marked": m["id"] in marks.ids(), "versions": [
         {"id": v["id"], "name": v["name"], "base": v["baseModel"], "mb": round((v["file"]["sizeKB"] or 0) / 1024), "installed": v["installed"],
          "words": [str(w)[:300] for w in v["trainedWords"][:30]], "desc": _plain(v["description"] or m["description"]),
@@ -585,7 +591,7 @@ def browser_model(id: int):
 def browser_download(body: dict):
     """Das Handy nennt nur Modell und Version. Adresse und Dateiname kommen von Civitai, nie vom Handy."""
     from . import downloads
-    m = _model(body.get("model"))
+    m = _model(body.get("model"), _adult(body.get("nsfw")))
     v = next((v for v in m["versions"] if v["id"] == body.get("version")), None)
     if not v:
         raise HTTPException(404, "Version nicht gefunden.")

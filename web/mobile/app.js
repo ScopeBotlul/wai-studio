@@ -46,7 +46,7 @@ const ask = (text, ok) => new Promise(done => {
 // ============================================================ Gemerkter Stand (nur auf diesem Handy)
 const DEF = { prompt: '', negative: null, quality: true, style: -1, sampler: 'Euler a', steps: 28, cfg: 6, seed: '', w: 832, h: 1216, batch: 1,
   hires: false, hscale: 1.5, hden: 0.4, hsteps: 15, loras: [], results: [], sel: 0, job: null, blur: true,
-  split: true, fields: null, pctheme: true };  // fields: nur bei aufgeteiltem Prompt; prompt ist immer der ganze Text
+  split: true, fields: null, pctheme: true, nsfw: null };  // fields: nur bei aufgeteiltem Prompt; prompt ist immer der ganze Text. nsfw null: wie am PC
 let S = { ...DEF };
 try { S = { ...DEF, ...JSON.parse(localStorage.getItem('wai-m') || '{}') }; } catch { /* Standard */ }
 const save = () => { try { localStorage.setItem('wai-m', JSON.stringify(S)); } catch { /* voll oder gesperrt */ } };
@@ -88,6 +88,7 @@ function perms() {
   $('#nav [data-tab=lora]').hidden = !loras;
   if (!loras && tab === 'lora') show('gen');
   if (can('browser') !== Browser.net) { Browser.net = can('browser'); Browser.source(Browser.net ? 'net' : 'own'); }
+  else if (Browser.adult !== Browser.mode()) Browser.source(Browser.src);
   $('#b-src').hidden = !can('browser');
   $('#gal-sel').hidden = !can('del_images');
   if (!can('del_images') && Gal.sel) Gal.select(false);
@@ -780,6 +781,8 @@ $('#v-use').onclick = async () => {
 // ============================================================ LoRAs: Civitai durchsuchen, herunterladen, löschen
 const Browser = {
   net: true, src: 'net', items: [], next: '', loaded: false, loading: false, req: 0, dls: [], seen: new Set(), m: null, v: null,
+  /* Normal / 18+: eigene Wahl für dieses Gerät, bis dahin die vom PC. null: WAI Studio am PC kennt den Umschalter noch nicht */
+  mode: () => INFO.nsfw == null ? null : S.nsfw ?? INFO.nsfw,
   enter() {
     this.poll();
     if (this.src !== 'net' || !this.loaded) this.load(true);
@@ -788,6 +791,9 @@ const Browser = {
     this.src = v; this.items = []; $('#b-grid').innerHTML = '';
     $$('#b-src button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
     $('#b-filt').hidden = v === 'marks';
+    this.adult = this.mode();
+    $('#b-nsfw').hidden = v === 'own' || this.adult == null;
+    $$('#b-nsfw button').forEach(b => { const on = (b.dataset.v === '1') === this.adult; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     ['#b-sort', '#b-period', '#b-who'].forEach(s => { $(s).hidden = v === 'own'; });
     if (tab === 'lora') this.load(true); else this.loaded = false;
   },
@@ -806,13 +812,13 @@ const Browser = {
       }
       if (this.src === 'marks') {
         if (!this.items.length) end.textContent = 'Lade Merkliste …';
-        const r = await api('/api/browser/marks');
+        const r = await api('/api/browser/marks?nsfw=' + !!this.adult);
         if (req === this.req) { this.items = r.items; this.marked(); }
         return;
       }
       if (reset) { $('#b-grid').innerHTML = ''; end.textContent = 'Suche auf Civitai …'; }
       $('#b-period').disabled = !!q && $('#b-sort').value === 'Relevance';  // Civitai sucht dann immer im ganzen Zeitraum
-      const r = await api('/api/browser?' + new URLSearchParams({ q, sort: $('#b-sort').value, period: $('#b-period').value, cat: $('#b-cat').value, creator: $('#b-who').value, cursor: this.next }));
+      const r = await api('/api/browser?' + new URLSearchParams({ q, sort: $('#b-sort').value, period: $('#b-period').value, cat: $('#b-cat').value, creator: $('#b-who').value, cursor: this.next, nsfw: !!this.adult }));
       if (req !== this.req) return;
       this.loaded = true; this.next = r.next || '';
       this.empty = r.items.length ? 0 : this.empty + 1;
@@ -839,7 +845,7 @@ const Browser = {
   },
   async toggleMark(id) {
     const all = [this.items.find(x => x.id === id), this.m].filter(x => x?.id === id), on = !all[0].marked;
-    try { await api('/api/browser/mark', { model: id, on }); } catch (e) { return fail(e); }
+    try { await api('/api/browser/mark', { model: id, on, nsfw: this.adult }); } catch (e) { return fail(e); }
     all.forEach(x => { x.marked = on; });
     const b = $(`#b-grid button[data-id="${id}"]`);
     if (b) $('.mk', b).outerHTML = this.mk(on);
@@ -864,7 +870,7 @@ const Browser = {
     this.sheet(it.name);
     $('#b-body').innerHTML = '<p class="hint">Lade …</p>';
     try {
-      const [m] = await Promise.all([api('/api/browser/model?id=' + id), Picker.list || Picker.fetch()]);
+      const [m] = await Promise.all([api(`/api/browser/model?id=${id}&nsfw=${!!this.adult}`), Picker.list || Picker.fetch()]);
       if ($('#b-sheet').hidden || $('#b-title').textContent !== it.name) return;
       this.m = m; this.v = m.versions[0];
       this.detail();
@@ -908,7 +914,7 @@ const Browser = {
       box.innerHTML = `<button class="btn primary big" id="b-get">Herunterladen (${v.mb} MB)</button>`;
       $('#b-get').onclick = async e => {
         e.target.disabled = true; e.target.textContent = 'Starte …';
-        try { this.seen.add((await api('/api/browser/download', { model: this.m.id, version: v.id })).id); await this.poll(); } catch (x) { fail(x); this.act(); }
+        try { this.seen.add((await api('/api/browser/download', { model: this.m.id, version: v.id, nsfw: this.adult })).id); await this.poll(); } catch (x) { fail(x); this.act(); }
       };
     }
   },
@@ -956,6 +962,7 @@ const Browser = {
   },
 };
 $$('#b-src button').forEach(b => { b.onclick = () => { if (Browser.src !== b.dataset.v) { scrollTo(0, 0); Browser.source(b.dataset.v); } }; });
+$$('#b-nsfw button').forEach(b => { b.onclick = () => { const on = b.dataset.v === '1'; if (Browser.adult !== on) { S.nsfw = on; save(); scrollTo(0, 0); Browser.source(Browser.src); } }; });
 $('#b-q').oninput = () => { clearTimeout(Browser.t); if (Browser.src === 'own') Browser.t = setTimeout(() => Picker.list && Browser.own(), 150); else if (Browser.src === 'marks') Browser.marked(); else if (!$('#b-q').value) Browser.load(true); };
 $('#b-q').onkeydown = e => { if (e.key === 'Enter') { e.target.blur(); if (Browser.src === 'net' && Browser.lastQ !== e.target.value.trim()) Browser.load(true); } };
 $('#b-q').onchange = e => { if (Browser.src === 'net' && Browser.lastQ !== e.target.value.trim()) Browser.load(true); };
