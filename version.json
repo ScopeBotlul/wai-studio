@@ -1,9 +1,7 @@
 {
-  "version": "1.5.98",
+  "version": "1.5.99",
   "name": "WAI Studio",
   "changes": [
-    "WAI Studio auf dem Handy: generieren, Fortschritt verfolgen, LoRAs wählen und die Galerie ansehen – als Web-App für iPhone und Android, mit Tailscale auch von unterwegs",
-    "Einschalten unter Einstellungen → Handy: Passwort festlegen, QR-Code scannen, „Zum Home-Bildschirm“ (Standard: aus)",
-    "Eigener, abgetrennter Zugang mit Passwort: Löschen, Einstellungen und gespeicherte Zugänge sind vom Handy aus nicht erreichbar"
+    "Handy: Beim ersten Öffnen im Browser zeigt die Seite Schritt für Schritt, wie man sie als App auf den Home-Bildschirm legt (iPhone, iPad, Android) – später auch unter „Mehr“"
   ]
 }

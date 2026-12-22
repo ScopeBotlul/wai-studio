@@ -440,4 +440,20 @@ function show(t) {
 }
 $$('#nav button').forEach(b => { b.onclick = () => show(b.dataset.tab); });
 
+// ============================================================ Als App hinzufügen
+/* Weder iOS noch Android (ohne HTTPS) lassen eine Seite das Symbol selbst anlegen – daher eine Anleitung, passend zum
+   Gerät. Beim ersten Besuch von allein: noch vor der Anmeldung, denn die fertige App hat eine eigene. */
+{
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const isApp = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const phone = ios || /Android/.test(ua), box = $('#inst');
+  $$('ol', box).forEach(o => { o.hidden = o.dataset.os !== (ios ? 'ios' : 'android'); });
+  $('#inst-where').textContent = /CriOS/.test(ua) ? 'In Chrome oben rechts in der Adresszeile.' : /iPad|Macintosh/.test(ua) ? 'In Safari oben rechts.'
+    : 'In Safari unten in der Leiste. Kein Teilen-Symbol zu sehen? Dann zuerst auf ••• tippen.';
+  $('#inst-row').hidden = isApp || !phone;
+  $('#inst-open').onclick = () => { box.hidden = false; box.scrollTop = 0; };
+  $('#inst-x').onclick = () => { box.hidden = true; try { localStorage.setItem('wai-m-inst', '1'); } catch { /* egal */ } };
+  box.hidden = isApp || !phone || localStorage.getItem('wai-m-inst') === '1';
+}
+
 boot();

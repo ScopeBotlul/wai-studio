@@ -3685,7 +3685,7 @@ const SET = {
         ${m.ts_url ? code('ts', m.ts_url, 'Überall (mit Tailscale)') : ''}${m.lan_url ? code('lan', m.lan_url, 'Nur zu Hause im WLAN') : ''}
         ${m.ts_url || m.lan_url ? `<ol class="mob-steps">${m.ts_url ? '<li>Am Handy die App „Tailscale“ öffnen und verbinden.</li>' : ''}
           <li>Mit der Kamera den QR-Code scannen und die Seite öffnen.</li>
-          <li>iPhone: in Safari auf Teilen und dann „Zum Home-Bildschirm“ tippen. Android: im Chrome-Menü „Zum Startbildschirm hinzufügen“.</li>
+          <li>Die Seite zeigt dir dort, wie du sie als App hinzufügst (iPhone: Teilen, dann „Zum Home-Bildschirm“).</li>
           <li>WAI Studio über das neue Symbol öffnen und mit dem Passwort anmelden.</li></ol>` : ''}`;
     };
     const send = async (path, body) => {

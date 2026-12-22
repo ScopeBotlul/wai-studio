@@ -90,6 +90,7 @@
     <h2>Dieses Gerät</h2>
     <div class="card">
       <label class="line"><span>18+-Bilder unscharf<small>In der Galerie. Antippen öffnet sie trotzdem.</small></span><input type="checkbox" class="tgl" id="blur"></label>
+      <div class="line" id="inst-row" hidden><span>Als App<small>Eigenes Symbol auf dem Home-Bildschirm.</small></span><button class="btn small" id="inst-open">Hinzufügen</button></div>
       <div class="line"><span>Zugang</span><button class="btn small" id="logout">Abmelden</button></div>
     </div>
     <p class="hint center" id="about"></p>
@@ -116,6 +117,24 @@
   <div class="view-img" id="v-box"><img id="v-img" alt=""></div>
   <div class="view-info" id="v-panel" hidden></div>
   <div class="view-act"><button class="btn" id="v-main"></button><button class="btn primary" id="v-use">Einstellungen übernehmen</button></div>
+</div>
+
+<!-- Als App hinzufügen (nur im Browser, nicht in der fertigen App) -->
+<div class="inst" id="inst" hidden>
+  <img src="/icon.png" alt="">
+  <h1>Als App hinzufügen</h1>
+  <p>Dann öffnest du WAI Studio über ein eigenes Symbol, im Vollbild und ohne Browserleiste.</p>
+  <ol data-os="ios">
+    <li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M7 10H5.5A1.5 1.5 0 0 0 4 11.5v8A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5H17"/></svg></i><span><b>Teilen</b> antippen<small id="inst-where"></small></span></li>
+    <li><i><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg></i><span><b>Zum Home-Bildschirm</b> wählen<small>Etwas nach unten scrollen, falls es nicht gleich zu sehen ist.</small></span></li>
+    <li><i>✓</i><span><b>Hinzufügen</b> antippen<small>Falls „Als Web-App öffnen“ angezeigt wird: eingeschaltet lassen.</small></span></li>
+  </ol>
+  <ol data-os="android">
+    <li><i>⋮</i><span><b>Menü</b> des Browsers öffnen<small>Bei Chrome oben rechts.</small></span></li>
+    <li><i><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg></i><span><b>Zum Startbildschirm hinzufügen</b> wählen und bestätigen</span></li>
+  </ol>
+  <p>Danach WAI Studio über das neue Symbol öffnen und dort anmelden.</p>
+  <button class="btn big" id="inst-x">Im Browser weitermachen</button>
 </div>
 
 <div id="toasts" role="status"></div>
