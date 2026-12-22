@@ -1,7 +1,7 @@
 {
-  "version": "1.8.1",
+  "version": "1.8.2",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser: beliebig viele Vorschaubilder einzeln einreihen (bisher war nach wenigen Schluss). Sie werden nacheinander erzeugt, mit Fortschritt und Stopp"
+    "LoRA-Browser: für mehrere ausgewählte LoRAs auf einmal Favorit setzen oder entfernen (Knopf in der Auswahl-Leiste und im Rechtsklick-Menü)"
   ]
 }

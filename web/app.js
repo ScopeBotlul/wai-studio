@@ -785,14 +785,18 @@ function loraMatches(l, q) {
    top: Einträge ganz oben (z. B. Einfügen), afterEdit: nach „Aktivierung bearbeiten“, onDeleted: nach dem Löschen. */
 /* LoRA-Favoriten: Stern auf der Karte, im Rechtsklick-Menü; Favoriten stehen in allen Listen vorne. */
 const favStar = l => l.external || l.foreign ? '' : `<button class="lfav${l.fav ? ' on' : ''}" data-fav title="${l.fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${l.fav ? '★' : '☆'}</button>`;
-async function loraFav(l, on, card = null) {
-  try { await post('/api/loras/fav', { name: l.name, on }); } catch (e) { return toast(e.message, 'err'); }
+async function loraFavSet(l, on, card = null) {  // speichern und auf allen Karten zeigen; ein Fehler geht an den Aufrufer
+  await post('/api/loras/fav', { name: l.name, on });
   l.fav = on;
-  const m = LORAS.data?.find(x => x.name === l.name); if (m) m.fav = on;  // gemerkte Liste gleich mitziehen
+  [LORAS.data, BR.lpool].forEach(a => { const m = a?.find(x => x.name === l.name); if (m) m.fav = on; });  // gemerkte Listen gleich mitziehen
   $$(`.lcard[data-n="${CSS.escape(l.name)}"]`).concat(card ? [card] : []).forEach(c => {
     c.classList.toggle('fav', on);
     const b = $('[data-fav]', c); if (b) { b.classList.toggle('on', on); b.textContent = on ? '★' : '☆'; b.title = on ? 'Favorit entfernen' : 'Als Favorit markieren'; }
   });
+}
+async function loraFav(l, on, card = null) {
+  try { await loraFavSet(l, on, card); } catch (e) { return toast(e.message, 'err'); }
+  BR.selPaint();
   toast(on ? `„${l.title}“ ist jetzt Favorit` : `„${l.title}“ ist kein Favorit mehr`, 'ok');
 }
 function bindFav(c, l) {
@@ -2006,9 +2010,9 @@ const BR = {
       az: (a, b) => name(a).localeCompare(name(b), 'de'), za: (a, b) => name(b).localeCompare(name(a), 'de') }[v] || (() => 0);
     return [...items].sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || by(a, b));  // Favoriten immer zuerst
   },
-  /* Mehrfachauswahl unter „Installiert“ (zum Löschen). Eingebundene LoRAs (fremde Ordner) sind nicht wählbar. */
+  /* Mehrfachauswahl unter „Installiert“ (Favorit setzen/entfernen, Löschen). Eingebundene LoRAs (fremde Ordner) sind nicht wählbar. */
   favOnly: localStorage.getItem('wai-br-fav') === '1',
-  lsel: new Set(), lselOn: false, lselLast: null,
+  lsel: new Set(), lselOn: false, lselLast: null, lpool: [], favBusy: false,
   selMode(on) {
     this.lselOn = on;
     if (!on) { this.lsel.clear(); this.lselLast = null; }
@@ -2021,9 +2025,32 @@ const BR = {
     $$('#br-grid .lcard[data-n]').forEach(c => c.classList.toggle('sel', this.lsel.has(c.dataset.n)));
     $('#br-seln').textContent = `${this.lsel.size} ausgewählt`;
     $('#br-sel-del').disabled = !this.lsel.size;
+    const { pick, on } = this.favPick(), f = $('#br-sel-fav');
+    f.disabled = !pick.length || this.favBusy;
+    f.textContent = on ? '★ Favorit setzen' : '☆ Favorit entfernen';
+  },
+  /* Ausgewählte, die Favorit sein können. on: setzen (mindestens eine ist noch keiner) oder bei allen entfernen */
+  favPick() {
+    const pick = this.lpool.filter(l => this.lsel.has(l.name) && !l.external && !l.foreign);
+    return { pick, on: !pick.length || pick.some(l => !l.fav) };
+  },
+  async selFav() {
+    const { pick, on } = this.favPick(), todo = pick.filter(l => !!l.fav !== on);
+    if (!todo.length || this.favBusy) return;
+    this.favBusy = true; this.selPaint();
+    let ok = 0; const bad = [];
+    for (const l of todo) {
+      try { await loraFavSet(l, on); ok++; } catch (er) { bad.push(`${l.title}: ${er.message}`); }
+    }
+    this.favBusy = false;
+    toast((on ? `${ok} LoRA${ok === 1 ? '' : 's'} als Favorit markiert` : `Favorit bei ${ok} LoRA${ok === 1 ? '' : 's'} entfernt`)
+      + (bad.length ? ` · ${bad.length} fehlgeschlagen` : ''), bad.length ? 'err' : 'ok');
+    if (bad.length) console.warn(bad.join('\n'));
+    this.selPaint();
+    if (this.src === 'local' && !this.video) this.local();  // Favoriten stehen vorne
   },
   selClick(c, l, e) {
-    if (l.external) return toast('LoRAs aus eingebundenen Ordnern werden hier nicht gelöscht.', 'err');
+    if (l.external) return toast('LoRAs aus eingebundenen Ordnern lassen sich hier nicht auswählen.', 'err');
     const cards = $$('#br-grid .lcard[data-n]').filter(x => !x.classList.contains('ext'));
     const i = cards.indexOf(c), j = cards.findIndex(x => x.dataset.n === this.lselLast);
     if (e.shiftKey && j >= 0) cards.slice(Math.min(i, j), Math.max(i, j) + 1).forEach(x => this.lsel.add(x.dataset.n));
@@ -2084,7 +2111,7 @@ const BR = {
         + ' <button class="btn small" id="br-upd-check" title="Auf Civitai nach neueren Versionen suchen">⬆ Nach Updates suchen</button>'
         + ' <button class="btn small" id="br-file" title="LoRA-Datei (.safetensors) vom PC installieren – oder die Datei einfach ins Fenster ziehen">📂 Datei importieren</button>'
         + ' <button class="btn small" id="br-scan" title="Alle Laufwerke nach LoRAs durchsuchen, die mit WAI/NoobAI funktionieren – z. B. aus ComfyUI, Forge, Downloads">💻 PC durchsuchen</button>'
-        + ' <button class="btn small" id="br-select" title="Mehrere LoRAs auswählen, z. B. zum Löschen (auch Strg/Shift+Klick auf eine Karte)">☑ Auswählen</button>'
+        + ' <button class="btn small" id="br-select" title="Mehrere LoRAs auswählen: als Favorit markieren oder löschen (auch Strg/Shift+Klick auf eine Karte)">☑ Auswählen</button>'
         + (unfitDel.length ? ` <button class="btn small danger" id="br-unfit" title="LoRAs, die nicht zu WAI passen: für Pony oder reines SDXL trainiert, andere Bauart (SD 1.5, Flux …) oder defekt – zeigen und zum Löschen auswählen">🧹 ${unfitDel.length} unpassende</button>` : '');
       $('#br-scan').onclick = () => SCAN.open();
       $('#br-select').onclick = () => this.selMode(!this.lselOn);
@@ -2098,6 +2125,8 @@ const BR = {
       $('#br-sel-none').onclick = () => { this.lsel.clear(); this.selPaint(); };
       $('#br-sel-x').onclick = () => this.selMode(false);
       $('#br-sel-del').onclick = () => this.selDelete(pool);
+      this.lpool = pool;
+      $('#br-sel-fav').onclick = () => this.selFav();
       const known = new Set(pool.filter(l => !l.external).map(l => l.name));
       [...this.lsel].forEach(n => { if (!known.has(n)) this.lsel.delete(n); });  // gelöschte / verschwundene LoRAs
       $('#br-file').onclick = () => ModelDrop.pick();
@@ -2160,7 +2189,9 @@ const BR = {
           if (e.target.closest('select, input')) return;
           e.preventDefault();
           if (this.lsel.size > 1 && this.lsel.has(l.name)) {  // Rechtsklick in eine Auswahl → Menü für alle
+            const { pick, on } = this.favPick(), n = pick.length;
             return CtxMenu.open(e.clientX, e.clientY, [
+              n && { label: on ? `★ ${n} LoRA${n > 1 ? 's' : ''} als Favorit markieren` : `☆ ${n} LoRA${n > 1 ? 's' : ''}: Favorit entfernen`, off: this.favBusy, act: () => this.selFav() },
               { label: `🗑 ${this.lsel.size} LoRAs löschen`, danger: true, act: () => this.selDelete(pool) },
               { label: 'Auswahl aufheben', act: () => this.selMode(false) }]);
           }
