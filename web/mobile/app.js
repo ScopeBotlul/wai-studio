@@ -125,7 +125,7 @@ function removeTags(tags) {
 const img = (src, cls) => src ? `<img class="${cls}" src="${esc(src)}" loading="lazy" alt="">` : `<div class="${cls} ph"></div>`;
 function drawLoras() {
   $('#loras').innerHTML = S.loras.map((l, i) => `<div class="lora" data-i="${i}">${img(l.preview, '')}
-    <div class="nm">${esc(l.title)}</div>
+    <div class="nm">${l.fav ? '<i class="star" role="img" aria-label="Favorit">★</i> ' : ''}${esc(l.title)}</div>
     <div class="w"><input type="range" min="0" max="1.5" step="0.05" value="${l.weight}" aria-label="Gewicht"><span>${l.weight.toFixed(2)}</span></div>
     <button class="x" aria-label="LoRA entfernen">✕</button></div>`).join('');
   $$('.lora').forEach(el => {
@@ -143,7 +143,7 @@ function dropLora(name) {
 }
 async function addLora(l) {
   if (S.loras.length >= 10) return toast('Höchstens 10 LoRAs auf einmal.', true);
-  const e = { name: l.name, title: l.title, preview: l.preview, weight: 0.8, inserted: [] };
+  const e = { name: l.name, title: l.title, preview: l.preview, fav: l.fav, weight: 0.8, inserted: [] };
   S.loras.push(e); drawLoras(); save();
   try {
     const a = await api('/api/loras/activation?name=' + encodeURIComponent(l.name));
@@ -161,6 +161,8 @@ const Picker = {
     if (!this.list) $('#l-grid').innerHTML = '<p class="hint">Lade LoRAs …</p>';
     else this.draw();
     try { this.list = await api('/api/loras'); } catch (e) { fail(e); if (!this.list) this.close(); return; }
+    S.loras.forEach(l => { l.fav = !!this.list.find(x => x.name === l.name)?.fav; });  // am PC inzwischen geändert?
+    drawLoras(); save();
     if (!$('#sheet').hidden) this.draw();
   },
   close() { $('#sheet').hidden = true; document.body.style.overflow = ''; },
@@ -168,7 +170,7 @@ const Picker = {
     const terms = norm($('#l-q').value).split(/\s+/).filter(Boolean), on = new Set(S.loras.map(l => l.name));
     const hits = this.list.filter(l => (!this.fav || l.fav) && terms.every(t => norm(`${l.title} ${l.name} ${l.words}`).includes(t)))
       .sort((a, b) => b.fav - a.fav || b.added - a.added);
-    $('#l-grid').innerHTML = hits.length ? hits.map(l => `<button data-n="${esc(l.name)}" class="${on.has(l.name) ? 'on' : ''}">${img(l.preview, 'im')}<span>${l.fav ? '★ ' : ''}${esc(l.title)}</span></button>`).join('')
+    $('#l-grid').innerHTML = hits.length ? hits.map(l => `<button data-n="${esc(l.name)}" class="${l.fav ? 'f ' : ''}${on.has(l.name) ? 'on' : ''}"><div class="th">${img(l.preview, 'im')}${l.fav ? '<i class="star" role="img" aria-label="Favorit">★</i>' : ''}</div><span>${esc(l.title)}</span></button>`).join('')
       : '<p class="hint">Keine passende LoRA gefunden.</p>';
   },
 };
@@ -426,7 +428,7 @@ $('#v-use').onclick = async () => {
     S.loras = r.loras.flatMap(l => {
       const m = all.find(x => x.name === l.name);
       if (!m) { missing.push(l.name); return []; }
-      return [{ name: m.name, title: m.title, preview: m.preview, weight: +l.weight || 0, inserted: l.inserted || [] }];
+      return [{ name: m.name, title: m.title, preview: m.preview, fav: m.fav, weight: +l.weight || 0, inserted: l.inserted || [] }];
     });
     save(); fill(); View.close(); show('gen');
     toast(missing.length ? 'Übernommen, nicht installiert: ' + missing.join(', ') : 'Einstellungen übernommen', !!missing.length);

@@ -1,7 +1,7 @@
 {
-  "version": "1.6.1",
+  "version": "1.6.2",
   "name": "WAI Studio",
   "changes": [
-    "Handy: Hires-Fix hat jetzt ein eigenes Aufklappmenü wie „Weitere Einstellungen“; zugeklappt steht dort, ob er an ist"
+    "Handy: Favorisierte LoRAs haben jetzt wie am PC einen gelben Stern auf dem Bild, auch in der Liste unter dem Prompt"
   ]
 }
