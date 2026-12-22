@@ -1,9 +1,8 @@
 {
-  "version": "1.6.4",
+  "version": "1.6.5",
   "name": "WAI Studio",
   "changes": [
-    "Handy: LoRA-Browser. Auf Civitai suchen, ansehen und LoRAs auf den PC herunterladen, dazu alle installierten LoRAs",
-    "Handy: LoRAs und Bilder löschen, auch mehrere Bilder auf einmal. Gelöschtes kommt in den Papierkorb des PCs",
-    "Alle drei einzeln ein- und ausschaltbar unter Einstellungen → Handy → „Was das Handy darf“ (anfangs aus)"
+    "Merkliste (🔖) auch am Handy: PC und Handy zeigen jetzt dieselbe Liste. Bisher Gemerktes wird automatisch übernommen",
+    "Handy-Einstellungen am PC: Anklicken vergrößert den QR-Code"
   ]
 }

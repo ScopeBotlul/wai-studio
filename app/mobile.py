@@ -497,9 +497,17 @@ def _plain(text: str) -> str:
 
 def _model(mid) -> dict:
     """Modell von Civitai (nur WAI-taugliche Versionen), mit aktuellem „installiert“."""
-    from . import civitai
+    from . import civitai, marks
     mid = _num(mid, 0, 2 ** 53, 0, int)
-    m = _models.get(mid) or _srv().civitai_model(mid)
+    m = _models.get(mid)
+    if not m:
+        try:
+            m = _srv().civitai_model(mid)
+        except HTTPException:  # dort gelöscht oder gerade nicht erreichbar: gemerkter Stand
+            m = marks.get(mid)
+            if not m or m.get("_video"):
+                raise
+            m = _shown(m)
     have = civitai.installed_version_ids()
     return {**m, "versions": [{**v, "installed": v["id"] in have} for v in m["versions"]]}
 
@@ -508,25 +516,55 @@ def _stats(m: dict) -> dict:
     return {"id": m["id"], "name": m["name"], "creator": m["creator"], "downs": m["stats"]["downloadCount"], "likes": m["stats"]["thumbsUpCount"]}
 
 
+def _shown(m: dict) -> dict:
+    """Gemerkte LoRA ohne 18+-Bilder, wenn der PC auf „Normal“ steht (gemerkt wurde sie vielleicht unter „18+“)."""
+    if load_config().get("show_nsfw"):
+        return m
+    return {**m, "versions": [{**v, "images": [i for i in v["images"] if (i["nsfwLevel"] or 1) <= 1]} for v in m["versions"]]}
+
+
+def _card(m: dict, installed: bool, marked: bool) -> dict:
+    img = next((i for v in m["versions"] for i in v["images"]), None)
+    return {**_stats(m), "installed": installed, "marked": marked, "img": _still(img) if img else None}
+
+
 @api.get("/api/browser", dependencies=_need("browser"))
 def browser_search(q: str = "", sort: str = "", period: str = "", cat: str = "", creator: str = "", cursor: str = ""):
+    from . import marks
     r = _srv().civitai_loras(q.strip()[:200], sort if sort in _SORTS else _SORTS[0], period if period in _PERIODS else _PERIODS[0],
                              cursor[:500] or None, _CATS.get(cat, ""), creator[:100])
     if not cursor:
         _models.clear()
     _models.update((m["id"], m) for m in r["items"])
-    out = []
-    for m in r["items"]:
-        img = next((i for v in m["versions"] for i in v["images"]), None)
-        out.append({**_stats(m), "base": m["versions"][0]["baseModel"], "installed": any(v["installed"] for v in m["versions"]),
-                    "img": _still(img) if img else None})
-    return {"items": out, "next": r["nextCursor"], "creators": [f["name"] for f in load_config().get("fav_creators") or []]}
+    marked = marks.ids()
+    return {"items": [_card(m, any(v["installed"] for v in m["versions"]), m["id"] in marked) for m in r["items"]], "next": r["nextCursor"], "creators": [f["name"] for f in load_config().get("fav_creators") or []]}
+
+
+@api.get("/api/browser/marks", dependencies=_need("browser"))
+def browser_marks():
+    """Dieselbe Merkliste wie am PC, ohne Video-LoRAs."""
+    from . import civitai, marks
+    have = civitai.installed_version_ids()
+    return {"items": [_card(_shown(m), any(v["id"] in have for v in m["versions"]), True) for m in marks.load() if not m.get("_video")]}
+
+
+@api.post("/api/browser/mark", dependencies=_need("browser"))
+def browser_mark(body: dict):
+    """Merken oder entfernen. Das Handy nennt nur die Nummer, die Daten kommen von Civitai."""
+    from . import marks
+    mid, on = _num(body.get("model"), 0, 2 ** 53, 0, int), body.get("on") is True
+    try:
+        marks.add(_model(mid)) if on else marks.remove(mid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"on": on}
 
 
 @api.get("/api/browser/model", dependencies=_need("browser"))
 def browser_model(id: int):
+    from . import marks
     m = _model(id)
-    return {**_stats(m), "versions": [
+    return {**_stats(m), "marked": m["id"] in marks.ids(), "versions": [
         {"id": v["id"], "name": v["name"], "base": v["baseModel"], "mb": round((v["file"]["sizeKB"] or 0) / 1024), "installed": v["installed"],
          "words": [str(w)[:300] for w in v["trainedWords"][:30]], "desc": _plain(v["description"] or m["description"]),
          "imgs": [_still(i, "full") for i in v["images"][:12]]} for v in m["versions"]]}

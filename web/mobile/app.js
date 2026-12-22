@@ -664,11 +664,12 @@ const Browser = {
   net: true, src: 'net', items: [], next: '', loaded: false, loading: false, req: 0, dls: [], seen: new Set(), m: null, v: null,
   enter() {
     this.poll();
-    if (this.src === 'own' || !this.loaded) this.load(true);
+    if (this.src !== 'net' || !this.loaded) this.load(true);
   },
   source(v) {
-    this.src = v;
+    this.src = v; this.items = []; $('#b-grid').innerHTML = '';
     $$('#b-src button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+    $('#b-filt').hidden = v === 'marks';
     ['#b-sort', '#b-period', '#b-who'].forEach(s => { $(s).hidden = v === 'own'; });
     if (tab === 'lora') this.load(true); else this.loaded = false;
   },
@@ -676,13 +677,19 @@ const Browser = {
     if (this.loading && !reset) return;
     const req = ++this.req, end = $('#b-end'), q = $('#b-q').value.trim();
     this.loading = true;
-    if (reset) { this.items = []; this.next = ''; this.empty = 0; this.lastQ = q; }
+    if (reset) { if (this.src !== 'marks') this.items = []; this.next = ''; this.empty = 0; this.lastQ = q; }
     try {
       if (this.src === 'own') {
         end.textContent = '';
         if (Picker.list) this.own(); else { $('#b-grid').innerHTML = ''; end.textContent = 'Lade LoRAs …'; }
         await Picker.fetch();
         if (req === this.req) this.own();
+        return;
+      }
+      if (this.src === 'marks') {
+        if (!this.items.length) end.textContent = 'Lade Merkliste …';
+        const r = await api('/api/browser/marks');
+        if (req === this.req) { this.items = r.items; this.marked(); }
         return;
       }
       if (reset) { $('#b-grid').innerHTML = ''; end.textContent = 'Suche auf Civitai …'; }
@@ -706,7 +713,25 @@ const Browser = {
     $('#b-grid').innerHTML = Picker.cards($('#b-q').value, l => !cat || (l.kind || 'sonstiges') === cat);
     $('#b-end').textContent = `${$$('#b-grid button').length} LoRAs`;
   },
-  card: m => `<button data-id="${m.id}" class="${m.img?.n ? 'n' : ''}"><div class="th">${img(m.img?.url, 'im')}${m.img ? '' : '<p>Kein Bild</p>'}${m.installed ? '<em>✓ installiert</em>' : ''}</div><span>${esc(m.name)}</span><small>⬇&nbsp;${count(m.downs)} 👍&nbsp;${count(m.likes)}</small></button>`,
+  /* Merkliste, dieselbe wie am PC. Die Suche filtert hier nur. */
+  marked() {
+    const t = norm($('#b-q').value).split(/\s+/).filter(Boolean), hits = this.items.filter(m => t.every(x => norm(`${m.name} ${m.creator}`).includes(x)));
+    $('#b-grid').innerHTML = hits.map(m => this.card(m)).join('');
+    $('#b-end').textContent = hits.length ? `${hits.length} gemerkt` : this.items.length ? 'Nichts gefunden.' : 'Noch nichts gemerkt. Unter „Civitai“ auf einer LoRA 🔖 antippen.';
+  },
+  async toggleMark(id) {
+    const all = [this.items.find(x => x.id === id), this.m].filter(x => x?.id === id), on = !all[0].marked;
+    try { await api('/api/browser/mark', { model: id, on }); } catch (e) { return fail(e); }
+    all.forEach(x => { x.marked = on; });
+    const b = $(`#b-grid button[data-id="${id}"]`);
+    if (b) $('.mk', b).outerHTML = this.mk(on);
+    if (this.m?.id === id) this.markBtn();
+    toast(on ? `🔖 „${all[0].name}“ gemerkt` : `„${all[0].name}“ aus der Merkliste entfernt`);
+    if (this.src === 'marks') this.load(true);
+  },
+  mk: on => `<i class="star mk${on ? ' on' : ''}" role="button" aria-label="Merken" aria-pressed="${!!on}">🔖</i>`,
+  markBtn() { const b = $('#b-mk'); b.textContent = this.m.marked ? '🔖 Gemerkt' : '🔖 Merken'; b.classList.toggle('on', this.m.marked); b.setAttribute('aria-pressed', !!this.m.marked); },
+  card: m => `<button data-id="${m.id}" class="${m.img?.n ? 'n' : ''}"><div class="th">${img(m.img?.url, 'im')}${m.img ? '' : '<p>Kein Bild</p>'}${m.installed ? '<em>✓ installiert</em>' : ''}${Browser.mk(m.marked)}</div><span>${esc(m.name)}</span><small>⬇&nbsp;${count(m.downs)} 👍&nbsp;${count(m.likes)}</small></button>`,
   /* Lieblings-Ersteller vom PC zur Auswahl; dazu der, dessen LoRAs gerade gezeigt werden */
   creators(list) {
     const s = $('#b-who'), v = s.value;
@@ -733,10 +758,12 @@ const Browser = {
       <p class="hint">von <button class="lnk" id="b-cr">${esc(m.creator || '?')}</button> · ⬇ ${count(m.downs)} · 👍 ${count(m.likes)}<br>${esc(v.base)} · ${v.mb} MB</p>
       ${m.versions.length > 1 ? `<select id="b-ver" aria-label="Version">${m.versions.map((x, i) => `<option value="${i}" ${x === v ? 'selected' : ''}>${esc(x.name)}${x.installed ? ' ✓' : ''}</option>`).join('')}</select>` : ''}
       <div id="b-act"></div>
+      <button class="btn big" id="b-mk"></button>
       ${v.words.length ? `<div class="card"><b>Trigger-Wörter</b><p>${v.words.map(esc).join('<br>')}</p></div>` : ''}
       ${v.desc ? `<details class="card"><summary>Beschreibung</summary><p>${esc(v.desc)}</p></details>` : ''}`;
     if ($('#b-ver')) $('#b-ver').onchange = e => { this.v = m.versions[+e.target.value]; this.detail(); };
-    $('#b-cr').onclick = () => { if (!m.creator) return; this.close(); const s = $('#b-who'); s.append(new Option(m.creator, m.creator)); s.value = m.creator; $('#b-q').value = ''; scrollTo(0, 0); this.load(true); };
+    $('#b-mk').onclick = () => this.toggleMark(m.id); this.markBtn();
+    $('#b-cr').onclick = () => { if (!m.creator) return; this.close(); const s = $('#b-who'); s.append(new Option(m.creator, m.creator)); s.value = m.creator; $('#b-q').value = ''; scrollTo(0, 0); if (this.src === 'net') this.load(true); else this.source('net'); };
     $$('.b-imgs .n').forEach(i => { i.onclick = () => i.classList.remove('n'); });
     this.act();
   },
@@ -811,7 +838,7 @@ const Browser = {
   },
 };
 $$('#b-src button').forEach(b => { b.onclick = () => { if (Browser.src !== b.dataset.v) { scrollTo(0, 0); Browser.source(b.dataset.v); } }; });
-$('#b-q').oninput = () => { clearTimeout(Browser.t); if (Browser.src === 'own') Browser.t = setTimeout(() => Picker.list && Browser.own(), 150); else if (!$('#b-q').value) Browser.load(true); };
+$('#b-q').oninput = () => { clearTimeout(Browser.t); if (Browser.src === 'own') Browser.t = setTimeout(() => Picker.list && Browser.own(), 150); else if (Browser.src === 'marks') Browser.marked(); else if (!$('#b-q').value) Browser.load(true); };
 $('#b-q').onkeydown = e => { if (e.key === 'Enter') { e.target.blur(); if (Browser.src === 'net' && Browser.lastQ !== e.target.value.trim()) Browser.load(true); } };
 $('#b-q').onchange = e => { if (Browser.src === 'net' && Browser.lastQ !== e.target.value.trim()) Browser.load(true); };
 $('#b-cat').onchange = () => { if (Browser.src === 'own') Browser.own(); else Browser.load(true); };
@@ -820,7 +847,7 @@ $('#b-x').onclick = () => Browser.close();
 $('#b-grid').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (e.target.closest('.star')) return favLora(b.dataset.n);
+  if (e.target.closest('.star')) return b.dataset.id ? Browser.toggleMark(+b.dataset.id) : favLora(b.dataset.n);
   if (b.dataset.id) Browser.open(+b.dataset.id); else Browser.local(Picker.list.find(l => l.name === b.dataset.n));
 };
 document.addEventListener('click', async e => {

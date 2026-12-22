@@ -25,7 +25,7 @@ from urllib.parse import quote
 from . import (characters, civitai, downloads, gallery, lora_info, lora_scan, models, selfupdate, tags, trainer,
                translate, updates)
 from . import pyswitch
-from . import mobile, notify
+from . import marks, mobile, notify
 from . import video as video_mod
 from . import config as config_mod
 from .config import (CHECKPOINT_DIR, COMIC_DIR, LORA_DIR, OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, WEB_DIR, app_version,
@@ -457,6 +457,36 @@ def creator_fav_set(body: dict):
         favs.sort(key=lambda f: f["name"].lower())
         cfg["fav_creators"] = favs
     return config_mod.update(change)["fav_creators"]
+
+
+@app.get("/api/marks")
+def marks_list():
+    """Merkliste im LoRA-Browser, zuletzt Gemerktes zuerst."""
+    return marks.load()
+
+
+@app.get("/api/marks/ids")
+def marks_ids():
+    return sorted(marks.ids())
+
+
+@app.post("/api/marks")
+def marks_set(body: dict):
+    """Merken: {on: true, model, video}, entfernen: {on: false, id}"""
+    try:
+        if body.get("on") is True:
+            marks.add(body.get("model"), body.get("video") is True)
+        else:
+            marks.remove(body.get("id"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/marks/import")
+def marks_import(body: dict):
+    marks.merge(body.get("items"))
+    return {"ok": True}
 
 
 @app.get("/api/civitai/installed_ids")

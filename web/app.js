@@ -217,7 +217,7 @@ function showTab(name) {
   if (prev !== name) mainRestore(TAB_POS[name] || { top: 0 });
   if (name === 'gallery' && !GAL.loaded) GAL.load(true);
   if (name === 'updates') UPD.refresh();
-  if (name === 'browser' && !BR.loaded) BR.search(true);
+  if (name === 'browser') { if (BR.loaded) BR.syncMarks(); else BR.search(true); }
   if (name === 'booru' && window.BB) BB.ensure();
   if (name === 'comic') window.Comic && Comic.render();
 }
@@ -1608,21 +1608,44 @@ const BR = {
   src: ['online', 'local', 'marks'].includes(localStorage.getItem('wai-br-src')) ? localStorage.getItem('wai-br-src') : 'online',
   cursor: null, loaded: false, busy: false, items: [],
   creator: '', favs: [],
-  // ---------- Merkliste (gemerkte LoRAs, noch nicht unbedingt installiert) und Suchverlauf – im Browser gespeichert
-  marksAll() { try { return JSON.parse(localStorage.getItem('wai-br-marks') || '[]'); } catch { return []; } },
-  isMarked(id) { return this.marksAll().some(x => x.id === id); },
-  toggleMark(m) {
-    let list = this.marksAll();
-    const on = !list.some(x => x.id === m.id);
-    list = on ? [{ ...m, _video: !!this.video, _added: Date.now() }, ...list].slice(0, 150) : list.filter(x => x.id !== m.id);
-    try { localStorage.setItem('wai-br-marks', JSON.stringify(list)); } catch { return toast('Merkliste ist voll – bitte ein paar Einträge entfernen.', 'err'); }
-    $$(`[data-mark="${m.id}"]`).forEach(b => { b.classList.toggle('on', on); b.textContent = b.dataset.long ? (on ? '🔖 Gemerkt' : '🔖 Merken') : '🔖'; });
+  // ---------- Merkliste (gemerkte LoRAs, noch nicht unbedingt installiert) – liegt beim Server, gemeinsam mit dem Handy
+  markIds: new Set(),
+  isMarked(id) { return this.markIds.has(id); },
+  paintMarks() {
+    $$('[data-mark]').forEach(b => { const on = this.isMarked(+b.dataset.mark); b.classList.toggle('on', on); b.textContent = b.dataset.long ? (on ? '🔖 Gemerkt' : '🔖 Merken') : '🔖'; });
+  },
+  /* Stand vom Server holen: am Handy kann inzwischen etwas dazugekommen sein */
+  async syncMarks() {
+    let ids;
+    try {
+      const old = localStorage.getItem('wai-br-marks');  // bis 1.6.4 lag die Liste hier im Browser: einmal übernehmen
+      if (old) {
+        let items = [];
+        try { items = JSON.parse(old); } catch { /* unlesbar */ }
+        await post('/api/marks/import', { items });
+        localStorage.removeItem('wai-br-marks');
+      }
+      ids = await api('/api/marks/ids');
+    } catch { return; }  // beim nächsten Mal
+    const changed = ids.length !== this.markIds.size || ids.some(i => !this.markIds.has(i));
+    if (!changed) return;
+    this.markIds = new Set(ids);
+    this.paintMarks();
+    if (this.src === 'marks' && this.loaded && activeTab() === 'browser') this.search(true);
+  },
+  async toggleMark(m) {
+    const on = !this.isMarked(m.id);
+    try { await post('/api/marks', on ? { on, model: m, video: !!this.video } : { on, id: m.id }); } catch (e) { return toast(e.message, 'err'); }
+    this.markIds[on ? 'add' : 'delete'](m.id);
+    this.paintMarks();
     toast(on ? `🔖 ${m.name} gemerkt – unter „🔖 Gemerkt“` : `${m.name} aus der Merkliste entfernt`, 'ok');
     if (!on && this.src === 'marks') this.search(true);
   },
   async marks() {
     const req = this.req;
-    const list = this.marksAll().filter(x => !!x._video === !!this.video);
+    await this._sync;  // erst die Liste von früher übernehmen
+    const all = await api('/api/marks'), list = all.filter(x => !!x._video === !!this.video);
+    this.markIds = new Set(all.map(x => x.id));
     let ids = null;
     try { ids = await api('/api/civitai/installed_ids'); } catch { /* Stand von damals anzeigen */ }
     if (req !== this.req || this.src !== 'marks') return;  // inzwischen andere Ansicht angefordert
@@ -1702,6 +1725,8 @@ const BR = {
   },
   init() {
     this.loadFavs();
+    this._sync = this.syncMarks();
+    window.addEventListener('focus', () => { if (activeTab() === 'browser') this.syncMarks(); });
     this.drawHistory();
     $('#br-favs').onclick = () => this.favsDialog();
     $('#br-search').onclick = () => this.search(true);
@@ -3682,7 +3707,7 @@ const SET = {
       $('#mob-pw-hint').textContent = `Fragt das Handy einmal ab. Mindestens ${m.min_password} Zeichen.` + (m.has_password ? ' Ein neues Passwort meldet alle Geräte ab.' : '');
       $('#mob-pw').placeholder = m.has_password ? '✓ Passwort gespeichert – nur zum Ändern neu eingeben' : 'Passwort festlegen';
       $('#mob-dev').textContent = m.devices === 1 ? '1 Gerät' : `${m.devices} Geräte`;
-      const code = (k, url, title) => `<div class="mob-link"><img src="/api/mobile/qr/${k}?u=${encodeURIComponent(url)}" alt="QR-Code"><div><b>${title}</b><code>${esc(url)}</code></div></div>`;
+      const code = (k, url, title) => `<div class="mob-link"><button class="mob-qr" title="Anklicken zum Vergrößern"><img src="/api/mobile/qr/${k}?u=${encodeURIComponent(url)}" alt="QR-Code"></button><div><b>${title}</b><code>${esc(url)}</code></div></div>`;
       const ts = m.tailscale === 'ok' ? '' : m.tailscale === 'missing'
         ? '<p>Für unterwegs braucht es <b>Tailscale</b> (kostenlos): auf diesem PC und am Handy installieren und mit demselben Konto anmelden. <a href="https://tailscale.com/download" target="_blank" rel="noopener">tailscale.com/download</a></p>'
         : '<p><b>Tailscale ist nicht verbunden.</b> Am PC das Tailscale-Symbol unten rechts anklicken und verbinden.</p>';
@@ -3709,6 +3734,10 @@ const SET = {
     };
     $('#mob-pw').onkeydown = e => { if (e.key === 'Enter') $('#mob-pw-save').click(); };
     $('#mob-out').onclick = () => send('/api/mobile/logout_all');
+    $('#mob-links').onclick = e => {  // QR-Code groß zeigen, ein weiterer Klick schließt ihn
+      const q = e.target.closest('.mob-qr');
+      if (q) $('img', modal(`<div class="qr-big"><img src="${esc($('img', q).src)}" alt="QR-Code"><code>${esc($('code', q.parentNode).textContent)}</code></div>`)).onclick = closeModal;
+    };
     $('#set-nav [data-s="mobile"]').addEventListener('click', load);  // Zustand auffrischen (Tailscale an/aus, neue Geräte)
     await load();
   },

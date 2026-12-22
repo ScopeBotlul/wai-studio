@@ -21,6 +21,7 @@ PANEL_DIR = COMIC_DIR / "_panels"         # Bilder von Comic-Panels (gehören zu
 WEB_DIR = ROOT / "web"
 CONFIG_FILE = ROOT / "config.json"
 VERSION_FILE = ROOT / "version.json"
+MARKS_FILE = ROOT / "data" / "merkliste.json"  # gemerkte LoRAs, gemeinsam für PC und Handy
 
 for _d in (CHECKPOINT_DIR, LORA_DIR, VAE_DIR, TAGGER_DIR, OUTPUT_DIR, COMIC_DIR, UNSAVED_DIR, PANEL_DIR):
     _d.mkdir(parents=True, exist_ok=True)

@@ -84,9 +84,9 @@
   <!-- LoRAs: Civitai und installierte -->
   <section id="tab-lora" class="tab">
     <div class="gal-head">
-      <div class="seg" id="b-src" role="group" aria-label="Quelle"><button data-v="net" class="on">Civitai</button><button data-v="own">Installiert</button></div>
+      <div class="seg" id="b-src" role="group" aria-label="Quelle"><button data-v="net" class="on">Civitai</button><button data-v="own">Installiert</button><button data-v="marks">🔖 Gemerkt</button></div>
       <input type="search" id="b-q" placeholder="LoRA suchen" enterkeyhint="search" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="LoRA suchen">
-      <div class="b-filt">
+      <div class="b-filt" id="b-filt">
         <select id="b-cat" aria-label="Art"><option value="">Alle Arten</option><option value="charakter">Charaktere</option><option value="stil">Stil</option><option value="kleidung">Kleidung</option>
           <option value="pose">Posen</option><option value="ort">Hintergrund</option><option value="sonstiges">Konzept</option></select>
         <select id="b-sort" aria-label="Sortierung"><option value="Relevance">Relevanz</option><option value="Most Downloaded">Meiste Downloads</option><option value="Highest Rated">Beste Bewertung</option><option value="Newest">Neueste</option></select>

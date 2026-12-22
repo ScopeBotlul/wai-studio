@@ -802,7 +802,13 @@ label.srow { cursor: pointer; }
 .srow[hidden] { display: none; }
 #ntf-vol-row > .row { flex-direction: row; align-items: center; }
 .mob-link { display: flex; gap: 16px; align-items: center; margin: 10px 0; }
-.mob-link img { width: 148px; height: 148px; border-radius: 8px; background: #fff; }
+.mob-link img { display: block; width: 148px; height: 148px; border-radius: 8px; background: #fff; }
+.mob-qr { all: unset; cursor: zoom-in; flex: none; border-radius: 8px; }
+.mob-qr:hover, .mob-qr:focus-visible { box-shadow: 0 0 0 3px var(--accent); }
+.modal-box:has(.qr-big) { width: auto; }
+.qr-big { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 24px 20px 4px; }
+.qr-big img { width: min(70vh, 80vw, 640px); image-rendering: pixelated; background: #fff; border-radius: 10px; cursor: zoom-out; }
+.qr-big code { font-size: 15px; user-select: all; overflow-wrap: anywhere; }
 .mob-link b { display: block; margin-bottom: 6px; }
 .mob-link code { font-size: 14px; user-select: all; }
 .mob-steps { margin: 10px 0; padding-left: 20px; line-height: 1.7; }
