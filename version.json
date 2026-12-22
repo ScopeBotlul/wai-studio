@@ -1,7 +1,10 @@
 {
-  "version": "1.7.1",
+  "version": "1.8.0",
   "name": "WAI Studio",
   "changes": [
-    "Handy: Umschalter „Normal / 18+“ im LoRA-Browser, auch in der Merkliste. Er startet mit der Einstellung vom PC und gilt danach nur fürs Handy"
+    "Handy: Foto als Vorlage – der PC macht aus einem Handyfoto und deinem Prompt ein neues Bild (Bild → Bild)",
+    "Handy: Bilder teilen oder in Fotos sichern, auch mehrere auf einmal. Der Prompt bleibt dabei draußen, außer du schaltest ihn unter Mehr ein",
+    "Handy: Bilder in Alben einsortieren und neue Alben anlegen, einzeln oder über „Auswählen“; die Galerie kann nur Bilder ohne Album zeigen",
+    "Handy: LoRA ausschalten, ohne sie zu entfernen, und Tags mit − und + stärker oder schwächer machen (wie am PC)"
   ]
 }

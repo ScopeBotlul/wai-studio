@@ -469,7 +469,7 @@ window.PromptUI = PromptUI;
       Bei <lora:name:0.8> ändert sie die Zahl der LoRA. */
 const TagTools = (() => {
   const STEP = 0.05, MIN = 0.1, MAX = 2;
-  const SCOPE = '.pgrid textarea, textarea[id$="-prompt"], textarea[id$="-negative"], [id$="-reg-list"] textarea, #cm-style, #cm-negative';
+  const SCOPE = '.pgrid textarea, #prompt, #negative, textarea[id$="-prompt"], textarea[id$="-negative"], [id$="-reg-list"] textarea, #cm-style, #cm-negative';
   // Freitext-Felder ohne Tags (Video-Prompt, Notizen, Sprechblasen …)
   const off = el => !el?.matches || el.matches('#vid-prompt') || !!el.closest('[data-noac]');
   const inScope = el => el?.tagName === 'TEXTAREA' && el.matches(SCOPE) && !off(el);
@@ -669,6 +669,7 @@ const TagTools = (() => {
     if (document.activeElement !== inp) inp.value = t.w.toFixed(2);
     bar.classList.toggle('changed', Math.abs(t.w - 1) > 0.001);
     bar.classList.remove('hidden');
+    if (TagTools.place) return TagTools.place(bar, ta);  // Handy: die Leiste steht unter dem Feld
     const r = ta.getBoundingClientRect(), bw = bar.offsetWidth;
     bar.style.left = Math.max(4, Math.min(r.right - bw, innerWidth - bw - 4)) + 'px';
     bar.style.top = Math.max(4, r.top - bar.offsetHeight - 2) + 'px';
@@ -705,7 +706,7 @@ const TagTools = (() => {
     document.addEventListener('mouseup', upd);
     document.addEventListener('keyup', upd);
     document.addEventListener('scroll', () => { if (barTa && document.activeElement === barTa) show(barTa); else hide(); }, true);
-    window.addEventListener('resize', hide);
+    window.addEventListener('resize', () => { if (!TagTools.place) hide(); });
     document.addEventListener('keydown', e => {
       if (!e.ctrlKey || e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || !inScope(e.target)) return;
       const t = current(e.target);
@@ -715,7 +716,7 @@ const TagTools = (() => {
     }, true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
-  return { dedupe, dedupeGroup, settle, parse, spans, group, inScope, off, labelOf };
+  return { dedupe, dedupeGroup, settle, parse, spans, group, inScope, off, labelOf, show, place: null };
 })();
 window.TagTools = TagTools;
 

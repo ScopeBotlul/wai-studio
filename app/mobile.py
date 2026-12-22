@@ -1,7 +1,7 @@
 """WAI Studio auf dem Handy: eigener, kleiner Webserver mit Passwort (Oberfläche: web/mobile).
 
 Der normale Server bleibt nur auf diesem PC erreichbar. Hier läuft ein zweiter mit eigener, kurzer Liste von
-Funktionen: generieren, Fortschritt, Galerie ansehen, LoRAs auswählen. LoRA-Browser und Löschen gehen nur, wenn sie am PC
+Funktionen: generieren (auch mit einem Foto als Vorlage), Fortschritt, Galerie und Alben, LoRAs auswählen. LoRA-Browser und Löschen gehen nur, wenn sie am PC
 einzeln freigeschaltet sind (Standard: aus). Einstellungen, Ordner und gespeicherte Zugänge gibt es auf diesem Weg gar nicht.
 
 Erreichbar ist er über Tailscale (verschlüsselt, auch von unterwegs) und auf Wunsch zusätzlich im Heimnetz.
@@ -9,9 +9,11 @@ Meldungen aufs Handy und der Installieren-Knopf auf Android brauchen HTTPS: daf�
 Adresse mit Zertifikat ein – nur für die eigenen Tailscale-Geräte, nicht fürs Internet."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import html
+import io
 import ipaddress
 import json
 import os
@@ -27,18 +29,21 @@ import zlib
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, Response
+from PIL import Image, ImageOps
 
 from . import config as config_mod
 from . import webpush
 from .config import OUTPUT_DIR, WEB_DIR, app_version, load_config
-from .engine import ENGINE, SAMPLERS
+from .engine import ENGINE, SAMPLERS, decode_image, to_data_url
 
 PORT = 7870
 MIN_PASSWORD = 8
 SESSION_DAYS = 180
 MAX_SESSIONS = 10
-MAX_BODY = 64 * 1024   # die Handy-Seite schickt nur kurze Texte
+MAX_BODY = 64 * 1024   # die Handy-Seite schickt nur kurze Texte …
+MAX_PHOTO = 8 * 1024 * 1024  # … und Fotos, die sie vorher verkleinert
 MAX_WAITING = 8        # wartende Aufträge vom Handy
 COOKIE = "wai_mobile"
 
@@ -215,7 +220,7 @@ class _Gate:
                 return 403, "Anfrage von fremder Seite abgelehnt."
             if not h.get("content-length", "").isdigit():
                 return 411, "Länge fehlt."
-            if int(h["content-length"]) > MAX_BODY:
+            if int(h["content-length"]) > (MAX_PHOTO if scope["path"] == "/api/photo" else MAX_BODY):
                 return 413, "Anfrage zu groß."
         if scope["path"] not in _PUBLIC and not _session_ok(_cookie(h.get("cookie", ""))):
             return 401, "Bitte anmelden."
@@ -264,7 +269,9 @@ def login(body: dict, request: Request):
 
 @api.post("/api/logout")
 def logout(request: Request):
-    _end_session(request.cookies.get(COOKIE, ""))
+    token = request.cookies.get(COOKIE, "")
+    _end_session(token)
+    _drop_photos(_token_key(token))
     r = JSONResponse({"ok": True})
     r.delete_cookie(COOKIE, path="/")
     return r
@@ -287,6 +294,7 @@ def state():
         jobs = [j for j in ENGINE.jobs.values() if j.get("status") in ("wartet", "läuft") and not j.get("cancel")]
     return {"version": app_version(), "model": Path(ENGINE.ckpt_name or cfg.get("checkpoint") or "").stem,
             "samplers": SAMPLERS, "styles": [s.get("name", "") for s in cfg.get("styles") or []],
+            "feat": 1,  # Alben, Teilen, Foto: fehlt die Angabe, läuft am PC noch eine ältere Version und die Seite blendet das aus
             "negative": cfg.get("default_negative") or "", "https": _net["https_url"], "can": _allowed(),
             "theme": cfg.get("theme") if isinstance(cfg.get("theme"), dict) else {}, "nsfw": bool(cfg.get("show_nsfw")),
             "jobs": [{"id": j["id"], "status": j["status"], "step": j["step"], "total": j["total"], "message": j["message"],
@@ -344,10 +352,65 @@ def build_params(body: dict, cfg: dict) -> dict:
             "_remote": True}  # vom Handy: keine Benachrichtigung am PC (steht nicht in den Bild-Infos)
 
 
+# ------------------------------------------------------------------ Foto als Vorlage (Bild → Bild)
+# Nur im Arbeitsspeicher und nur für das Gerät, das es geschickt hat: höchstens drei pro Gerät, zwanzig insgesamt.
+_p_lock = threading.Lock()
+_photos: dict[str, dict] = {}
+
+
+def _drop_photos(device: str):
+    with _p_lock:
+        for k in [k for k, v in _photos.items() if v["dev"] == device]:
+            del _photos[k]
+
+
+def _add_photo(data: bytes, device: str) -> dict:
+    """Foto prüfen und auf rund 1 Megapixel bringen (Seiten durch 64 teilbar, wie „Größe anpassen“ am PC). Es wird neu
+    gespeichert, Angaben der Kamera wie der Aufnahmeort sind danach weg."""
+    try:
+        with Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as im:
+            if im.width * im.height > 50_000_000:
+                raise HTTPException(413, "Das Bild ist zu groß.")
+        img = decode_image(base64.b64encode(data).decode())
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 – kaputte Bilddatei: Pillow meldet das auf viele Arten
+        raise HTTPException(400, "Das ist kein Bild, das WAI Studio öffnen kann.")
+    s = min((1024 * 1024 / (img.width * img.height)) ** 0.5, 1.5)
+    w, h = (min(1536, max(512, round(v * s / 64) * 64)) for v in img.size)
+    img = ImageOps.fit(img, (w, h), Image.LANCZOS)  # Rand abschneiden statt verzerren
+    pid = secrets.token_urlsafe(12)
+    with _p_lock:
+        _photos[pid] = {"dev": device, "img": to_data_url(img, quality=95), "w": w, "h": h}
+        mine = [k for k, v in _photos.items() if v["dev"] == device]
+        for k in [*mine[:-3], *list(_photos)[:-20]]:
+            _photos.pop(k, None)
+    return {"id": pid, "w": w, "h": h}
+
+
+@api.post("/api/photo")
+async def photo(request: Request):
+    data = await request.body()
+    return await run_in_threadpool(_add_photo, data, _token_key(request.cookies.get(COOKIE, "")))
+
+
+def _use_photo(p: dict, ref: dict, device: str):
+    """Auftrag auf Bild → Bild umstellen. Hires-Fix gibt es dort nicht (wie am PC)."""
+    with _p_lock:
+        ph = _photos.get(str(ref.get("id") or ""))
+    if not ph or ph["dev"] != device:
+        raise HTTPException(410, "Das Foto ist nicht mehr da. Bitte nochmal auswählen.")
+    p.pop("hires", None)
+    p.update(mode="img2img", init_image=ph["img"], width=ph["w"], height=ph["h"], strength=_num(ref.get("strength"), 0.05, 1, 0.55))
+
+
 @api.post("/api/generate")
 def generate(body: dict, request: Request):
     p = build_params(body, load_config())
-    p["_remote"] = _token_key(request.cookies.get(COOKIE, ""))  # dieses Gerät bekommt die Meldung, wenn es fertig ist
+    device = _token_key(request.cookies.get(COOKIE, ""))
+    if isinstance(body.get("photo"), dict):
+        _use_photo(p, body["photo"], device)
+    p["_remote"] = device  # dieses Gerät bekommt die Meldung, wenn es fertig ist
     if ENGINE.waiting("_remote") >= MAX_WAITING:
         raise HTTPException(429, "Es warten schon genug Aufträge – bitte erst abwarten.")
     return {"job_id": ENGINE.submit(p)}
@@ -416,13 +479,66 @@ def _image(rel: str) -> Path:
     return p
 
 
+@api.post("/api/albums")
+def albums(body: dict):
+    """Alben und welche der genannten Bilder (paths) darin liegen („in“: ihre Nummern). Mit name kommen die Bilder vorher
+    in dieses Album (on) oder heraus, mit new darf es ein neues sein. Umbenennen und Löschen geht nur am PC."""
+    from . import gallery as gal
+    root, paths = OUTPUT_DIR.resolve(), body.get("paths")
+    rels = []
+    for x in paths[:300] if isinstance(paths, list) else []:
+        try:
+            rels.append(_image(str(x)).relative_to(root).as_posix())
+        except (HTTPException, OSError):
+            rels.append(None)  # inzwischen gelöscht
+    if body.get("name") is not None:
+        name, some = gal.clean_name(str(body["name"])[:200]), [r for r in rels if r and not r.startswith("_")]
+        if not some:
+            raise HTTPException(404, "Bild nicht in der Galerie")
+        if body.get("new") is not True and not any(k == name or k.startswith(name + "/") for k in gal.state()["collections"]):
+            raise HTTPException(404, "Album nicht (mehr) vorhanden")
+        _srv().gallery_collection({"name": name, "add" if body.get("on") is True else "remove": some})
+    cols = gal.state()["collections"]
+    out = []
+    for a in _srv().gallery_list(limit=0)["albums"]:
+        have = set(cols.get(a["name"], ()))
+        out.append({"name": a["name"], "n": a["n"], "cover": (a["cover"] or "").removeprefix("/thumb/"), "nsfw": a["cover_nsfw"],
+                    "in": [i for i, r in enumerate(rels) if r in have]})
+    return {"albums": out}
+
+
+def _plain_png(data: bytes) -> bytes:
+    """PNG ohne Textangaben (Prompt, Einstellungen); die Bilddaten bleiben unverändert."""
+    out, i = [data[:8]], 8
+    while i + 12 <= len(data):
+        end = i + 12 + int.from_bytes(data[i:i + 4], "big")
+        if data[i + 4:i + 8] not in (b"tEXt", b"zTXt", b"iTXt", b"eXIf"):
+            out.append(data[i:end])
+        i = end
+    return b"".join(out)
+
+
+@api.get("/api/share/{path:path}")
+def share(path: str, info: bool = False):
+    """Bilddatei zum Teilen. In den Bildern stecken unsichtbar Prompt und Einstellungen; die gehen nur mit info mit."""
+    p, head = _image(path), {"Cache-Control": "private, no-store"}
+    if info:
+        return FileResponse(p, headers=head)
+    data = p.read_bytes()
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return Response(_plain_png(data), media_type="image/png", headers=head)
+    buf = io.BytesIO()
+    decode_image(base64.b64encode(data).decode()).save(buf, "JPEG", quality=95)
+    return Response(buf.getvalue(), media_type="image/jpeg", headers=head)
+
+
 @api.get("/api/gallery/info")
 def info(path: str):
     """Einstellungen eines Bildes – zum Ansehen und Übernehmen."""
     r = _srv().gallery_info(_image(path).relative_to(OUTPUT_DIR.resolve()).as_posix())
     p = r.get("params") or (r.get("a1111") or {}).get("params") or {}
     ui = p.get("ui") if isinstance(p.get("ui"), dict) else {}
-    out = {k: p.get(k) for k in ("prompt", "negative", "seed", "steps", "cfg", "sampler", "width", "height", "mode", "hires")}
+    out = {k: p.get(k) for k in ("prompt", "negative", "seed", "steps", "cfg", "sampler", "width", "height", "mode", "hires", "strength")}
     out["model"] = Path(str(p.get("checkpoint") or "")).stem
     out["loras"] = [{k: l.get(k) for k in ("name", "weight", "inserted", "variant", "withBody", "withOutfit")}
                     for l in p.get("loras") or [] if isinstance(l, dict)]

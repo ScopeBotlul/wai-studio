@@ -40,7 +40,7 @@
     <div class="card">
       <textarea id="prompt" rows="4" placeholder="Prompt, z. B. 1girl, silver hair, night city" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Prompt"></textarea>
       <div id="p-fields"></div>
-      <div id="de"></div>
+      <div id="under"><div id="de"></div></div>
       <div id="loras"></div>
       <div class="row">
         <button class="btn" id="add-lora">＋ LoRA</button>
@@ -49,7 +49,17 @@
       </div>
     </div>
 
+    <details class="card" id="photo-box" hidden>
+      <summary>Foto als Vorlage <b id="photo-state"></b></summary>
+      <input type="file" id="photo" accept="image/*" hidden>
+      <div id="photo-none"><p class="hint">Aus dem Foto wird am PC ein neues Bild, passend zu deinem Prompt. Das Foto selbst wird dort nicht gespeichert.</p>
+        <button class="btn big photo-pick">Foto aufnehmen oder auswählen</button></div>
+      <div id="photo-has"><div class="photo-row"><img id="photo-img" alt="Dein Foto"><button class="btn photo-pick">Anderes</button><button class="btn" id="photo-x">Entfernen</button></div>
+        <label class="line"><span>Stärke <b id="pden-n"></b><small>Niedrig bleibt nah am Foto, hoch wird freier.</small></span><input type="range" id="pden" min="0.05" max="1" step="0.05"></label></div>
+    </details>
+
     <div class="card">
+      <div class="hint" id="size-photo" hidden></div>
       <div class="seg" id="size" role="group" aria-label="Format">
         <button data-w="832" data-h="1216">▯ Hoch</button>
         <button data-w="1024" data-h="1024">◻ Quadrat</button>
@@ -134,6 +144,7 @@
     <h2>Dieses Gerät</h2>
     <div class="card">
       <label class="line"><span>18+-Bilder unscharf<small>In der Galerie und bei Civitai. Antippen zeigt sie trotzdem.</small></span><input type="checkbox" class="tgl" id="blur"></label>
+      <label class="line" id="meta-row" hidden><span>Prompt beim Teilen mitschicken<small>Er steckt dann unsichtbar in der Bilddatei. Andere können ihn auslesen.</small></span><input type="checkbox" class="tgl" id="meta"></label>
       <div class="line" id="inst-row" hidden><span>Als App<small>Eigenes Symbol auf dem Home-Bildschirm.</small></span><button class="btn small" id="inst-open">Hinzufügen</button></div>
       <div class="line"><span>Zugang</span><button class="btn small" id="logout">Abmelden</button></div>
     </div>
@@ -163,11 +174,19 @@
 </div>
 
 <!-- Mehrere Bilder ausgewählt -->
-<div class="selbar" id="gal-bar" hidden><b id="gal-n"></b><button class="btn" id="gal-done">Fertig</button><button class="btn danger" id="gal-del">Löschen</button></div>
+<div class="selbar" id="gal-bar" hidden><b id="gal-n"></b><button class="btn ic" id="gal-share" aria-label="Teilen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M7 10H5.5A1.5 1.5 0 0 0 4 11.5v8A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5H17"/></svg></button><button class="btn ic" id="gal-alb" aria-label="In ein Album"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 18.5v-13h6l2 2.5h9v10.500z M12 11v5M9.500 13.500h5"/></svg></button><button class="btn ic danger" id="gal-del" aria-label="Löschen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button><button class="btn" id="gal-done">Fertig</button></div>
+
+<!-- Bilder in Alben einsortieren -->
+<div class="sheet" id="a-sheet" hidden>
+  <div class="sheet-head"><b id="a-title"></b><button class="btn" id="a-x">Fertig</button></div>
+  <form class="row a-new" id="a-form"><input id="a-name" maxlength="120" placeholder="Neues Album" enterkeyhint="done" autocomplete="off" aria-label="Neues Album"><button class="btn primary">Anlegen</button></form>
+  <p class="hint a-hint">Unteralbum: „Anime/Frieren“ eingeben.</p>
+  <div id="a-list"></div>
+</div>
 
 <!-- Bild groß -->
 <div class="view" id="view" hidden>
-  <div class="view-top"><button id="v-x" aria-label="Schließen">✕</button><span id="v-pos"></span><span><button id="v-del" aria-label="Löschen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button><button id="v-info" aria-label="Infos">ⓘ</button></span></div>
+  <div class="view-top"><button id="v-x" aria-label="Schließen">✕</button><span id="v-pos"></span><span><button id="v-share" aria-label="Teilen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M7 10H5.5A1.5 1.5 0 0 0 4 11.5v8A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5H17"/></svg></button><button id="v-alb" aria-label="In ein Album" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 18.5v-13h6l2 2.5h9v10.500z M12 11v5M9.500 13.500h5"/></svg></button><button id="v-del" aria-label="Löschen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button><button id="v-info" aria-label="Infos">ⓘ</button></span></div>
   <div class="view-img" id="v-box"><img id="v-img" alt=""></div>
   <div class="view-info" id="v-panel" hidden></div>
   <div class="view-act"><button class="btn" id="v-main"></button><button class="btn primary" id="v-use">Einstellungen übernehmen</button></div>

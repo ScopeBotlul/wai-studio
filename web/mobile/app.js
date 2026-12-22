@@ -25,7 +25,7 @@ function toast(msg, err = false) {
 async function api(path, body) {
   let r;
   try {
-    r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    r = await fetch(path, body === undefined ? {} : body instanceof Blob ? { method: 'POST', body } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch { throw Object.assign(new Error('PC nicht erreichbar. Läuft WAI Studio, und ist Tailscale am Handy an?'), { offline: true }); }
   const d = await r.json().catch(() => null);
   if (r.ok) return d;
@@ -35,8 +35,9 @@ async function api(path, body) {
   throw e;
 }
 const fail = e => { if (e.status !== 401) toast(e.message, true); if (e.status === 403) refresh(); };
-/* Nachfrage vor dem Löschen → true/false */
-const ask = (text, ok) => new Promise(done => {
+/* Nachfrage, meist vor dem Löschen → true/false */
+const ask = (text, ok, kind = 'danger') => new Promise(done => {
+  $('#ask-ok').className = 'btn ' + kind;
   const end = v => { $('#ask').hidden = true; done(v); };
   $('#ask-t').textContent = text; $('#ask-ok').textContent = ok; $('#ask').hidden = false;
   $('#ask-ok').onclick = () => end(true); $('#ask-no').onclick = () => end(false);
@@ -46,7 +47,7 @@ const ask = (text, ok) => new Promise(done => {
 // ============================================================ Gemerkter Stand (nur auf diesem Handy)
 const DEF = { prompt: '', negative: null, quality: true, style: -1, sampler: 'Euler a', steps: 28, cfg: 6, seed: '', w: 832, h: 1216, batch: 1,
   hires: false, hscale: 1.5, hden: 0.4, hsteps: 15, loras: [], results: [], sel: 0, job: null, blur: true,
-  split: true, fields: null, pctheme: true, nsfw: null };  // fields: nur bei aufgeteiltem Prompt; prompt ist immer der ganze Text. nsfw null: wie am PC
+  split: true, fields: null, pctheme: true, nsfw: null, photo: null, pden: 0.55, meta: false };  // fields: nur bei aufgeteiltem Prompt; prompt ist immer der ganze Text. nsfw null: wie am PC
 let S = { ...DEF };
 try { S = { ...DEF, ...JSON.parse(localStorage.getItem('wai-m') || '{}') }; } catch { /* Standard */ }
 const save = () => { try { localStorage.setItem('wai-m', JSON.stringify(S)); } catch { /* voll oder gesperrt */ } };
@@ -90,8 +91,10 @@ function perms() {
   if (can('browser') !== Browser.net) { Browser.net = can('browser'); Browser.source(Browser.net ? 'net' : 'own'); }
   else if (Browser.adult !== Browser.mode()) Browser.source(Browser.src);
   $('#b-src').hidden = !can('browser');
-  $('#gal-sel').hidden = !can('del_images');
-  if (!can('del_images') && Gal.sel) Gal.select(false);
+  $('#photo-box').hidden = $('#meta-row').hidden = $('#gal-share').hidden = $('#gal-alb').hidden = !INFO.feat;
+  $('#gal-del').hidden = !can('del_images');
+  $('#gal-sel').hidden = !INFO.feat && !can('del_images');
+  if ($('#gal-sel').hidden && Gal.sel) Gal.select(false);
   if (!$('#view').hidden) View.btn();
 }
 async function refresh() { try { INFO = await api('/api/state'); perms(); } catch { /* nächstes Mal */ } }
@@ -117,8 +120,8 @@ function fill() {
   $('#split').checked = S.split;
   $('#prompt').hidden = S.split; $('#p-fields').hidden = $('#sort').hidden = !S.split;
   setPrompt(S.prompt, S.fields);
-  ['hscale', 'hden', 'hsteps'].forEach(k => { $('#' + k).value = S[k]; });
-  $('#hires').checked = S.hires; $('#quality').checked = S.quality; $('#blur').checked = S.blur;
+  ['hscale', 'hden', 'hsteps', 'pden'].forEach(k => { $('#' + k).value = S[k]; });
+  $('#hires').checked = S.hires; $('#quality').checked = S.quality; $('#blur').checked = S.blur; $('#meta').checked = S.meta;
   labels(); drawLoras();
 }
 function labels() {
@@ -128,15 +131,20 @@ function labels() {
   $$('.hr').forEach(e => { e.classList.toggle('off', !S.hires); $('input', e).disabled = !S.hires; });
   $('#hires-state').textContent = S.hires ? `an, ×${de(S.hscale)}` : 'aus';
   $('#hires-hint').textContent = S.hires ? `Ergebnis etwa ${snap(S.w * S.hscale)} × ${snap(S.h * S.hscale)}, dauert länger.` : 'Größer und schärfer, dauert länger.';
+  const p = S.photo;  // Foto als Vorlage: Format kommt vom Foto, Hires-Fix gibt es dabei nicht (wie am PC)
+  $('#photo-state').textContent = p ? `an, Stärke ${de(S.pden)}` : 'aus'; $('#pden-n').textContent = de(S.pden);
+  $('#photo-none').hidden = !!p; $('#photo-has').hidden = !p; if (p) $('#photo-img').src = p.th;
+  $('#size').hidden = $('#hires-box').hidden = !!p; $('#size-photo').hidden = !p; $('#size-photo').textContent = p ? `Format wie das Foto: ${p.w} × ${p.h}` : '';
   $$('#size button').forEach(b => b.classList.toggle('on', +b.dataset.w === S.w && +b.dataset.h === S.h));
   $$('#batch button').forEach(b => b.classList.toggle('on', +b.dataset.v === S.batch));
 }
 ['prompt', 'negative', 'seed', 'sampler'].forEach(k => { $('#' + k).oninput = e => { S[k] = e.target.value; save(); }; });
-['steps', 'cfg', 'style', 'hscale', 'hden', 'hsteps'].forEach(k => { $('#' + k).oninput = e => { S[k] = +e.target.value; labels(); save(); }; });
+['steps', 'cfg', 'style', 'hscale', 'hden', 'hsteps', 'pden'].forEach(k => { $('#' + k).oninput = e => { S[k] = +e.target.value; labels(); save(); }; });
 $('#hires').onchange = e => { S.hires = e.target.checked; labels(); save(); };
 $('#quality').onchange = e => { S.quality = e.target.checked; save(); };
 $('#split').onchange = e => { S.split = e.target.checked; S.fields = null; German.hide(); fill(); };
 $('#blur').onchange = e => { S.blur = e.target.checked; document.body.classList.toggle('blur', S.blur); save(); };
+$('#meta').onchange = e => { S.meta = e.target.checked; save(); };
 $('#seed-x').onclick = () => { S.seed = $('#seed').value = ''; save(); };
 $$('#size button').forEach(b => b.onclick = () => { S.w = +b.dataset.w; S.h = +b.dataset.h; labels(); save(); });
 $$('#batch button').forEach(b => b.onclick = () => { S.batch = +b.dataset.v; labels(); save(); });
@@ -149,6 +157,35 @@ $('#clear-prompt').onclick = () => {
   const reset = () => { $('#clear-prompt').textContent = 'Leeren'; $('#clear-prompt').onclick = back; clearTimeout(t); };
   const t = setTimeout(reset, 6000);
   $('#clear-prompt').onclick = () => { S.loras = old.loras; setPrompt(old.prompt, old.fields); drawLoras(); save(); reset(); };
+};
+
+// ============================================================ Foto als Vorlage (Bild → Bild)
+/* Bilddatei verkleinert als JPEG: spart mobile Daten, und der Aufnahmeort bleibt am Handy */
+async function shrink(file, max, how) {
+  const src = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); });
+  const im = new Image();
+  await new Promise((ok, no) => { im.onload = ok; im.onerror = () => no(new Error('Dieses Bild lässt sich nicht öffnen.')); im.src = src; });
+  return max.map(m => {
+    const k = Math.min(1, m / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'), x = c.getContext('2d');
+    c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, c.width, c.height);
+    return c;
+  });
+}
+function setPhoto(p) { S.photo = p; labels(); save(); }
+$$('.photo-pick').forEach(b => { b.onclick = () => $('#photo').click(); });
+$('#photo-x').onclick = () => setPhoto(null);
+$('#photo').onchange = async e => {
+  const f = e.target.files[0], btns = $$('.photo-pick'), names = btns.map(b => b.textContent);
+  if (!f) return;
+  btns.forEach(b => { b.disabled = true; b.textContent = 'Lade hoch …'; });
+  try {
+    const [big, small] = await shrink(f, [1600, 200]), blob = await new Promise(ok => big.toBlob(ok, 'image/jpeg', 0.92));
+    if (!blob) throw new Error('Dieses Bild lässt sich nicht öffnen.');
+    setPhoto({ ...await api('/api/photo', blob), th: small.toDataURL('image/jpeg', 0.7) });
+  } catch (x) { fail(x); }
+  e.target.value = '';  // sonst passiert nichts, wenn man dasselbe Foto nochmal wählt
+  btns.forEach((b, i) => { b.disabled = false; b.textContent = names[i]; });
 };
 
 // ============================================================ Prompt & LoRAs
@@ -181,6 +218,15 @@ $('#sort').onclick = async () => {
 };
 const flash = ta => { const f = ta.closest('.pfield'); if (f) { f.classList.remove('flash'); void f.offsetWidth; f.classList.add('flash'); } };
 
+/* Unter dem aktiven Feld: Gewichtung des Tags, in dem der Cursor steht (Leiste aus web/prompt.js), und die deutsche Zeile */
+const under = ta => { const u = $('#under'); if (ta.nextSibling !== u) ta.after(u); };
+TagTools.place = (bar, ta) => {
+  if (bar.parentNode !== $('#under')) $('#under').prepend(bar);
+  if (ta.id === 'negative') German.hide();  // gibt es nur beim Prompt
+  under(ta);
+};
+document.addEventListener('selectionchange', () => { const a = document.activeElement; if (TagTools.inScope(a)) TagTools.show(a); });
+
 /* Zeile „🇩🇪 …“: was die Tags auf Deutsch heißen (wie am PC) – unter dem Prompt oder unter dem Feld, in dem man gerade ist */
 const German = {
   cache: new Map(), ta: null,
@@ -195,7 +241,7 @@ const German = {
       }
       if (this.ta !== ta) return;
       const de = tags().map(t => this.cache.get(t)).filter(Boolean);
-      if (ta.nextSibling !== $('#de')) ta.after($('#de'));
+      under(ta);
       $('#de').textContent = de.length ? '🇩🇪 ' + de.join(' · ') : '';
     }, 250);
   },
@@ -228,14 +274,15 @@ async function favLora(name) {
   toast(on ? `„${all[0].title}“ ist jetzt Favorit` : `„${all[0].title}“ ist kein Favorit mehr`);
 }
 function drawLoras() {
-  $('#loras').innerHTML = S.loras.map((l, i) => `<div class="lora" data-i="${i}">${img(l.preview, '')}
+  $('#loras').innerHTML = S.loras.map((l, i) => `<div class="lora${l.off ? ' off' : ''}" data-i="${i}">${img(l.preview, '')}
     <div class="nm">${star(l)}${esc(l.title)}</div>
     <div class="w"><input type="range" min="0" max="1.5" step="0.05" value="${l.weight}" aria-label="Gewicht"><span>${l.weight.toFixed(2)}</span></div>
-    <button class="x" aria-label="LoRA entfernen">✕</button>${actRow(l)}</div>`).join('');
+    <input type="checkbox" class="tgl on-off" aria-label="LoRA verwenden"${l.off ? '' : ' checked'}${learning.has(l) ? ' disabled' : ''}><button class="x" aria-label="LoRA entfernen">✕</button>${actRow(l)}</div>`).join('');
   $$('.lora').forEach(el => {
     const l = S.loras[+el.dataset.i];
     $('input', el).oninput = e => { l.weight = +e.target.value; $('.w span', el).textContent = l.weight.toFixed(2); save(); };
     $('.x', el).onclick = () => dropLora(l.name);
+    $('.on-off', el).onchange = () => switchLora(l);
     if ($('.star', el)) $('.star', el).onclick = () => favLora(l.name);
     $$('.tog', el).forEach(b => b.onclick = () => { l[b.dataset.k] = !l[b.dataset.k]; applyAct(l); });
     if ($('select', el)) $('select', el).onchange = e => { l.variant = +e.target.value; applyAct(l); };
@@ -250,8 +297,16 @@ function actRow(l) {
     ${vars.length ? `<label class="opt">Outfit <select><option value="-1">keins</option>${vars.map((v, i) => `<option value="${i}"${i === l.variant ? ' selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>` : ''}
     ${tog('withBody', t.body, 'Aussehen')}${tog('withOutfit', t.outfit, 'Kleidung')}</div>`;
 }
-/* Die gewählten Tags der LoRA in den Prompt; was vorher von ihr kam, wird ersetzt */
+/* LoRA aus- und wieder einschalten, ohne sie zu entfernen (wie am PC): ihre Tags kommen solange aus dem Prompt */
+function switchLora(l) {
+  l.off = !l.off;
+  if (l.off) { l.offIns = l.inserted || []; removeTags(l.offIns); l.inserted = []; }
+  else { l.inserted = addTags(l.offIns || [], { triggers: l.trigger || [] }); l.offIns = null; }
+  drawLoras(); save(); learn();
+}
+/* Die gewählten Tags der LoRA in den Prompt; was vorher von ihr kam, wird ersetzt. War sie aus, ist sie danach an. */
 function applyAct(l) {
+  l.off = false; l.offIns = null;
   removeTags(l.inserted || []);
   const { trigger, body, outfit } = activationTags(l), kind = l.act.kind;
   const look = [...(l.withBody ? body : []), ...(l.withOutfit ? outfit : [])];
@@ -264,10 +319,10 @@ const learning = new Set();  // LoRAs, deren Tags gerade ermittelt werden
 /* LoRAs ohne Tag-Angaben (aus einem Bild übernommen, ältere Version der App): Angaben nachladen. Der Prompt bleibt, wie er
    ist; fehlen Variante und Schalter, ergeben sie sich aus den Tags, die von der LoRA schon drinstehen. */
 async function learn() {
-  for (const l of S.loras.filter(l => !l.act)) {
+  for (const l of S.loras.filter(l => !l.act && !l.off)) {
     let a;
     try { a = cleanAct((await api('/api/loras/activation?name=' + encodeURIComponent(l.name))).act); } catch { continue; }
-    if (l.act || !S.loras.includes(l)) continue;
+    if (l.act || l.off || !S.loras.includes(l)) continue;
     l.act = a;
     const N = PromptUI.norm, now = new Set(PromptUI.split(S.prompt).map(N));
     if (!l.inserted?.length) l.inserted = [...a.trigger, ...a.core, ...a.variants.flatMap(v => [...v.trigger, ...v.tags])].map(escapeTagParens).filter((t, i, all) => now.has(N(t)) && all.indexOf(t) === i);
@@ -477,12 +532,12 @@ $('#go').onclick = async () => {
     if (seed && !/^\d+$/.test(seed)) throw new Error('Der Seed darf nur aus Ziffern bestehen.');
     const r = await api('/api/generate', { prompt: S.prompt, fields: S.fields, negative: S.negative, quality: S.quality, style: S.style, sampler: S.sampler,
       steps: S.steps, cfg: S.cfg, seed: seed ? +seed : -1, width: S.w, height: S.h, batch: S.batch,
-      hires: S.hires ? { scale: S.hscale, denoise: S.hden, steps: S.hsteps } : null,
-      loras: S.loras.map(({ name, weight, inserted, variant, withBody, withOutfit }) => ({ name, weight, inserted, variant, withBody, withOutfit })) });
+      photo: S.photo ? { id: S.photo.id, strength: S.pden } : null, hires: S.hires && !S.photo ? { scale: S.hscale, denoise: S.hden, steps: S.hsteps } : null,
+      loras: S.loras.filter(l => !l.off).map(({ name, weight, inserted, variant, withBody, withOutfit }) => ({ name, weight, inserted, variant, withBody, withOutfit })) });
     S.job = r.job_id; save();
     scrollTo({ top: 0, behavior: 'smooth' });
     follow();
-  } catch (e) { fail(e); }
+  } catch (e) { fail(e); if (e.status === 410) { setPhoto(null); $('#photo-box').open = true; } }
   $('#go').disabled = false;
 };
 $('#stop').onclick = async () => {
@@ -574,9 +629,7 @@ const Gal = {
       if (req !== this.req) return;
       if (reset) {
         $('#grid').innerHTML = '';
-        const sel = $('#gal-album'), v = sel.value;
-        sel.innerHTML = '<option value="">Alle Alben</option>' + r.albums.map(a => `<option value="${esc(a.name)}">${esc(a.name)} (${a.n})</option>`).join('');
-        sel.value = v; sel.hidden = !r.albums.length;
+        this.albums(r.albums);
       }
       this.total = r.total;
       this.append(r.items);
@@ -585,6 +638,11 @@ const Gal = {
     finally { if (req === this.req) this.loading = false; }
     // Ist das Ende noch zu sehen (großer Bildschirm), gleich weiterladen – der Beobachter meldet sich nur bei Änderungen
     if (req === this.req && this.items.length < this.total && !this.stale && $('#gal-end').getBoundingClientRect().top < innerHeight + 600) this.load();
+  },
+  albums(list) {
+    const sel = $('#gal-album'), v = sel.value;
+    sel.innerHTML = '<option value="">Alle Alben</option><option value="__none">Ohne Album</option>' + list.map(a => `<option value="${esc(a.name)}">${esc(a.name)} (${a.n})</option>`).join('');
+    sel.value = v; sel.hidden = !list.length;
   },
   html(items, last) {
     let h = '';
@@ -607,7 +665,7 @@ const Gal = {
     this.items.unshift(...items);
     if (y > 80) scrollTo(0, y + g.offsetHeight - before);
   },
-  /* Mehrere Bilder zum Löschen auswählen */
+  /* Mehrere Bilder auswählen: teilen, in ein Album, löschen */
   sel: null,
   select(on) {
     this.sel = on ? new Set() : null;
@@ -618,7 +676,7 @@ const Gal = {
   },
   bar() {
     $('#gal-bar').hidden = !this.sel || tab !== 'gal';
-    if (this.sel) { $('#gal-n').textContent = this.sel.size ? `${this.sel.size} ausgewählt` : 'Bilder antippen'; $('#gal-del').disabled = !this.sel.size; }
+    if (this.sel) { $('#gal-n').textContent = this.sel.size ? `${this.sel.size} ausgewählt` : 'Bilder antippen'; ['#gal-share', '#gal-alb', '#gal-del'].forEach(s => { $(s).disabled = !this.sel.size; }); }
   },
   /* In den Papierkorb des PCs; Ergebnis: true, wenn alles geklappt hat */
   async remove(paths) {
@@ -626,15 +684,19 @@ const Gal = {
     try {
       for (let i = 0; i < paths.length; i += 50) (await api('/api/gallery/delete', { paths: paths.slice(i, i + 50) })).deleted.forEach(p => gone.add(p));
     } catch (e) { fail(e); }
+    this.drop(gone);
+    if (S.results.some(r => gone.has(pathOf(r)))) { S.results = S.results.filter(r => !gone.has(pathOf(r))); S.sel = 0; save(); drawResults(); }
+    toast(gone.size < paths.length ? `${paths.length - gone.size} nicht gelöscht` : gone.size === 1 ? 'Bild gelöscht' : `${gone.size} Bilder gelöscht`, gone.size < paths.length);
+    return gone.size === paths.length;
+  },
+  /* Bilder aus der angezeigten Liste nehmen: gelöscht oder nicht mehr im gewählten Album */
+  drop(gone) {
     const n = this.items.length;
     this.items.splice(0, n, ...this.items.filter(x => !gone.has(x.path)));  // dieselbe Liste behalten, die große Ansicht blättert darin
     this.total -= n - this.items.length;
     $$('#grid button').forEach(b => { if (gone.has(b.dataset.p)) b.remove(); });
     $$('#grid h3').forEach(h => { if (h.nextElementSibling?.tagName !== 'BUTTON') h.remove(); });
-    if (S.results.some(r => gone.has(pathOf(r)))) { S.results = S.results.filter(r => !gone.has(pathOf(r))); S.sel = 0; save(); drawResults(); }
     if (tab === 'gal' && this.items.length < this.total) this.load(); else $('#gal-end').textContent = this.total ? `${this.total} Bilder` : 'Keine Bilder gefunden.';
-    toast(gone.size < paths.length ? `${paths.length - gone.size} nicht gelöscht` : gone.size === 1 ? 'Bild gelöscht' : `${gone.size} Bilder gelöscht`, gone.size < paths.length);
-    return gone.size === paths.length;
   },
   /* Läuft nur, solange die Galerie zu sehen ist */
   async live() {
@@ -666,6 +728,8 @@ $('#grid').onclick = e => {
 };
 $('#gal-sel').onclick = () => Gal.select(!Gal.sel);
 $('#gal-done').onclick = () => Gal.select(false);
+$('#gal-share').onclick = e => Share.run([...Gal.sel], e.currentTarget);
+$('#gal-alb').onclick = () => Albums.open([...Gal.sel]);
 $('#gal-del').onclick = async () => {
   const p = [...Gal.sel];
   if (await ask(p.length === 1 ? 'Dieses Bild löschen? Es kommt in den Papierkorb des PCs.' : `Diese ${p.length} Bilder löschen? Sie kommen in den Papierkorb des PCs.`, 'Löschen') && await Gal.remove(p)) Gal.select(false);
@@ -675,13 +739,106 @@ $('#gal-fav').onclick = e => { Gal.fav = !Gal.fav; e.currentTarget.setAttribute(
 $('#gal-album').onchange = () => Gal.load(true);
 new IntersectionObserver(x => { if (x[0].isIntersecting && tab === 'gal' && Gal.items.length && Gal.items.length < Gal.total) Gal.load(); }, { rootMargin: '600px' }).observe($('#gal-end'));
 
+// ============================================================ Teilen
+const Share = {
+  MAX: 10,  // mehr nimmt Android nicht an
+  url: p => `/api/share/${enc(p)}?info=${S.meta}`,
+  async run(paths, btn) {
+    if (paths.length > this.MAX) return toast(`Höchstens ${this.MAX} Bilder auf einmal teilen.`, true);
+    if (!navigator.canShare) {  // ohne HTTPS gibt es das Teilen-Menü nicht
+      if (IOS) return toast('Teilen geht nur über die HTTPS-Adresse, siehe Mehr → Meldungen. Oder in der großen Ansicht lange auf das Bild drücken.', true);
+      return paths.forEach((p, i) => setTimeout(() => { const a = document.createElement('a'); a.href = this.url(p); a.download = this.name(i, p); a.click(); }, i * 400));
+    }
+    btn.disabled = true; btn.classList.add('wait');
+    try {
+      const files = [];
+      for (const p of paths) {
+        const r = await fetch(this.url(p));
+        if (!r.ok) throw new Error(r.status === 404 ? 'Das Bild ist nicht mehr da.' : 'Bild konnte nicht geladen werden.');
+        const b = await r.blob();
+        files.push(new File([b], this.name(files.length, b.type), { type: b.type }));
+      }
+      try { await navigator.share({ files }); }
+      catch (e) {  // hat das Laden zu lange gedauert, will das Handy nochmal einen Fingertipp
+        if (e.name !== 'NotAllowedError') throw e;
+        if (await ask(files.length === 1 ? 'Das Bild ist bereit.' : `${files.length} Bilder sind bereit.`, 'Teilen', 'primary')) await navigator.share({ files });
+      }
+    } catch (e) { if (e.name !== 'AbortError') toast(e instanceof TypeError ? 'Bild konnte nicht geteilt werden.' : e.message, true); }
+    btn.disabled = false; btn.classList.remove('wait');
+  },
+  name: (i, type) => `WAI-Studio${i ? '-' + (i + 1) : ''}.${/png$/i.test(type) ? 'png' : S.meta && /webp$/i.test(type) ? 'webp' : 'jpg'}`,
+};
+
+// ============================================================ Alben: Bilder hineinlegen und herausnehmen
+const Albums = {
+  paths: [], list: [], changed: false,
+  async open(paths) {
+    if (paths.length > 300) return toast('Höchstens 300 Bilder auf einmal.', true);
+    this.paths = paths; this.changed = false;
+    $('#a-title').textContent = paths.length === 1 ? 'Bild in Alben' : `${paths.length} Bilder in Alben`;
+    $('#a-name').value = ''; $('#a-list').innerHTML = '<p class="hint">Lade Alben …</p>';
+    $('#a-sheet').hidden = false; $('#a-sheet').scrollTop = 0; document.body.style.overflow = 'hidden';
+    if (!await this.send({})) this.close();
+  },
+  async send(o) {
+    const paths = this.paths;
+    try {
+      const r = await api('/api/albums', { paths, ...o });
+      if (paths !== this.paths) return false;
+      this.list = r.albums; this.changed ||= 'name' in o;
+      this.draw();
+      return true;
+    } catch (e) { fail(e); return false; }
+  },
+  draw() {
+    const n = this.paths.length;
+    $('#a-list').innerHTML = this.list.map((a, i) => {
+      const k = a.in.length, sub = a.name.lastIndexOf('/') + 1;
+      return `<button class="alb${sub ? ' sub' : ''}${k === n ? ' on' : ''}" data-i="${i}" aria-pressed="${k === n ? 'true' : k ? 'mixed' : 'false'}"><span class="${a.nsfw ? 'n' : ''}">${img(a.cover && '/thumb/' + enc(a.cover), 'im')}</span>
+        <div>${esc(a.name.slice(sub))}<small>${a.n} ${a.n === 1 ? 'Bild' : 'Bilder'}${k && k < n ? `, ${k} von ${n} ausgewählten` : ''}</small></div><i>${k === n ? '✓' : k ? '–' : ''}</i></button>`;
+    }).join('') || '<p class="hint">Noch keine Alben.</p>';
+  },
+  close() {
+    $('#a-sheet').hidden = true;
+    if ($('#view').hidden) document.body.style.overflow = '';
+    if (!this.changed) return;
+    Gal.albums(this.list);
+    const f = $('#gal-album').value, shown = new Set(Gal.items.map(x => x.path));
+    const stays = i => f === '__none' ? !this.list.some(a => a.in.includes(i)) : this.list.some(a => (a.name === f || a.name.startsWith(f + '/')) && a.in.includes(i));
+    if (f) {  // Galerie zeigt gerade ein Album: was nicht mehr dazugehört, verschwindet
+      const gone = this.paths.filter((p, i) => shown.has(p) && !stays(i));
+      if (this.paths.some((p, i) => !shown.has(p) && stays(i))) Gal.stale = true;
+      if (gone.length) { Gal.drop(new Set(gone)); if (!$('#view').hidden && View.list === Gal.items) View.again(); }
+    }
+    if (Gal.sel) Gal.select(false);
+  },
+};
+$('#a-x').onclick = () => Albums.close();
+$('#a-list').onclick = async e => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  const a = Albums.list[+b.dataset.i];
+  b.disabled = true;
+  if (!await Albums.send({ name: a.name, on: a.in.length < Albums.paths.length })) b.disabled = false;
+};
+$('#a-form').onsubmit = async e => {
+  e.preventDefault();
+  const i = $('#a-name'), name = i.value.trim(), b = $('#a-form .btn');
+  if (!name || b.disabled) return;
+  b.disabled = true;
+  if (await Albums.send({ name, on: true, new: true })) { i.value = ''; i.blur(); }
+  b.disabled = false;
+};
+
 // ============================================================ Bild groß
 const View = {
   list: [], i: 0, info: null,
   open(list, i) { this.list = list; this.i = i; $('#view').hidden = false; $('#v-panel').hidden = true; document.body.style.overflow = 'hidden'; this.draw(); },
-  close() { $('#view').hidden = true; $('#v-img').removeAttribute('src'); document.body.style.overflow = ''; if (tab === 'gen') drawResults(); },
+  close() { $('#view').hidden = true; $('#v-img').removeAttribute('src'); document.body.style.overflow = ''; if (tab === 'gen') drawResults(); else if (tab === 'gal' && Gal.stale) Gal.load(true); },
   go(d) { const n = this.i + d; if (n < 0 || n >= this.list.length) return; this.i = n; this.draw(); if (n > this.list.length - 5 && this.list === Gal.items && this.list.length < Gal.total) Gal.load(); },
   get cur() { return this.list[this.i]; },
+  /* Das gezeigte Bild ist aus der Liste verschwunden: das nächste zeigen */
+  again() { if (!this.list.length) return this.close(); this.i = Math.min(this.i, this.list.length - 1); this.draw(); },
   draw() {
     const it = this.cur;
     this.info = null;
@@ -696,6 +853,7 @@ const View = {
   btn() {
     const it = this.cur, b = $('#v-main'), neu = !!it.res && unsaved(it.res), da = !!it.res && !neu;  // neues Bild: noch nicht / schon gespeichert
     $('#v-del').hidden = !can('del_images') || neu;
+    $('#v-share').hidden = !INFO.feat; $('#v-alb').hidden = !INFO.feat || neu;  // ein Album nimmt nur gespeicherte Bilder
     b.disabled = da;
     b.classList.toggle('keep', neu); b.classList.toggle('saved-ok', da);
     b.textContent = neu ? '💾 Speichern' : da ? '✓ In der Galerie' : it.fav ? '★ Favorit' : '☆ Favorit';
@@ -723,10 +881,10 @@ $('#v-del').onclick = async () => {
   const it = View.cur;
   if (!await ask('Dieses Bild löschen? Es kommt in den Papierkorb des PCs.', 'Löschen') || !await Gal.remove([it.path])) return;
   if (View.list !== Gal.items) View.list.splice(View.list.indexOf(it), 1);
-  if (!View.list.length) return View.close();
-  View.i = Math.min(View.i, View.list.length - 1);
-  View.draw();
+  View.again();
 };
+$('#v-share').onclick = e => Share.run([View.cur.path], e.currentTarget);
+$('#v-alb').onclick = () => Albums.open([View.cur.path]);
 $('#v-info').onclick = () => { const p = $('#v-panel'); p.hidden = !p.hidden; if (!p.hidden) { p.innerHTML = ''; View.showInfo(); } };
 $('#v-main').onclick = async () => {
   const it = View.cur;
@@ -750,6 +908,7 @@ $('#v-use').onclick = async () => {
     if (r.cfg) S.cfg = Math.min(12, r.cfg);
     if (r.seed != null) S.seed = String(r.seed);
     S.hires = !!r.hires;
+    if (r.mode !== 'img2img') S.photo = null; else if (S.photo && r.strength) S.pden = +r.strength;
     if (r.hires) { S.hscale = +r.hires.scale || 1.5; S.hden = +r.hires.denoise || 0.4; S.hsteps = +r.hires.steps || 15; }
     if (r.width && r.height) { const q = r.width / r.height; [S.w, S.h] = q > 1.1 ? [1216, 832] : q < 0.9 ? [832, 1216] : [1024, 1024]; }
     const all = Picker.list || (r.loras.length ? Picker.list = await api('/api/loras') : []);
