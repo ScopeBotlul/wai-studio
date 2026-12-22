@@ -800,6 +800,13 @@ label.srow { cursor: pointer; }
 .srow select { width: 300px; max-width: 45%; flex: none; }
 .srow.off { opacity: .45; }
 .srow[hidden] { display: none; }
+#ntf-vol-row > .row { flex-direction: row; align-items: center; }
+.mob-link { display: flex; gap: 16px; align-items: center; margin: 10px 0; }
+.mob-link img { width: 148px; height: 148px; border-radius: 8px; background: #fff; }
+.mob-link b { display: block; margin-bottom: 6px; }
+.mob-link code { font-size: 14px; user-select: all; }
+.mob-steps { margin: 10px 0; padding-left: 20px; line-height: 1.7; }
+.set-card[hidden] { display: none; }
 /* Feld: Titel, Hinweis, Eingabe untereinander */
 .sfield { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-top: 1px solid var(--line); }
 .set-card > .sfield:first-child, .set-card > h3 + .sfield, .set-card > #login-state + .sfield { border-top: 0; }

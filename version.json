@@ -1,9 +1,9 @@
 {
-  "version": "1.5.97",
+  "version": "1.5.98",
   "name": "WAI Studio",
   "changes": [
-    "Benachrichtigungen: Meldung am Bildschirm und Ton, wenn Bilder, Videos, LoRA-Training oder Downloads fertig sind oder fehlschlagen",
-    "Einstellbar unter Einstellungen → Benachrichtigungen: Ton und Lautstärke, wofür, ab welcher Dauer und ob nur, wenn WAI Studio nicht vorne ist – mit „Ausprobieren“",
-    "Mehrere Aufträge hintereinander (Endlos, „Vorschau für alle“) ergeben nur eine Meldung am Ende"
+    "WAI Studio auf dem Handy: generieren, Fortschritt verfolgen, LoRAs wählen und die Galerie ansehen – als Web-App für iPhone und Android, mit Tailscale auch von unterwegs",
+    "Einschalten unter Einstellungen → Handy: Passwort festlegen, QR-Code scannen, „Zum Home-Bildschirm“ (Standard: aus)",
+    "Eigener, abgetrennter Zugang mit Passwort: Löschen, Einstellungen und gespeicherte Zugänge sind vom Handy aus nicht erreichbar"
   ]
 }

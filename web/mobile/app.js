@@ -1,0 +1,443 @@
+/* WAI Studio – Oberfläche fürs Handy. Server dazu: app/mobile.py */
+'use strict';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const enc = p => p.split('/').map(encodeURIComponent).join('/');  // Pfad als Adresse (# und ? in Dateinamen)
+
+function toast(msg, err = false) {
+  if ($$('#toasts .toast').some(t => t.textContent === msg)) return;
+  const t = document.createElement('div');
+  t.className = 'toast' + (err ? ' err' : '');
+  t.textContent = msg;
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), err ? 6000 : 2500);
+}
+
+async function api(path, body) {
+  let r;
+  try {
+    r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch { throw Object.assign(new Error('PC nicht erreichbar. Läuft WAI Studio, und ist Tailscale am Handy an?'), { offline: true }); }
+  const d = await r.json().catch(() => null);
+  if (r.ok) return d;
+  if (r.status === 401 && path !== '/api/login') document.body.className = 'out';
+  const e = new Error((typeof d?.detail === 'string' && d.detail) || 'Fehler ' + r.status);
+  e.status = r.status;
+  throw e;
+}
+const fail = e => { if (e.status !== 401) toast(e.message, true); };
+
+// ============================================================ Gemerkter Stand (nur auf diesem Handy)
+const DEF = { prompt: '', negative: null, quality: true, style: -1, sampler: 'Euler a', steps: 28, cfg: 6, seed: '', w: 832, h: 1216, batch: 1,
+  loras: [], results: [], sel: 0, job: null, blur: true };
+let S = { ...DEF };
+try { S = { ...DEF, ...JSON.parse(localStorage.getItem('wai-m') || '{}') }; } catch { /* Standard */ }
+const save = () => { try { localStorage.setItem('wai-m', JSON.stringify(S)); } catch { /* voll oder gesperrt */ } };
+let INFO = { styles: [], samplers: [], negative: '', jobs: [] };
+
+// ============================================================ Anmeldung & Start
+$('#login').onsubmit = async e => {
+  e.preventDefault();
+  const b = $('#login .btn');
+  b.disabled = true; $('#login-err').textContent = '';
+  try { await api('/api/login', { password: $('#pw').value }); $('#pw').value = ''; $('#pw').blur(); await boot(); }
+  catch (x) { $('#login-err').textContent = x.message; }
+  b.disabled = false;
+};
+$('#logout').onclick = async () => {
+  try { await api('/api/logout', {}); } catch (e) { return fail(e); }
+  document.body.className = 'out';
+};
+
+async function boot() {
+  try { INFO = await api('/api/state'); }
+  catch (e) {
+    if (e.status === 401) return;
+    document.body.className = 'out';
+    $('#login-err').textContent = e.message;
+    return;
+  }
+  document.body.className = S.blur ? 'blur' : '';
+  $('#style').innerHTML = '<option value="-1">Keiner</option>' + INFO.styles.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
+  $('#sampler').innerHTML = INFO.samplers.map(n => `<option>${esc(n)}</option>`).join('');
+  $('#about').textContent = `WAI Studio ${INFO.version} · ${INFO.model || 'kein Modell'}`;
+  fill(); drawResults(); follow();
+}
+
+// ============================================================ Formular
+function fill() {
+  if (S.negative == null) S.negative = INFO.negative;
+  if (S.style >= INFO.styles.length) S.style = -1;
+  if (!INFO.samplers.includes(S.sampler)) S.sampler = INFO.samplers[0];
+  ['prompt', 'negative', 'style', 'sampler', 'steps', 'cfg', 'seed'].forEach(k => { $('#' + k).value = S[k]; });
+  $('#quality').checked = S.quality; $('#blur').checked = S.blur;
+  labels(); drawLoras();
+}
+function labels() {
+  $('#steps-n').textContent = S.steps; $('#cfg-n').textContent = String(S.cfg).replace('.', ',');
+  $$('#size button').forEach(b => b.classList.toggle('on', +b.dataset.w === S.w && +b.dataset.h === S.h));
+  $$('#batch button').forEach(b => b.classList.toggle('on', +b.dataset.v === S.batch));
+}
+['prompt', 'negative', 'seed', 'sampler'].forEach(k => { $('#' + k).oninput = e => { S[k] = e.target.value; save(); }; });
+['steps', 'cfg', 'style'].forEach(k => { $('#' + k).oninput = e => { S[k] = +e.target.value; labels(); save(); }; });
+$('#quality').onchange = e => { S.quality = e.target.checked; save(); };
+$('#blur').onchange = e => { S.blur = e.target.checked; document.body.classList.toggle('blur', S.blur); save(); };
+$('#seed-x').onclick = () => { S.seed = $('#seed').value = ''; save(); };
+$$('#size button').forEach(b => b.onclick = () => { S.w = +b.dataset.w; S.h = +b.dataset.h; labels(); save(); });
+$$('#batch button').forEach(b => b.onclick = () => { S.batch = +b.dataset.v; labels(); save(); });
+$('#clear-prompt').onclick = () => {
+  const old = { prompt: S.prompt, loras: S.loras };
+  if (!old.prompt && !old.loras.length) return;
+  setPrompt(''); S.loras = []; drawLoras(); save();
+  $('#clear-prompt').textContent = 'Rückgängig';
+  const back = $('#clear-prompt').onclick;
+  const reset = () => { $('#clear-prompt').textContent = 'Leeren'; $('#clear-prompt').onclick = back; clearTimeout(t); };
+  const t = setTimeout(reset, 6000);
+  $('#clear-prompt').onclick = () => { setPrompt(old.prompt); S.loras = old.loras; drawLoras(); save(); reset(); };
+};
+
+// ============================================================ Prompt & LoRAs
+const norm = t => t.trim().toLowerCase().replace(/_/g, ' ');
+const split = t => t.split(',').map(x => x.trim()).filter(Boolean);
+function setPrompt(t) { S.prompt = $('#prompt').value = t; save(); }
+/* Tags vorne einfügen, ohne vorhandene zu verdoppeln; Ergebnis: was wirklich neu dazukam */
+function addTags(tags) {
+  const have = new Set(split(S.prompt).map(norm)), add = [];
+  tags.flatMap(split).forEach(t => { if (!have.has(norm(t))) { have.add(norm(t)); add.push(t); } });
+  if (add.length) setPrompt([...add, S.prompt.trim()].filter(Boolean).join(', '));
+  return add;
+}
+function removeTags(tags) {
+  const del = new Set(tags.map(norm));
+  if (del.size) setPrompt(split(S.prompt).filter(t => !del.has(norm(t))).join(', '));
+}
+
+const img = (src, cls) => src ? `<img class="${cls}" src="${esc(src)}" loading="lazy" alt="">` : `<div class="${cls} ph"></div>`;
+function drawLoras() {
+  $('#loras').innerHTML = S.loras.map((l, i) => `<div class="lora" data-i="${i}">${img(l.preview, '')}
+    <div class="nm">${esc(l.title)}</div>
+    <div class="w"><input type="range" min="0" max="1.5" step="0.05" value="${l.weight}" aria-label="Gewicht"><span>${l.weight.toFixed(2)}</span></div>
+    <button class="x" aria-label="LoRA entfernen">✕</button></div>`).join('');
+  $$('.lora').forEach(el => {
+    const l = S.loras[+el.dataset.i];
+    $('input', el).oninput = e => { l.weight = +e.target.value; $('.w span', el).textContent = l.weight.toFixed(2); save(); };
+    $('.x', el).onclick = () => dropLora(l.name);
+  });
+}
+function dropLora(name) {
+  const l = S.loras.find(x => x.name === name);
+  if (!l) return;
+  S.loras = S.loras.filter(x => x !== l);
+  removeTags(l.inserted || []);
+  drawLoras(); save();
+}
+async function addLora(l) {
+  if (S.loras.length >= 10) return toast('Höchstens 10 LoRAs auf einmal.', true);
+  const e = { name: l.name, title: l.title, preview: l.preview, weight: 0.8, inserted: [] };
+  S.loras.push(e); drawLoras(); save();
+  try {
+    const a = await api('/api/loras/activation?name=' + encodeURIComponent(l.name));
+    if (!S.loras.includes(e)) return;  // inzwischen wieder entfernt
+    e.inserted = addTags(a.tags);
+    if (a.weight != null) e.weight = Math.min(1.5, Math.max(0, a.weight));
+    drawLoras(); save();
+  } catch (x) { fail(x); }
+}
+
+const Picker = {
+  list: null, fav: false,
+  async open() {
+    $('#sheet').hidden = false; document.body.style.overflow = 'hidden';
+    if (!this.list) $('#l-grid').innerHTML = '<p class="hint">Lade LoRAs …</p>';
+    else this.draw();
+    try { this.list = await api('/api/loras'); } catch (e) { fail(e); if (!this.list) this.close(); return; }
+    if (!$('#sheet').hidden) this.draw();
+  },
+  close() { $('#sheet').hidden = true; document.body.style.overflow = ''; },
+  draw() {
+    const terms = norm($('#l-q').value).split(/\s+/).filter(Boolean), on = new Set(S.loras.map(l => l.name));
+    const hits = this.list.filter(l => (!this.fav || l.fav) && terms.every(t => norm(`${l.title} ${l.name} ${l.words}`).includes(t)))
+      .sort((a, b) => b.fav - a.fav || b.added - a.added);
+    $('#l-grid').innerHTML = hits.length ? hits.map(l => `<button data-n="${esc(l.name)}" class="${on.has(l.name) ? 'on' : ''}">${img(l.preview, 'im')}<span>${l.fav ? '★ ' : ''}${esc(l.title)}</span></button>`).join('')
+      : '<p class="hint">Keine passende LoRA gefunden.</p>';
+  },
+};
+$('#add-lora').onclick = () => Picker.open();
+$('#l-x').onclick = () => Picker.close();
+$('#l-q').oninput = () => { clearTimeout(Picker.t); Picker.t = setTimeout(() => Picker.list && Picker.draw(), 150); };
+$('#l-fav').onclick = e => { Picker.fav = !Picker.fav; e.currentTarget.setAttribute('aria-pressed', Picker.fav); if (Picker.list) Picker.draw(); };
+$('#l-grid').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const on = S.loras.some(l => l.name === b.dataset.n);
+  if (on) dropLora(b.dataset.n); else addLora(Picker.list.find(l => l.name === b.dataset.n));
+  b.classList.toggle('on', S.loras.some(l => l.name === b.dataset.n));
+};
+
+// ============================================================ Generieren
+function busy(on) {
+  $('#go').hidden = on; $('#stop').hidden = !on;
+  $('#stop').disabled = false; $('#stop').classList.remove('wait'); $('#stop').textContent = 'Abbrechen';
+}
+$('#go').onclick = async () => {
+  if (S.job) return;
+  $('#go').disabled = true;
+  try {
+    const seed = String(S.seed).trim();
+    if (seed && !/^\d+$/.test(seed)) throw new Error('Der Seed darf nur aus Ziffern bestehen.');
+    const r = await api('/api/generate', { prompt: S.prompt, negative: S.negative, quality: S.quality, style: S.style, sampler: S.sampler,
+      steps: S.steps, cfg: S.cfg, seed: seed ? +seed : -1, width: S.w, height: S.h, batch: S.batch,
+      loras: S.loras.map(l => ({ name: l.name, weight: l.weight, inserted: l.inserted })) });
+    S.job = r.job_id; save();
+    scrollTo({ top: 0, behavior: 'smooth' });
+    follow();
+  } catch (e) { fail(e); }
+  $('#go').disabled = false;
+};
+$('#stop').onclick = async () => {
+  const b = $('#stop');
+  b.disabled = true; b.classList.add('wait'); b.textContent = 'Wird abgebrochen …';
+  try { await api(`/api/jobs/${S.job}/cancel`, {}); } catch (e) { fail(e); busy(!!S.job); }
+};
+
+/* Verfolgt den laufenden Auftrag. iOS hält die Seite im Hintergrund an – beim Zurückkommen geht es hier weiter. */
+let following = false;
+async function follow() {
+  if (following || !S.job) { if (!S.job) busy(false); return; }
+  following = true; busy(true);
+  let pv = '', shown = '';
+  while (S.job && !document.hidden && document.body.className !== 'out') {
+    let j;
+    try { j = await api(`/api/jobs/${S.job}?pv=${pv}`); }
+    catch (e) {
+      if (e.status === 404) { S.job = null; save(); toast('Der Auftrag ist nicht mehr da – WAI Studio wurde neu gestartet.', true); break; }
+      if (e.status === 401) break;
+      progress('Verbindung unterbrochen, versuche es weiter …', 0, shown);
+      await sleep(3000); continue;
+    }
+    if (j.preview) { pv = j.pv; shown = j.preview; }
+    if (['fertig', 'fehler', 'abgebrochen'].includes(j.status)) {
+      S.job = null;
+      S.results = [...[...j.images].reverse().map(i => ({ url: i.url, seed: i.seed })), ...S.results].slice(0, 30);
+      if (j.images.length) S.sel = 0;
+      save();
+      if (j.status === 'fehler') toast(j.error || 'Fehlgeschlagen', true);
+      else if (j.status === 'abgebrochen') toast('Abgebrochen');
+      break;
+    }
+    const wait = j.status === 'wartet' ? (j.queue_pos > 1 ? `Wartet, Platz ${j.queue_pos}` : 'Wartet, bis der PC frei ist') : j.message || 'Läuft …';
+    progress(wait, j.step / Math.max(1, j.total), shown);
+    await sleep(900);
+  }
+  following = false;
+  if (!S.job) { busy(false); drawResults(); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.body.className.includes('out')) { follow(); if (tab === 'more') Jobs.poll(); } });
+
+function progress(text, part, src) {
+  const box = $('#res');
+  if (!$('.res-bar', box)) box.innerHTML = '<img class="pv" alt="" hidden><div class="res-bar"><span></span><div><i></i></div></div>';
+  const im = $('.pv', box);
+  if (src && im.src !== src) { im.src = src; im.hidden = false; }
+  $('span', box).textContent = text;
+  $('i', box).style.width = Math.round(part * 100) + '%';
+}
+
+const unsaved = r => r.url.includes('/_unsaved/');
+const pathOf = r => decodeURI(r.url.replace(/^\/outputs\//, ''));
+function drawResults() {
+  if (S.job) return;
+  const r = S.results[S.sel] || S.results[0], box = $('#res');
+  if (!r) box.innerHTML = '<div class="res-empty">Hier erscheinen deine Bilder</div>';
+  else {
+    box.innerHTML = `<img src="/outputs/${esc(enc(pathOf(r)))}" alt="Ergebnis"><button class="btn small keep" ${unsaved(r) ? '' : 'disabled'}>${unsaved(r) ? '💾 In Galerie' : '✓ In der Galerie'}</button>`;
+    $('img', box).onclick = () => View.open(S.results.map(x => ({ path: pathOf(x), res: x })), S.results.indexOf(r));
+    $('img', box).onerror = () => gone(r);
+    $('.keep', box).onclick = () => keep(r);
+  }
+  $('#strip').innerHTML = S.results.length > 1 ? S.results.map((x, i) => `<button class="${x === r ? 'on' : ''}" data-i="${i}" aria-label="Bild ${i + 1}"><img src="/thumb/${esc(enc(pathOf(x)))}" loading="lazy" alt=""></button>`).join('') : '';
+  $$('#strip button').forEach(b => { b.onclick = () => { S.sel = +b.dataset.i; save(); drawResults(); }; });
+}
+/* Bild nicht ladbar: nur vergessen, wenn es wirklich weg ist (nicht gespeicherte Bilder räumt der PC nach 3 Tagen auf) */
+async function gone(r) {
+  try { await api('/api/gallery/info?path=' + encodeURIComponent(pathOf(r))); }
+  catch (e) { if (e.status === 404) { S.results = S.results.filter(x => x !== r); S.sel = 0; save(); drawResults(); } }
+}
+async function keep(r) {
+  try { r.url = (await api('/api/keep', { url: r.url })).url; Gal.stale = true; save(); toast('In der Galerie gespeichert'); }
+  catch (e) { fail(e); }
+  drawResults();
+}
+
+// ============================================================ Galerie
+const Gal = {
+  items: [], total: 0, fav: false, stale: true, req: 0, loading: false,
+  async load(reset) {
+    if (this.loading && !reset) return;
+    if (reset) { this.items = []; this.stale = false; }
+    const req = ++this.req;
+    this.loading = true;
+    try {
+      const q = new URLSearchParams({ offset: this.items.length, limit: 60, q: $('#gal-q').value, fav: this.fav, album: $('#gal-album').value });
+      const r = await api('/api/gallery?' + q);
+      if (req !== this.req) return;
+      if (reset) {
+        $('#grid').innerHTML = '';
+        const sel = $('#gal-album'), v = sel.value;
+        sel.innerHTML = '<option value="">Alle Alben</option>' + r.albums.map(a => `<option value="${esc(a.name)}">${esc(a.name)} (${a.n})</option>`).join('');
+        sel.value = v; sel.hidden = !r.albums.length;
+      }
+      this.total = r.total;
+      this.append(r.items);
+      $('#gal-end').textContent = this.total ? (this.items.length < this.total ? 'Lade weitere …' : `${this.total} Bilder`) : 'Keine Bilder gefunden.';
+    } catch (e) { if (req === this.req) { this.stale = true; $('#gal-end').textContent = ''; fail(e); } }
+    finally { if (req === this.req) this.loading = false; }
+    // Ist das Ende noch zu sehen (großer Bildschirm), gleich weiterladen – der Beobachter meldet sich nur bei Änderungen
+    if (req === this.req && this.items.length < this.total && !this.stale && $('#gal-end').getBoundingClientRect().top < innerHeight + 600) this.load();
+  },
+  append(items) {
+    let last = this.items.at(-1)?.day, h = '';
+    items.forEach((it, k) => {
+      if (it.day !== last) { last = it.day; h += `<h3>${new Date(it.day + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</h3>`; }
+      h += `<button data-i="${this.items.length + k}" class="${it.fav ? 'f ' : ''}${it.nsfw ? 'n' : ''}" aria-label="Bild vom ${esc(it.time)}"><img src="/thumb/${esc(enc(it.path))}" loading="lazy" alt=""></button>`;
+    });
+    this.items.push(...items);
+    $('#grid').insertAdjacentHTML('beforeend', h);
+  },
+};
+$('#grid').onclick = e => { const b = e.target.closest('button'); if (b) View.open(Gal.items, +b.dataset.i); };
+$('#gal-q').oninput = () => { clearTimeout(Gal.t); Gal.t = setTimeout(() => Gal.load(true), 350); };
+$('#gal-fav').onclick = e => { Gal.fav = !Gal.fav; e.currentTarget.setAttribute('aria-pressed', Gal.fav); Gal.load(true); };
+$('#gal-album').onchange = () => Gal.load(true);
+new IntersectionObserver(x => { if (x[0].isIntersecting && tab === 'gal' && Gal.items.length && Gal.items.length < Gal.total) Gal.load(); }, { rootMargin: '600px' }).observe($('#gal-end'));
+
+// ============================================================ Bild groß
+const View = {
+  list: [], i: 0, info: null,
+  open(list, i) { this.list = list; this.i = i; $('#view').hidden = false; $('#v-panel').hidden = true; document.body.style.overflow = 'hidden'; this.draw(); },
+  close() { $('#view').hidden = true; $('#v-img').removeAttribute('src'); document.body.style.overflow = ''; if (tab === 'gen') drawResults(); },
+  go(d) { const n = this.i + d; if (n < 0 || n >= this.list.length) return; this.i = n; this.draw(); if (n > this.list.length - 5 && this.list === Gal.items && this.list.length < Gal.total) Gal.load(); },
+  get cur() { return this.list[this.i]; },
+  draw() {
+    const it = this.cur;
+    this.info = null;
+    $('#v-box').style.backgroundImage = `url("/thumb/${enc(it.path)}")`;  // Vorschau, bis das große Bild da ist
+    const im = $('#v-img');
+    im.style.opacity = 0; im.onload = () => { im.style.opacity = 1; $('#v-box').style.backgroundImage = ''; };
+    im.src = '/outputs/' + enc(it.path);
+    $('#v-pos').textContent = `${this.i + 1} / ${this.list === Gal.items ? Gal.total : this.list.length}`;
+    this.btn();
+    if (!$('#v-panel').hidden) this.showInfo();
+  },
+  btn() {
+    const it = this.cur, b = $('#v-main');
+    b.disabled = !!it.res && !unsaved(it.res);
+    b.textContent = it.res ? (unsaved(it.res) ? '💾 In Galerie' : '✓ In der Galerie') : it.fav ? '★ Favorit' : '☆ Favorit';
+    b.setAttribute('aria-pressed', !it.res && it.fav);
+  },
+  async load() {
+    const it = this.cur;
+    if (!this.info) { const r = await api('/api/gallery/info?path=' + encodeURIComponent(it.path)); if (it !== this.cur) return null; this.info = r; }
+    return this.info;
+  },
+  async showInfo() {
+    const p = $('#v-panel');
+    try {
+      const r = await this.load();
+      if (!r) return;
+      const row = (k, v) => v ? `<p><b>${k}</b>${esc(v)}</p>` : '';
+      p.innerHTML = row('Prompt', r.ui?.prompt || r.prompt) + row('LoRAs', r.loras.map(l => `${l.name.replace(/\.safetensors$/, '')} (${l.weight})`).join(', '))
+        + row('Einstellungen', [r.width && `${r.width}×${r.height}`, r.sampler, r.steps && `${r.steps} Schritte`, r.cfg && `CFG ${r.cfg}`, r.seed != null && `Seed ${r.seed}`].filter(Boolean).join(' · '))
+        + row('Modell', r.model) || '<p>Keine Generierungsdaten im Bild.</p>';
+    } catch (e) { fail(e); }
+  },
+};
+$('#v-x').onclick = () => View.close();
+$('#v-info').onclick = () => { const p = $('#v-panel'); p.hidden = !p.hidden; if (!p.hidden) { p.innerHTML = ''; View.showInfo(); } };
+$('#v-main').onclick = async () => {
+  const it = View.cur;
+  if (it.res) { await keep(it.res); it.path = pathOf(it.res); return View.btn(); }
+  try {
+    await api('/api/gallery/favorite', { path: it.path, on: !it.fav });
+    it.fav = !it.fav; View.btn();
+    $(`#grid button[data-i="${Gal.items.indexOf(it)}"]`)?.classList.toggle('f', it.fav);
+  } catch (e) { fail(e); }
+};
+$('#v-use').onclick = async () => {
+  try {
+    const r = await View.load();
+    if (!r) return;
+    if (!r.prompt && !r.ui) return toast('Keine Generierungsdaten im Bild.', true);
+    const u = r.ui;
+    S.prompt = u ? u.prompt : r.prompt; S.negative = (u ? u.negative : r.negative) ?? '';
+    S.quality = u ? !!u.quality : false; S.style = u && /^\d+$/.test(u.style) && +u.style < INFO.styles.length ? +u.style : -1;
+    if (INFO.samplers.includes(r.sampler)) S.sampler = r.sampler;
+    if (r.steps) S.steps = Math.min(50, Math.max(10, r.steps));
+    if (r.cfg) S.cfg = Math.min(12, r.cfg);
+    if (r.seed != null) S.seed = String(r.seed);
+    if (r.width && r.height) { const q = r.width / r.height; [S.w, S.h] = q > 1.1 ? [1216, 832] : q < 0.9 ? [832, 1216] : [1024, 1024]; }
+    const all = Picker.list || (r.loras.length ? Picker.list = await api('/api/loras') : []);
+    const missing = [];
+    S.loras = r.loras.flatMap(l => {
+      const m = all.find(x => x.name === l.name);
+      if (!m) { missing.push(l.name); return []; }
+      return [{ name: m.name, title: m.title, preview: m.preview, weight: +l.weight || 0, inserted: l.inserted || [] }];
+    });
+    save(); fill(); View.close(); show('gen');
+    toast(missing.length ? 'Übernommen, nicht installiert: ' + missing.join(', ') : 'Einstellungen übernommen', !!missing.length);
+  } catch (e) { fail(e); }
+};
+{ // Wischen: links/rechts blättern, nach unten schließen. Mit zwei Fingern oder im Zoom bleibt die Geste beim System.
+  let x = 0, y = 0, on = false;
+  const box = $('#v-box');
+  box.addEventListener('touchstart', e => { on = e.touches.length === 1 && (visualViewport?.scale ?? 1) < 1.05; x = e.touches[0].clientX; y = e.touches[0].clientY; }, { passive: true });
+  box.addEventListener('touchmove', e => { if (e.touches.length > 1) on = false; }, { passive: true });
+  box.addEventListener('touchend', e => {
+    if (!on) return;
+    on = false;
+    const dx = e.changedTouches[0].clientX - x, dy = e.changedTouches[0].clientY - y;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) View.go(dx < 0 ? 1 : -1);
+    else if (dy > 90 && dy > Math.abs(dx) * 1.5) View.close();
+  }, { passive: true });
+}
+
+// ============================================================ Was läuft gerade am PC?
+const Jobs = {
+  async poll() {
+    clearTimeout(this.t);
+    if (tab !== 'more' || document.hidden) return;
+    try { INFO = await api('/api/state'); this.draw(); } catch (e) { fail(e); if (e.status === 401) return; }
+    clearTimeout(this.t);
+    this.t = setTimeout(() => this.poll(), 2500);
+  },
+  draw() {
+    $('#jobs').innerHTML = INFO.jobs.map(j => `<div class="job"><div>${esc(j.kind)}${j.remote ? ' vom Handy' : ''}<small>${j.status === 'wartet' ? 'wartet' : `${Math.round(100 * j.step / Math.max(1, j.total))} % · ${esc(j.message)}`}</small></div>
+      <button class="btn small" data-id="${esc(j.id)}">Abbrechen</button></div>`).join('') || '<span class="hint">Nichts – der PC ist frei.</span>';
+    $$('#jobs button').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await api(`/api/jobs/${b.dataset.id}/cancel`, {}); toast('Wird abgebrochen'); } catch (e) { fail(e); }
+    });
+  },
+};
+
+// ============================================================ Navigation
+let tab = 'gen';
+function show(t) {
+  if (t === tab) {
+    if (t === 'gal' && scrollY < 5) Gal.load(true);  // schon ganz oben: neu laden
+    return scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  show.pos = { ...show.pos, [tab]: scrollY };
+  tab = t;
+  $$('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + t));
+  $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+  scrollTo(0, show.pos[t] || 0);
+  if (t === 'gal' && (Gal.stale || !show.pos.gal)) Gal.load(true);  // oben angefangen: auch neue Bilder vom PC zeigen
+  if (t === 'more') Jobs.poll();
+}
+$$('#nav button').forEach(b => { b.onclick = () => show(b.dataset.tab); });
+
+boot();

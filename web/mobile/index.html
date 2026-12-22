@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WAI Studio</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="WAI Studio">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f1117">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="manifest" href="/manifest.json">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="boot">
+
+<!-- Anmeldung -->
+<form id="login" class="login">
+  <img src="/icon.png" alt="">
+  <h1>WAI Studio</h1>
+  <p>Passwort aus den Einstellungen am PC</p>
+  <input type="text" name="username" value="WAI Studio" autocomplete="username" hidden>
+  <input type="password" id="pw" autocomplete="current-password" placeholder="Passwort" aria-label="Passwort" required>
+  <button class="btn primary big">Anmelden</button>
+  <div class="err" id="login-err" role="alert"></div>
+</form>
+
+<main id="app">
+  <!-- Generieren -->
+  <section id="tab-gen" class="tab active">
+    <div class="res" id="res">
+      <div class="res-empty">Hier erscheinen deine Bilder</div>
+    </div>
+    <div class="strip" id="strip"></div>
+
+    <div class="card">
+      <textarea id="prompt" rows="4" placeholder="Prompt, z. B. 1girl, silver hair, night city" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Prompt"></textarea>
+      <div id="loras"></div>
+      <div class="row">
+        <button class="btn" id="add-lora">＋ LoRA</button>
+        <button class="btn" id="clear-prompt">Leeren</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="seg" id="size" role="group" aria-label="Format">
+        <button data-w="832" data-h="1216">▯ Hoch</button>
+        <button data-w="1024" data-h="1024">◻ Quadrat</button>
+        <button data-w="1216" data-h="832">▭ Quer</button>
+      </div>
+      <div class="line"><span>Anzahl</span>
+        <div class="seg small" id="batch" role="group" aria-label="Anzahl"><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></div></div>
+    </div>
+
+    <details class="card" id="more">
+      <summary>Weitere Einstellungen</summary>
+      <label class="line"><span>Qualitäts-Tags</span><input type="checkbox" class="tgl" id="quality" checked></label>
+      <label class="line"><span>Stil</span><select id="style"></select></label>
+      <label class="line"><span>Sampler</span><select id="sampler"></select></label>
+      <label class="line"><span>Schritte <b id="steps-n"></b></span><input type="range" id="steps" min="10" max="50" value="28"></label>
+      <label class="line"><span>CFG <b id="cfg-n"></b></span><input type="range" id="cfg" min="1" max="12" step="0.5" value="6"></label>
+      <div class="line"><span>Seed</span><span class="row tight"><input type="text" inputmode="numeric" id="seed" placeholder="zufällig" aria-label="Seed"><button class="btn small" id="seed-x">Zufällig</button></span></div>
+      <label class="stack"><span>Negativ-Prompt</span><textarea id="negative" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></label>
+    </details>
+
+    <div class="go">
+      <button class="btn primary big" id="go">Generieren</button>
+      <button class="btn big stop" id="stop" hidden>Abbrechen</button>
+    </div>
+  </section>
+
+  <!-- Galerie -->
+  <section id="tab-gal" class="tab">
+    <div class="gal-head">
+      <input type="search" id="gal-q" placeholder="Suchen: Tags, LoRA, Seed" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Galerie durchsuchen">
+      <button class="btn" id="gal-fav" aria-pressed="false" aria-label="Nur Favoriten">★</button>
+      <select id="gal-album" aria-label="Album"><option value="">Alle Alben</option></select>
+    </div>
+    <div class="grid" id="grid"></div>
+    <div class="hint center" id="gal-end"></div>
+  </section>
+
+  <!-- Mehr -->
+  <section id="tab-more" class="tab">
+    <h2>Gerade am PC</h2>
+    <div class="card" id="jobs"></div>
+    <h2>Dieses Gerät</h2>
+    <div class="card">
+      <label class="line"><span>18+-Bilder unscharf<small>In der Galerie. Antippen öffnet sie trotzdem.</small></span><input type="checkbox" class="tgl" id="blur"></label>
+      <div class="line"><span>Zugang</span><button class="btn small" id="logout">Abmelden</button></div>
+    </div>
+    <p class="hint center" id="about"></p>
+  </section>
+</main>
+
+<nav id="nav">
+  <button data-tab="gen" class="active"><i>✎</i>Generieren</button>
+  <button data-tab="gal"><i>▣</i>Galerie</button>
+  <button data-tab="more"><i>⋯</i>Mehr</button>
+</nav>
+
+<!-- LoRA-Auswahl -->
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-head"><input type="search" id="l-q" placeholder="LoRA suchen" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="LoRA suchen">
+    <button class="btn" id="l-fav" aria-pressed="false" aria-label="Nur Favoriten">★</button>
+    <button class="btn" id="l-x">Fertig</button></div>
+  <div class="lgrid" id="l-grid"></div>
+</div>
+
+<!-- Bild groß -->
+<div class="view" id="view" hidden>
+  <div class="view-top"><button id="v-x" aria-label="Schließen">✕</button><span id="v-pos"></span><button id="v-info" aria-label="Infos">ⓘ</button></div>
+  <div class="view-img" id="v-box"><img id="v-img" alt=""></div>
+  <div class="view-info" id="v-panel" hidden></div>
+  <div class="view-act"><button class="btn" id="v-main"></button><button class="btn primary" id="v-use">Einstellungen übernehmen</button></div>
+</div>
+
+<div id="toasts" role="status"></div>
+<script src="/app.js"></script>
+</body>
+</html>

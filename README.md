@@ -137,6 +137,14 @@ Startet WAI nach einem Update nicht mehr, erscheint eine Meldung mit den letzten
 - Comic-Panels speichern ihre Bilder in `outputs/comics/_panels` (gehören zum Comic, erscheinen nicht in der Galerie).
 - **Benachrichtigungen** (Einstellungen → Benachrichtigungen): Meldung von Windows/macOS und Ton (Ping, Glocke, Melodie, Lautstärke), wenn Bilder, Videos, Training oder Downloads fertig sind oder fehlschlagen. Standard: nur wenn WAI Studio nicht vorne ist und es mindestens 20 Sekunden gedauert hat. Aufträge direkt hintereinander ergeben eine Meldung am Ende.
 
+### 📱 Vom Handy aus (iPhone, Android)
+Generieren, Fortschritt und Zwischenbild verfolgen, abbrechen, LoRAs wählen und die Galerie ansehen – als Web-App auf dem Home-Bildschirm, ohne App Store. Gerechnet wird auf dem PC, er muss an sein und WAI Studio laufen.
+1. **Einstellungen → Handy**: Passwort festlegen und „Zugang vom Handy“ einschalten (Standard: aus).
+2. Für unterwegs [Tailscale](https://tailscale.com/download) auf PC und Handy installieren und mit demselben Konto anmelden. Am Router muss nichts geöffnet werden, die Verbindung ist verschlüsselt. Alternativ „Auch direkt im Heimnetz“ (nur zu Hause, unverschlüsselt).
+3. QR-Code scannen, in Safari **Teilen → Zum Home-Bildschirm** und dort anmelden.
+
+Das Handy spricht mit einem eigenen kleinen Server (Port 7870, `app/mobile.py`), der nur diese Funktionen kennt: Löschen, Einstellungen, Ordner und gespeicherte Zugänge sind darüber nicht erreichbar. Vom Passwort wird nur ein Hash in `config.json` gespeichert, nach fünf falschen Versuchen ist 15 Minuten Pause.
+
 ### Galerie
 Suche nach Prompt-Tags, Seed oder Dateiname, Filter nach LoRA und Zeitraum, Favoriten (★), Sammlungen, Mehrfachauswahl (Strg/Shift+Klick), Blättern mit ← →, **Vergleich** zweier Bilder mit Schieberegler (unterschiedliche Tags werden markiert). Gelöschte Bilder landen im **Windows-Papierkorb**. Ein Index (`outputs/.gallery_index.json`) hält die Suche auch bei vielen Bildern schnell.
 

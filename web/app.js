@@ -3611,6 +3611,7 @@ const SET = {
       toast(e.target.checked ? 'Konsole eingeblendet' : 'Konsole ausgeblendet', 'ok'); this.flash();
     };
     this.notify();
+    this.mobile();
     $('#set-openlog').onclick = () => post('/api/console/openlog', {}).catch(e => toast(e.message, 'err'));
     api('/api/console').then(c => { $('#set-console').checked = c.visible; if (c.log) $('#set-logpath').textContent = c.log; }).catch(() => {});
     $('#set-base').oninput = () => $('#key-link').href = $('#set-base').value.replace(/\/$/, '') + '/user/account';
@@ -3663,6 +3664,43 @@ const SET = {
     });
     $('#ntf-volume').oninput = e => { $('#ntf-vol-n').textContent = e.target.value + ' %'; };
     $('#ntf-test').onclick = () => post('/api/notify/test').catch(e => toast(e.message, 'err'));
+    await load();
+  },
+  /* Handy-Zugang (app/mobile.py) */
+  async mobile() {
+    const draw = m => {
+      $('#mob-on').checked = m.on; $('#mob-lan').checked = m.lan;
+      $('#mob-state').textContent = m.error ? m.error : !m.on ? (m.has_password ? 'Ausgeschaltet.' : 'Zuerst unten ein Passwort festlegen.')
+        : m.running ? 'Läuft.' : 'Startet nicht – Details in der Log-Datei.';
+      $('#mob-state').style.color = m.error ? 'var(--err)' : '';
+      $('#mob-pw-hint').textContent = `Fragt das Handy einmal ab. Mindestens ${m.min_password} Zeichen.` + (m.has_password ? ' Ein neues Passwort meldet alle Geräte ab.' : '');
+      $('#mob-pw').placeholder = m.has_password ? '✓ Passwort gespeichert – nur zum Ändern neu eingeben' : 'Passwort festlegen';
+      $('#mob-dev').textContent = m.devices === 1 ? '1 Gerät' : `${m.devices} Geräte`;
+      const code = (k, url, title) => `<div class="mob-link"><img src="/api/mobile/qr/${k}?u=${encodeURIComponent(url)}" alt="QR-Code"><div><b>${title}</b><code>${esc(url)}</code></div></div>`;
+      const ts = m.tailscale === 'ok' ? '' : m.tailscale === 'missing'
+        ? '<p>Für unterwegs braucht es <b>Tailscale</b> (kostenlos): auf diesem PC und am Handy installieren und mit demselben Konto anmelden. <a href="https://tailscale.com/download" target="_blank" rel="noopener">tailscale.com/download</a></p>'
+        : '<p><b>Tailscale ist nicht verbunden.</b> Am PC das Tailscale-Symbol unten rechts anklicken und verbinden.</p>';
+      $('#mob-links').hidden = !m.on || !m.running;
+      $('#mob-links').innerHTML = `<h3>Aufs Handy bringen</h3>${ts}
+        ${m.ts_url ? code('ts', m.ts_url, 'Überall (mit Tailscale)') : ''}${m.lan_url ? code('lan', m.lan_url, 'Nur zu Hause im WLAN') : ''}
+        ${m.ts_url || m.lan_url ? `<ol class="mob-steps">${m.ts_url ? '<li>Am Handy die App „Tailscale“ öffnen und verbinden.</li>' : ''}
+          <li>Mit der Kamera den QR-Code scannen und die Seite öffnen.</li>
+          <li>iPhone: in Safari auf Teilen und dann „Zum Home-Bildschirm“ tippen. Android: im Chrome-Menü „Zum Startbildschirm hinzufügen“.</li>
+          <li>WAI Studio über das neue Symbol öffnen und mit dem Passwort anmelden.</li></ol>` : ''}`;
+    };
+    const send = async (path, body) => {
+      try { draw(await post(path, body)); this.flash(); return true; }
+      catch (e) { toast(e.message, 'err'); await load(); return false; }
+    };
+    const load = () => api('/api/mobile').then(draw).catch(e => { $('#mob-state').textContent = e.message; });
+    $('#mob-on').onchange = e => send('/api/mobile', { on: e.target.checked });
+    $('#mob-lan').onchange = e => send('/api/mobile', { lan: e.target.checked });
+    $('#mob-pw-save').onclick = async () => {
+      if (await send('/api/mobile', { password: $('#mob-pw').value })) { $('#mob-pw').value = ''; toast('Passwort gespeichert', 'ok'); }
+    };
+    $('#mob-pw').onkeydown = e => { if (e.key === 'Enter') $('#mob-pw-save').click(); };
+    $('#mob-out').onclick = () => send('/api/mobile/logout_all');
+    $('#set-nav [data-s="mobile"]').addEventListener('click', load);  // Zustand auffrischen (Tailscale an/aus, neue Geräte)
     await load();
   },
   async folders() {

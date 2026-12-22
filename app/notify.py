@@ -103,7 +103,7 @@ def job_done(job: dict, started: float):
     """Vom Arbeits-Thread der Engine nach jedem Auftrag. Abgebrochenes und reines Modell-Laden zählt nicht."""
     p = job.get("params") or {}
     mode = p.get("mode")
-    if mode == "load":
+    if mode == "load" or p.get("_remote"):  # vom Handy gestartet: am PC wartet niemand darauf
         return
     kind = mode if mode in ("video", "train") else "preview" if p.get("lora_preview") else "images"
     if job.get("status") == "fehler":

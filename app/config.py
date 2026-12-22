@@ -51,6 +51,7 @@ DEFAULTS = {
     "low_vram": False,
     "mac_save": None,  # Mac-Sparmodus: None = automatisch (bis 16 GB Arbeitsspeicher), True/False = an/aus
     "notify": {},      # Benachrichtigungen – Vorgaben und Prüfung in notify.py
+    "mobile": {},      # Handy-Zugang (mobile.py): Passwort-Hash und angemeldete Geräte – nie an die Oberfläche
     "vae_fp16_fix": True,
     # VAE: "" = wie vae_fp16_fix (fp16-fix bzw. im Modell), "builtin", "fp16fix" oder Dateiname aus models/vae
     "vae": "",

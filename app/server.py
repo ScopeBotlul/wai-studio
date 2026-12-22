@@ -25,7 +25,7 @@ from urllib.parse import quote
 from . import (characters, civitai, downloads, gallery, lora_info, lora_scan, models, selfupdate, tags, trainer,
                translate, updates)
 from . import pyswitch
-from . import notify
+from . import mobile, notify
 from . import video as video_mod
 from . import config as config_mod
 from .config import (CHECKPOINT_DIR, COMIC_DIR, LORA_DIR, OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, WEB_DIR, app_version,
@@ -221,6 +221,7 @@ def get_config():
     cfg.pop("rule34_api_key", None)
     cfg["booru_users"] = {k: v.get("user", "") for k, v in _booru_auth(load_config()).items()}
     cfg.pop("booru_auth", None)
+    cfg.pop("mobile", None)
     cfg["platform"] = "mac" if sys.platform == "darwin" else "win" if sys.platform == "win32" else "linux"
     return cfg
 
@@ -246,6 +247,7 @@ def set_config(body: dict):
     cfg.pop("civitai_api_key", None)
     cfg.pop("rule34_api_key", None)
     cfg.pop("booru_auth", None)
+    cfg.pop("mobile", None)
     return cfg
 
 
@@ -271,6 +273,35 @@ def test_notify():
     if err:
         raise HTTPException(500, f"Meldung konnte nicht angezeigt werden: {err}")
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ Handy-Zugang (eigener Server, siehe mobile.py)
+@app.get("/api/mobile")
+def get_mobile():
+    return mobile.info_pc()
+
+
+@app.post("/api/mobile")
+def set_mobile(body: dict):
+    try:
+        return mobile.configure(body)
+    except ValueError as e:
+        _err(e)
+
+
+@app.post("/api/mobile/logout_all")
+def mobile_logout_all():
+    mobile.logout_all()
+    return mobile.info_pc()
+
+
+@app.get("/api/mobile/qr/{kind}")
+def mobile_qr(kind: str):
+    """QR-Code mit der Adresse (kind: ts | lan) – nur die eigenen Adressen, ohne Passwort."""
+    url = mobile.info_pc().get(f"{kind}_url") if kind in ("ts", "lan") else None
+    if not url:
+        raise HTTPException(404, "Keine Adresse")
+    return Response(mobile.qr_png(url), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/config/update-source")
@@ -2106,3 +2137,4 @@ async def _no_stale_ui(request: Request, call_next):
 app.mount("/train-img", StaticFiles(directory=trainer.TRAIN_DIR), name="train-img")
 app.mount("/outputs", StaticFiles(directory=OUTPUT_DIR), name="outputs")
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+mobile.start()

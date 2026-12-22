@@ -363,6 +363,7 @@
         <button data-s="folders"><i>📁</i>Modell-Ordner</button>
         <button data-s="look"><i>🎨</i>Aussehen</button>
         <button data-s="notify"><i>🔔</i>Benachrichtigungen</button>
+        <button data-s="mobile"><i>📱</i>Handy</button>
         <button data-s="updates"><i>⬆</i>Updates</button>
         <button data-s="debug"><i>🛠</i>Fehlersuche</button>
         <div class="set-auto"><span id="set-saved">✓ Gespeichert</span><span class="hint">Änderungen werden automatisch gespeichert.</span></div>
@@ -491,6 +492,24 @@
             <label class="srow"><span><b>Fehler</b><span class="hint">Wenn etwas davon fehlschlägt.</span></span>
               <input type="checkbox" class="tgl" id="ntf-errors"></label>
           </div>
+        </div>
+
+        <!-- Handy -->
+        <div class="set-page" data-s="mobile">
+          <h2>Handy</h2>
+          <p class="set-lead">Vom iPhone oder Android-Handy aus generieren und die Galerie ansehen, auch von unterwegs. Gerechnet wird weiter hier: Der PC muss an sein und WAI Studio laufen.</p>
+          <div class="set-card">
+            <label class="srow"><span><b>Zugang vom Handy</b><span class="hint" id="mob-state"></span></span>
+              <input type="checkbox" class="tgl" id="mob-on"></label>
+            <div class="sfield"><b>Passwort</b><span class="hint" id="mob-pw-hint"></span>
+              <div class="row"><input id="mob-pw" type="password" autocomplete="new-password" style="flex:1;margin:0"><button class="btn primary" id="mob-pw-save">Speichern</button></div></div>
+            <label class="srow"><span><b>Auch direkt im Heimnetz</b><span class="hint">Ohne Tailscale, nur zu Hause im WLAN. Die Verbindung ist dabei nicht verschlüsselt, also nur im eigenen WLAN einschalten. Fragt die Windows-Firewall nach, „Private Netzwerke“ erlauben.</span></span>
+              <input type="checkbox" class="tgl" id="mob-lan"></label>
+            <div class="srow"><span><b>Angemeldete Geräte</b><span class="hint" id="mob-dev"></span></span>
+              <button class="btn small" id="mob-out">Alle abmelden</button></div>
+          </div>
+          <div class="set-card" id="mob-links"></div>
+          <p class="hint">Vom Handy aus geht nur Generieren, Galerie ansehen, Speichern, Favoriten und Abbrechen. Löschen, Einstellungen, Ordner und deine gespeicherten Zugänge sind von dort nicht erreichbar.</p>
         </div>
 
         <!-- Updates -->
