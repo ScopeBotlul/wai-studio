@@ -1,8 +1,8 @@
 {
-  "version": "1.6.6",
+  "version": "1.6.7",
   "name": "WAI Studio",
   "changes": [
-    "Windows: Beim Schließen kann WAI Studio unten rechts neben der Uhr weiterlaufen. Beim ersten Schließen wird gefragt, ändern unter Einstellungen → Aussehen → Fenster",
+    "Die Frage beim ersten Schließen ist jetzt ein eigenes Fenster im Stil der App statt einer Windows-Meldung",
     "Dafür WAI Studio nach dem Update einmal ganz schließen und neu öffnen"
   ]
 }

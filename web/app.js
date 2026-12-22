@@ -3630,7 +3630,7 @@ const SET = {
       toast(`VAE: ${$('#set-vae').selectedOptions[0].textContent} – gilt ab dem nächsten Bild`, 'ok'); this.flash();
       this.vaes();
     };
-    // Schließen → neben die Uhr. Beantwortet man die Frage beim ersten Schließen, ruft das Fenster SET.tray() auf (app/tray.py)
+    // Schließen → neben die Uhr (app/tray.py)
     $('#set-tray').onchange = async e => {
       try { await post('/api/config', { close_to_tray: e.target.checked }); this.flash(); } catch (x) { toast('Nicht gespeichert: ' + x.message, 'err'); this.tray(); }
     };
@@ -3648,6 +3648,31 @@ const SET = {
     $('#fold-detect').onclick = () => this.detect();
     await this.load();
     this.folders();
+  },
+  /* Frage beim ersten Schließen des App-Fensters, aufgerufen von app/tray.py. true = die Frage steht da.
+     <dialog> liegt über allem (auch über Vollbild) und hält den Tastatur-Fokus. */
+  askClose() {
+    if ($('#close-ask')) return true;
+    const d = document.createElement('dialog');
+    d.id = 'close-ask'; d.setAttribute('aria-labelledby', 'close-t');
+    d.innerHTML = `<div><img src="icon.png" alt=""><h3 id="close-t">WAI Studio schließen?</h3>
+      <button class="close-opt" data-k="1"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 7.5v5.5M9.5 10.8 12 13.3l2.5-2.5"/></svg>
+        <span><b>Im Hintergrund weiterlaufen</b><small>Das Symbol bleibt unten rechts neben der Uhr, manchmal hinter dem Pfeil ^. Bilder, Downloads und der Handy-Zugang laufen weiter.</small></span></button>
+      <button class="close-opt" data-k="0"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+        <span><b>Beenden</b><small>WAI Studio wird ganz geschlossen.</small></span></button>
+      <div class="close-foot"><span class="hint">Wird nur einmal gefragt. Ändern: Einstellungen → Aussehen.</span><button class="btn" data-x autofocus>Abbrechen</button></div></div>`;
+    d.onclose = () => d.remove();  // auch Esc
+    d.onkeydown = e => { if (e.key !== 'Escape') e.stopPropagation(); };  // keine Tastenkürzel der Seite dahinter
+    d.onclick = async e => {
+      if (e.target === d || e.target.closest('[data-x]')) return d.close();  // daneben oder Abbrechen: offen bleiben
+      const b = e.target.closest('[data-k]');
+      if (!b) return;
+      d.close();
+      try { await window.pywebview.api.close_answer(b.dataset.k === '1'); this.tray(); } catch (x) { toast('Schließen: ' + (x.message || x), 'err'); }
+    };
+    document.body.appendChild(d);
+    d.showModal();
+    return true;
   },
   tray(c) {
     if (!c) return api('/api/config').then(x => this.tray(x)).catch(() => {});

@@ -281,6 +281,7 @@ class WindowApi:
     # pywebview es rekursiv (Endlosschleife über win.native …).
     def __init__(self):
         self._win = None
+        self._tray = None
         self._fs = False
 
     def fullscreen(self, on):
@@ -288,6 +289,12 @@ class WindowApi:
         if self._win and on != self._fs:
             self._win.toggle_fullscreen()
             self._fs = on
+        return True
+
+    def close_answer(self, keep):
+        """Antwort auf „WAI Studio schließen?“ (SET.askClose in web/app.js)"""
+        if self._tray:
+            self._tray.answer(keep is True)
         return True
 
 
@@ -472,7 +479,7 @@ def _window(args, url: str, webview):
         os.environ[k] = f"{os.environ.get(k, '')} --disable-background-timer-throttling".strip()
         try:
             from app.tray import Tray
-            tray = Tray(win, ICON, TITLE, url, args.port, lambda: state["ready"], on_closing)
+            tray = api._tray = Tray(win, ICON, TITLE, url, args.port, lambda: state["ready"], on_closing)
             win.events.shown += tray.attach
             env["WAI_TRAY"] = "1"
         except Exception as e:  # noqa: BLE001

@@ -30,8 +30,8 @@ def _save(url: str, on: bool):
     config.update(lambda c: c.update({KEY: on}))
 
 
-def _ask(hwnd: int, title: str) -> bool | None:
-    """Ja → True, Nein → False, Abbrechen → None"""
+def _ask_windows(hwnd: int, title: str) -> bool | None:
+    """Ersatz, wenn die Seite hängt: Windows-Meldung. Ja → True, Nein → False, Abbrechen → None"""
     u = ctypes.WinDLL("user32")
     u.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
     r = u.MessageBoxW(hwnd, QUESTION, title, 0x3 | 0x20 | 0x100 | 0x10000)  # Ja/Nein/Abbrechen, Vorgabe Nein, vorne
@@ -89,20 +89,13 @@ class Tray:
     def _ui_may_close(self, forced: bool) -> bool:
         """forced: Windows fährt herunter oder „Task beenden“ – dann weder fragen noch verstecken."""
         if not forced and not self.leaving:
-            if self._asking:
-                return False  # die Frage steht schon da
             keep = config.load_config().get(KEY)
-            if keep is None and self._ready():
-                self._asking = True
-                try:
-                    keep = _ask(self._win.native.Handle.ToInt64(), self._title)
-                finally:
-                    self._asking = False
-                if keep is None:
-                    return False  # Abbrechen: offen lassen, beim nächsten Mal wieder fragen
-                _save(self._url, keep)
-                if keep:  # Schalter in den offenen Einstellungen nachziehen
-                    threading.Thread(target=self._refresh, daemon=True).start()
+            if keep is None and self._ready():  # offen lassen und fragen, die Antwort kommt über answer()
+                if not self._asking:
+                    self._asking = True
+                    self._ui_show()  # war es minimiert, sähe man die Frage sonst nicht
+                    threading.Thread(target=self._ask, daemon=True).start()
+                return False
             if keep is True:
                 self._icon.Visible = True
                 self._win.native.WindowState = self._minimized  # nur versteckt würde die Seite mit voller Bildrate weiterzeichnen
@@ -111,11 +104,43 @@ class Tray:
         self.leaving = self._may_quit()
         return self.leaving
 
-    def _refresh(self):
+    def _ask(self):
+        """Die Frage zeigt die Seite selbst (SET.askClose). Antwortet sie nicht, fragt Windows – sonst käme man bei einer
+        hängenden Seite nicht mehr hinaus."""
+        from System import Action
+        if self._js("SET.askClose()", 2) is True:
+            self._asking = False
+        else:
+            self._win.native.BeginInvoke(Action(self._ui_ask_windows))
+
+    def _js(self, code: str, wait: float):
+        out, done = [None], threading.Event()
+
+        def run():
+            try:
+                out[0] = self._win.evaluate_js(code)
+            except Exception as e:  # noqa: BLE001
+                print("Seite antwortet nicht:", e)
+            done.set()
+        threading.Thread(target=run, daemon=True).start()
+        done.wait(wait)
+        return out[0]
+
+    def _ui_ask_windows(self):
         try:
-            self._win.evaluate_js("SET.tray(); 0")
-        except Exception as e:  # noqa: BLE001 – dann stimmt der Schalter eben erst nach dem Neuladen
-            print("Seite nicht aufgefrischt:", e)
+            keep = _ask_windows(self._win.native.Handle.ToInt64(), self._title)
+        finally:
+            self._asking = False
+        if keep is not None:
+            self.answer(keep)
+            if keep:  # Schalter nachziehen; eine verspätet doch noch gezeigte Frage der Seite wegnehmen
+                threading.Thread(target=self._js, args=("SET.tray(); document.querySelector('#close-ask')?.remove(); 0", 5), daemon=True).start()
+
+    def answer(self, keep: bool):
+        """Antwort merken und das Fenster noch einmal schließen – jetzt weiß es, was zu tun ist."""
+        from System import Action
+        _save(self._url, keep)
+        self._win.native.BeginInvoke(Action(self._win.native.Close))
 
     def _ui_show(self):
         form, u = self._win.native, ctypes.WinDLL("user32")
