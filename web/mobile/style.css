@@ -96,7 +96,13 @@ details[open] > summary::after { transform: rotate(-90deg); }
 .res-bar { position: absolute; inset: auto 0 0; padding: 22px 12px 10px; background: linear-gradient(transparent, #000c); font-size: 14px; }
 .res-bar div { height: 5px; border-radius: 3px; background: #fff3; margin-top: 6px; overflow: hidden; }
 .res-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
-.res .keep { position: absolute; right: 10px; bottom: 10px; background: #171a23e6; }
+/* Speichern wie am PC: farbiger Knopf, danach grüner Hinweis */
+.btn.keep { background: linear-gradient(90deg, var(--accent), #a16ce7); border: 0; color: #fff; font-weight: 600; }
+.saved-ok { color: #6fdc95; font-size: 14px; }
+.btn.saved-ok { background: none; border-color: transparent; padding: 0 8px; opacity: 1; }
+.res .keep, .res .saved-ok { position: absolute; right: 10px; bottom: 10px; }
+.res .keep { border-radius: 8px; box-shadow: 0 2px 10px #0008; }
+.res .saved-ok { padding: 7px 12px; border-radius: 8px; background: #171a23e6; }
 .strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
 .strip:empty { display: none; }
 .strip button { flex: none; width: 58px; height: 74px; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: var(--panel); }
@@ -206,6 +212,7 @@ body.blur .n img, body.blur img.n { filter: blur(18px); }
 .view-info p { margin: 0 0 10px; }
 .view-info b { display: block; color: var(--muted); font-weight: 600; }
 .view-act { display: flex; gap: 8px; padding: 10px 12px calc(var(--sb) + 10px); }
+.view-act .btn { padding: 0 12px; font-size: 15px; }
 .view-act .primary { flex: 1; }
 
 .job + .job { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }

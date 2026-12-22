@@ -1,8 +1,7 @@
 {
-  "version": "1.6.7",
+  "version": "1.6.8",
   "name": "WAI Studio",
   "changes": [
-    "Die Frage beim ersten Schließen ist jetzt ein eigenes Fenster im Stil der App statt einer Windows-Meldung",
-    "Dafür WAI Studio nach dem Update einmal ganz schließen und neu öffnen"
+    "Handy: Der Knopf zum Speichern eines Bildes sieht jetzt aus wie am PC"
   ]
 }

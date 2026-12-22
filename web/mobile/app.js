@@ -424,10 +424,10 @@ function drawResults() {
   const r = S.results[S.sel] || S.results[0], box = $('#res');
   if (!r) box.innerHTML = '<div class="res-empty">Hier erscheinen deine Bilder</div>';
   else {
-    box.innerHTML = `<img src="/outputs/${esc(enc(pathOf(r)))}" alt="Ergebnis"><button class="btn small keep" ${unsaved(r) ? '' : 'disabled'}>${unsaved(r) ? '💾 In Galerie' : '✓ In der Galerie'}</button>`;
+    box.innerHTML = `<img src="/outputs/${esc(enc(pathOf(r)))}" alt="Ergebnis">${unsaved(r) ? '<button class="btn small keep">💾 Speichern</button>' : '<span class="saved-ok">✓ In der Galerie</span>'}`;
     $('img', box).onclick = () => View.open(S.results.map(x => ({ path: pathOf(x), res: x })), S.results.indexOf(r));
     $('img', box).onerror = () => gone(r);
-    $('.keep', box).onclick = () => keep(r);
+    if ($('.keep', box)) $('.keep', box).onclick = () => keep(r);
   }
   $('#strip').innerHTML = S.results.length > 1 ? S.results.map((x, i) => `<button class="${x === r ? 'on' : ''}" data-i="${i}" aria-label="Bild ${i + 1}"><img src="/thumb/${esc(enc(pathOf(x)))}" loading="lazy" alt=""></button>`).join('') : '';
   $$('#strip button').forEach(b => { b.onclick = () => { S.sel = +b.dataset.i; save(); drawResults(); }; });
@@ -577,10 +577,11 @@ const View = {
     if (!$('#v-panel').hidden) this.showInfo();
   },
   btn() {
-    const it = this.cur, b = $('#v-main');
-    $('#v-del').hidden = !can('del_images') || (!!it.res && unsaved(it.res));
-    b.disabled = !!it.res && !unsaved(it.res);
-    b.textContent = it.res ? (unsaved(it.res) ? '💾 In Galerie' : '✓ In der Galerie') : it.fav ? '★ Favorit' : '☆ Favorit';
+    const it = this.cur, b = $('#v-main'), neu = !!it.res && unsaved(it.res), da = !!it.res && !neu;  // neues Bild: noch nicht / schon gespeichert
+    $('#v-del').hidden = !can('del_images') || neu;
+    b.disabled = da;
+    b.classList.toggle('keep', neu); b.classList.toggle('saved-ok', da);
+    b.textContent = neu ? '💾 Speichern' : da ? '✓ In der Galerie' : it.fav ? '★ Favorit' : '☆ Favorit';
     b.setAttribute('aria-pressed', !it.res && it.fav);
   },
   async load() {
