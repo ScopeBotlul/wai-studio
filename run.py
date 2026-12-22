@@ -155,6 +155,8 @@ def _single_instance(port: int, url: str, window: bool, browser: bool = True) ->
         if k.WaitForSingleObject(_mutex, 500) in (0, 0x80):  # alte Instanz hat sich beendet → Sperre übernommen
             return _claim(port)
     hwnd = _find_window(port)
+    if not hwnd and _wake(port):  # lag neben der Uhr: einfach wieder zeigen
+        return False
     _msg("WAI Studio läuft bereits.\n\n"
          + ("Das vorhandene Fenster wird nach vorne geholt." if hwnd else
             "Es ist noch geöffnet oder startet gerade. Bitte das vorhandene Fenster benutzen."))
@@ -162,6 +164,24 @@ def _single_instance(port: int, url: str, window: bool, browser: bool = True) ->
         _to_front(hwnd)
     elif not window and browser and _responds(url):
         webbrowser.open(url)
+    return False
+
+
+def _wake(port: int) -> bool:
+    """Versteckt neben der Uhr laufendes WAI Studio wieder zeigen."""
+    try:
+        from app.tray import wake
+        if not wake(port):
+            return False
+    except Exception as e:  # noqa: BLE001
+        print("Fenster zeigen:", e)
+        return False
+    for _ in range(50):
+        hwnd = _find_window(port)
+        if hwnd:
+            _to_front(hwnd)
+            return True
+        time.sleep(0.1)
     return False
 
 
@@ -445,10 +465,29 @@ def _window(args, url: str, webview):
                              "beschädigen. Trotzdem schließen?", yesno=True):
             return False
         return True
-    try:
-        win.events.closing += on_closing
-    except Exception:  # noqa: BLE001 – sehr alte pywebview-Version
-        pass
+    tray = None
+    if sys.platform == "win32":  # Schließen kann das Fenster auch neben die Uhr legen
+        # Versteckte Seiten bremst Edge nach 5 Minuten auf einen Takt pro Minute – „Endlos“ und Warteschlangen stünden fast still
+        k = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+        os.environ[k] = f"{os.environ.get(k, '')} --disable-background-timer-throttling".strip()
+        try:
+            from app.tray import Tray
+            tray = Tray(win, ICON, TITLE, url, args.port, lambda: state["ready"], on_closing)
+            win.events.shown += tray.attach
+            env["WAI_TRAY"] = "1"
+        except Exception as e:  # noqa: BLE001
+            print("Symbol neben der Uhr nicht verfügbar:", e)
+            tray = None
+    if not tray:
+        try:
+            win.events.closing += on_closing
+        except Exception:  # noqa: BLE001 – sehr alte pywebview-Version
+            pass
+
+    def leave():
+        if tray:
+            tray.leaving = True
+        win.destroy()
 
     def supervise():
         try:
@@ -487,11 +526,11 @@ def _window(args, url: str, webview):
                 # Code 0: Start bewusst abgebrochen (Port belegt → Abbrechen). Sonst Startfehler → Meldung
                 if rc != 0 and _start_failed(rc):
                     continue
-                win.destroy()
+                leave()
                 return
             if not _msg(f"Der WAI-Server wurde unerwartet beendet (Code {rc}).\n\nDetails stehen in {LOG}.\n"
                         "Neu starten?", retry=True):
-                win.destroy()
+                leave()
                 return
             win.load_html(LOADING)
 

@@ -1,8 +1,8 @@
 {
-  "version": "1.6.5",
+  "version": "1.6.6",
   "name": "WAI Studio",
   "changes": [
-    "Merkliste (🔖) auch am Handy: PC und Handy zeigen jetzt dieselbe Liste. Bisher Gemerktes wird automatisch übernommen",
-    "Handy-Einstellungen am PC: Anklicken vergrößert den QR-Code"
+    "Windows: Beim Schließen kann WAI Studio unten rechts neben der Uhr weiterlaufen. Beim ersten Schließen wird gefragt, ändern unter Einstellungen → Aussehen → Fenster",
+    "Dafür WAI Studio nach dem Update einmal ganz schließen und neu öffnen"
   ]
 }

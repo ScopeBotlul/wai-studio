@@ -3630,6 +3630,10 @@ const SET = {
       toast(`VAE: ${$('#set-vae').selectedOptions[0].textContent} – gilt ab dem nächsten Bild`, 'ok'); this.flash();
       this.vaes();
     };
+    // Schließen → neben die Uhr. Beantwortet man die Frage beim ersten Schließen, ruft das Fenster SET.tray() auf (app/tray.py)
+    $('#set-tray').onchange = async e => {
+      try { await post('/api/config', { close_to_tray: e.target.checked }); this.flash(); } catch (x) { toast('Nicht gespeichert: ' + x.message, 'err'); this.tray(); }
+    };
     // Fehlersuche: Konsole sofort ein-/ausblenden (gespeichert für den nächsten Start)
     $('#set-console').onchange = async e => {
       CONFIG = await post('/api/config', { show_console: e.target.checked });
@@ -3645,8 +3649,15 @@ const SET = {
     await this.load();
     this.folders();
   },
+  tray(c) {
+    if (!c) return api('/api/config').then(x => this.tray(x)).catch(() => {});
+    $('#set-win').hidden = c.platform !== 'win';
+    $('#set-tray').checked = c.close_to_tray === true;
+    $('#set-tray-late').hidden = c.tray;
+  },
   async load() {
     CONFIG = await api('/api/config');
+    this.tray(CONFIG);
     $('#set-base').value = CONFIG.civitai_base_url; $('#set-base').oninput();
     $('#set-nsfw').checked = CONFIG.show_nsfw; $('#set-blur').checked = CONFIG.blur_nsfw;
     $('#set-noobai').checked = CONFIG.include_noobai; $('#set-lowvram').checked = CONFIG.low_vram;

@@ -43,6 +43,7 @@ DEFAULTS = {
     "show_nsfw": False,
     "show_console": False,
     "theme": None,           # Farbschema (Einstellungen), wird von web/theme.js verwaltet   # Konsole zur Fehlersuche (Einstellungen)
+    "close_to_tray": None,   # Schließen legt das Fenster neben die Uhr (tray.py). None = beim ersten Schließen fragen
     "blur_nsfw": True,
     "include_noobai": False,
     "checkpoint": "",
