@@ -705,6 +705,10 @@ def lora_make_preview(body: dict):
     p = models.find_lora(name)
     if not p:
         raise HTTPException(404, "LoRA nicht gefunden")
+    # Schutz vor Hunderten gleichzeitigen Vorschau-Aufträgen (ältere Version / mehrere offene Tabs):
+    # die belegen den Server und lassen den Grafikspeicher überlaufen
+    if ENGINE.waiting("lora_preview") >= 3:
+        raise HTTPException(429, "Es werden gerade schon Vorschaubilder erzeugt – bitte warten, bis sie fertig sind (Seite neu laden, falls sie noch alt ist).")
     meta = lora_info.analyze(p)
     a = meta.get("activation") or {}
     v = (a.get("variants") or [None])[0] or {}

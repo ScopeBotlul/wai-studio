@@ -505,6 +505,12 @@ class Engine:
         self.q.put(job_id)
         return job_id
 
+    def waiting(self, key: str) -> int:
+        """Wie viele wartende/laufende Aufträge diesen Parameter gesetzt haben (z. B. „lora_preview“)."""
+        with self._lock:
+            return sum(1 for j in self.jobs.values() if j.get("status") in ("wartet", "läuft")
+                       and not j.get("cancel") and (j.get("params") or {}).get(key))
+
     def get_job(self, job_id: str) -> dict | None:
         with self._lock:
             job = self.jobs.get(job_id)
@@ -831,7 +837,7 @@ class Engine:
         cls, kw = table.get(name, table["Euler a"])
         return cls.from_config(c, **kw)
 
-    def _apply_loras(self, loras: list[dict], n_regions: int = 0) -> dict:
+    def _apply_loras(self, loras: list[dict], n_regions: int = 0, keep: bool = True) -> dict:
         """Lädt/aktiviert die LoRAs. Bereichs-LoRAs (gültiger „region“-Index) wirken in den Text-Encodern nur
         beim Text ihres eigenen Bereichs (siehe _te_region), im UNet per Maske (_regional_lora_hooks)."""
         names, weights, amap, region, loaded_new = [], [], {}, {}, False
@@ -881,7 +887,9 @@ class Engine:
             self._te_key = None
         # Speicher: höchstens LORA_POOL LoRAs behalten, die am längsten unbenutzten zuerst entfernen
         unused = [a for a in self.loaded_loras if a not in names]
-        pool = 0 if self.mac_save else LORA_POOL
+        # Kein Vorrat bei wenig Speicher und bei Vorschau-Aufträgen („Vorschau für alle“: jede LoRA nur einmal –
+        # sonst liegen ständig mehrere fremde LoRAs im Grafikspeicher, was kleinere Karten überlaufen lässt)
+        pool = 0 if (self.mac_save or self.low_vram or not keep) else LORA_POOL
         drop = unused[:max(0, len(self.loaded_loras) - max(pool, len(names)))]
         # geänderte Dateien (neuer Hash, gleicher Name) sofort entfernen
         drop += [a for a in unused if a not in drop and self.loaded_loras[a] in amap]
@@ -1107,7 +1115,7 @@ class Engine:
                 self._release_controlnet(depth=True)
 
         regions = [r for r in (p.get("regions") or []) if str(r.get("prompt", "")).strip()] if mode == "txt2img" else []
-        amap = self._apply_loras(p.get("loras"), n_regions=len(regions))
+        amap = self._apply_loras(p.get("loras"), n_regions=len(regions), keep=not p.get("lora_preview"))
         ip = p.get("ip") or None
         self._setup_ip_adapter(ip, job)
         ip_images = [decode_image(i) for i in (ip or {}).get("images", [])] if self.ip_variant else []

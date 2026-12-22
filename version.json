@@ -1,8 +1,9 @@
 {
-  "version": "1.5.95",
+  "version": "1.5.96",
   "name": "WAI Studio",
   "changes": [
-    "„Vorschau für alle erzeugen“ funktioniert jetzt auch mit sehr vielen LoRAs: die Vorschaubilder werden nacheinander erzeugt statt alle auf einmal, eigene Bilder kommen zwischendurch dran",
-    "Fortschritt („Vorschau 12 von 300“) und „■ Stopp“ in der Kopfzeile unter LoRA-Browser → Installiert; nach drei Fehlern hintereinander hält die Reihe an"
+    "„Vorschau für alle“ schont den Grafikspeicher: jede Vorschau-LoRA wird danach sofort wieder entladen statt mehrere vorzuhalten – gegen Abstürze, die auch Discord mitreißen",
+    "Kurze Pause zwischen den Vorschaubildern; der Server nimmt höchstens drei wartende Vorschau-Aufträge an (schützt vor alten Tabs, die alle auf einmal schicken)",
+    "Im Wenig-VRAM-Modus bleiben generell keine unbenutzten LoRAs mehr im Grafikspeicher"
   ]
 }

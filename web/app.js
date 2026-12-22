@@ -2333,6 +2333,8 @@ const LPREV = {
     this.pumping = true;
     while (this.queue.length) {
       const name = this.queue.shift(), r = this.run;
+      if (r.done) await sleep(1500);  // kurze Pause: Grafikkarte und andere Programme (Discord, Browser) kommen zu Luft
+      if (this.run !== r) { this.release(name); if (!this.run) break; continue; }  // während der Pause gestoppt
       const ok = await this.make(name, true);
       if (!this.run) break;  // gestoppt
       if (this.run !== r) continue;  // gestoppt und gleich neu gestartet – zählt zur alten Reihe
