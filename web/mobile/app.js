@@ -76,6 +76,7 @@ function fill() {
   ['hscale', 'hden', 'hsteps'].forEach(k => { $('#' + k).value = S[k]; });
   $('#hires').checked = S.hires; $('#quality').checked = S.quality; $('#blur').checked = S.blur;
   labels(); drawLoras();
+  if ($('#de').textContent) German.show();
 }
 function labels() {
   const de = v => String(v).replace('.', ','), snap = v => Math.round(v / 64) * 64;
@@ -109,7 +110,23 @@ $('#clear-prompt').onclick = () => {
 // ============================================================ Prompt & LoRAs
 const norm = t => t.trim().toLowerCase().replace(/_/g, ' ');
 const split = t => t.split(',').map(x => x.trim()).filter(Boolean);
-function setPrompt(t) { S.prompt = $('#prompt').value = t; save(); }
+function setPrompt(t) { S.prompt = $('#prompt').value = t; save(); if ($('#de').textContent) German.show(); }
+/* Zeile „🇩🇪 …“ unter dem Prompt: was die Tags auf Deutsch heißen (wie am PC) */
+const German = {
+  cache: new Map(),
+  show() {
+    clearTimeout(this.t);
+    this.t = setTimeout(async () => {
+      const tags = split(S.prompt.replace(/\n/g, ',')), need = tags.filter(t => !this.cache.has(t));
+      if (need.length) {
+        try { const r = await api('/api/tags/german', { tags: need }); need.forEach(t => this.cache.set(t, r[t] || null)); } catch { return; }
+      }
+      const de = split(S.prompt.replace(/\n/g, ',')).map(t => this.cache.get(t)).filter(Boolean);
+      $('#de').textContent = de.length ? '🇩🇪 ' + de.join(' · ') : '';
+    }, 250);
+  },
+};
+['focus', 'input'].forEach(e => $('#prompt').addEventListener(e, () => German.show()));
 /* Tags vorne einfügen, ohne vorhandene zu verdoppeln; Ergebnis: was wirklich neu dazukam */
 function addTags(tags) {
   const have = new Set(split(S.prompt).map(norm)), add = [];
@@ -123,15 +140,26 @@ function removeTags(tags) {
 }
 
 const img = (src, cls) => src ? `<img class="${cls}" src="${esc(src)}" loading="lazy" alt="">` : `<div class="${cls} ph"></div>`;
+const star = l => l.fav == null ? '' : `<i class="star${l.fav ? ' on' : ''}" role="button" aria-label="Favorit" aria-pressed="${!!l.fav}">${l.fav ? '★' : '☆'}</i>`;
+async function favLora(name) {
+  const all = [...(Picker.list || []), ...S.loras].filter(l => l.name === name), on = !all[0].fav;
+  try { await api('/api/loras/favorite', { name, on }); } catch (e) { return fail(e); }
+  all.forEach(l => { l.fav = on; });
+  drawLoras(); save();
+  const b = $(`#l-grid button[data-n="${CSS.escape(name)}"]`);  // Karte bleibt an ihrem Platz, neu sortiert wird beim nächsten Öffnen
+  if (b) { b.classList.toggle('f', on); $('.star', b).outerHTML = star(all[0]); }
+  toast(on ? `„${all[0].title}“ ist jetzt Favorit` : `„${all[0].title}“ ist kein Favorit mehr`);
+}
 function drawLoras() {
   $('#loras').innerHTML = S.loras.map((l, i) => `<div class="lora" data-i="${i}">${img(l.preview, '')}
-    <div class="nm">${l.fav ? '<i class="star" role="img" aria-label="Favorit">★</i> ' : ''}${esc(l.title)}</div>
+    <div class="nm">${star(l)}${esc(l.title)}</div>
     <div class="w"><input type="range" min="0" max="1.5" step="0.05" value="${l.weight}" aria-label="Gewicht"><span>${l.weight.toFixed(2)}</span></div>
     <button class="x" aria-label="LoRA entfernen">✕</button></div>`).join('');
   $$('.lora').forEach(el => {
     const l = S.loras[+el.dataset.i];
     $('input', el).oninput = e => { l.weight = +e.target.value; $('.w span', el).textContent = l.weight.toFixed(2); save(); };
     $('.x', el).onclick = () => dropLora(l.name);
+    if ($('.star', el)) $('.star', el).onclick = () => favLora(l.name);
   });
 }
 function dropLora(name) {
@@ -161,7 +189,7 @@ const Picker = {
     if (!this.list) $('#l-grid').innerHTML = '<p class="hint">Lade LoRAs …</p>';
     else this.draw();
     try { this.list = await api('/api/loras'); } catch (e) { fail(e); if (!this.list) this.close(); return; }
-    S.loras.forEach(l => { l.fav = !!this.list.find(x => x.name === l.name)?.fav; });  // am PC inzwischen geändert?
+    S.loras.forEach(l => { l.fav = this.list.find(x => x.name === l.name)?.fav; });  // am PC inzwischen geändert?
     drawLoras(); save();
     if (!$('#sheet').hidden) this.draw();
   },
@@ -170,7 +198,7 @@ const Picker = {
     const terms = norm($('#l-q').value).split(/\s+/).filter(Boolean), on = new Set(S.loras.map(l => l.name));
     const hits = this.list.filter(l => (!this.fav || l.fav) && terms.every(t => norm(`${l.title} ${l.name} ${l.words}`).includes(t)))
       .sort((a, b) => b.fav - a.fav || b.added - a.added);
-    $('#l-grid').innerHTML = hits.length ? hits.map(l => `<button data-n="${esc(l.name)}" class="${l.fav ? 'f ' : ''}${on.has(l.name) ? 'on' : ''}"><div class="th">${img(l.preview, 'im')}${l.fav ? '<i class="star" role="img" aria-label="Favorit">★</i>' : ''}</div><span>${esc(l.title)}</span></button>`).join('')
+    $('#l-grid').innerHTML = hits.length ? hits.map(l => `<button data-n="${esc(l.name)}" class="${l.fav ? 'f ' : ''}${on.has(l.name) ? 'on' : ''}"><div class="th">${img(l.preview, 'im')}${star(l)}</div><span>${esc(l.title)}</span></button>`).join('')
       : '<p class="hint">Keine passende LoRA gefunden.</p>';
   },
 };
@@ -181,10 +209,118 @@ $('#l-fav').onclick = e => { Picker.fav = !Picker.fav; e.currentTarget.setAttrib
 $('#l-grid').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
+  if (e.target.closest('.star')) return favLora(b.dataset.n);
   const on = S.loras.some(l => l.name === b.dataset.n);
   if (on) dropLora(b.dataset.n); else addLora(Picker.list.find(l => l.name === b.dataset.n));
   b.classList.toggle('on', S.loras.some(l => l.name === b.dataset.n));
 };
+
+// ============================================================ Vorschläge beim Tippen (Gegenstück am PC: TagAC in web/extras.js)
+/* Tag zum Vergleichen: ohne Klammern, Gewichtung und Unterstriche */
+const tagKey = t => t.replace(/\\\(/g, '\u0001').replace(/\\\)/g, '\u0002').replace(/^[\s(\[]+/, '').replace(/(:\s*-?[\d.]+\s*)?[)\]]+\s*$/, '')
+  .replace(/\u0001/g, '(').replace(/\u0002/g, ')').toLowerCase().replace(/[_\s]+/g, ' ').trim();
+const count = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
+const TagAC = {
+  ta: null, items: [], idx: 0, mute: false, cache: new Map(),
+  CAT: { character: 'Figur', copyright: 'Serie', artist: 'Künstler', meta: 'Meta', lora: 'LoRA' },
+  init() {
+    const box = $('#ac');
+    ['#prompt', '#negative'].forEach(s => {
+      const ta = $(s);
+      ta.addEventListener('input', () => this.input(ta));
+      ta.addEventListener('keydown', e => this.key(e));
+      ta.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== this.ta) this.close(); }, 150));
+    });
+    box.addEventListener('mousedown', e => e.preventDefault());  // Tastatur bleibt offen
+    box.onclick = e => { const b = e.target.closest('.ac-it'); if (b) this.accept(+b.dataset.i); };
+    visualViewport?.addEventListener('resize', () => this.place());
+  },
+  /* Der Tag, der gerade getippt wird (bis zum Cursor), und wo er im Text steht */
+  token(ta) {
+    const pos = ta.selectionStart, v = ta.value;
+    if (pos !== ta.selectionEnd) return null;
+    let i = pos - 1;
+    for (; i >= 0; i--) if (',\n{|['.includes(v[i]) || (v[i] === '(' && v[i - 1] !== '\\')) break;
+    const text = v.slice(i + 1, pos).trimStart();
+    if (text.length < 2 || text.includes(':') || text.startsWith('<')) return null;
+    return { text, start: pos - text.length, end: pos + v.slice(pos).match(/^(?:\\[()]|[^,\n|}\]):\\])*/)[0].length };
+  },
+  input(ta) {
+    clearTimeout(this.t);
+    const tk = this.mute ? null : this.token(ta);
+    if (!tk) return this.close();
+    this.t = setTimeout(async () => {
+      const q = tk.text.toLowerCase();
+      let r = this.cache.get(q);
+      if (!r) {
+        try { r = await api('/api/tags?q=' + encodeURIComponent(q)); } catch { return; }
+        if (this.cache.size > 300) this.cache.clear();
+        this.cache.set(q, r);
+      }
+      if (document.activeElement !== ta || this.token(ta)?.text !== tk.text) return;  // inzwischen weitergetippt
+      this.ta = ta; this.idx = 0;
+      this.items = r.filter(x => tagKey(x.tag) !== tagKey(tk.text) || r.length > 1);
+      this.draw();
+    }, 100);
+  },
+  /* Tags, die schon im selben Feld stehen – ohne den, der gerade getippt wird */
+  have(tk) {
+    const v = this.ta.value;
+    return new Set((v.slice(0, tk.start) + ',' + v.slice(tk.end)).split(/[,\n|{}]/).map(tagKey));
+  },
+  draw() {
+    const tk = this.items.length && this.token(this.ta);
+    if (!tk) return this.close();
+    const have = this.have(tk);
+    $('#ac').innerHTML = this.items.map((x, i) => {
+      const dup = have.has(tagKey(x.tag));
+      return `<div class="ac-it${i === this.idx ? ' on' : ''}${dup ? ' dup' : ''}" role="option" data-i="${i}"><span class="t">${esc(x.tag)}${x.alias ? `<small>← ${esc(x.alias)}</small>` : ''}${x.de ? `<small>${esc(x.de)}</small>` : ''}</span>
+        ${dup ? '<em>✓ schon im Prompt</em>' : ''}${this.CAT[x.cat] ? `<b class="c-${x.cat}">${this.CAT[x.cat]}</b>` : ''}${x.count ? `<span class="n">${count(x.count)}</span>` : ''}</div>`;
+    }).join('');
+    $('#ac').hidden = false; $('#ac').scrollTop = 0;
+    this.place();
+    $('#ac .on').scrollIntoView({ block: 'nearest' });
+  },
+  /* Unter dem Feld und über der Tastatur; ist dort zu wenig Platz, rückt die Seite ein Stück hoch */
+  place() {
+    if ($('#ac').hidden) return;
+    const vv = window.visualViewport, top = vv?.offsetTop || 0, end = top + (vv?.height || innerHeight);
+    let r = this.ta.getBoundingClientRect();
+    const miss = Math.min(210 - (end - r.bottom), r.top - top - 8);
+    if (miss > 0) { scrollBy(0, miss); r = this.ta.getBoundingClientRect(); }
+    Object.assign($('#ac').style, { left: r.left + scrollX + 'px', width: r.width + 'px', top: r.bottom + scrollY + 4 + 'px', maxHeight: Math.min(320, Math.max(120, end - r.bottom - 12)) + 'px' });
+  },
+  close() { clearTimeout(this.t); $('#ac').hidden = true; this.items = []; },
+  key(e) {
+    if ($('#ac').hidden || e.isComposing || e.ctrlKey || e.shiftKey) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { this.idx = (this.idx + (e.key === 'ArrowDown' ? 1 : -1) + this.items.length) % this.items.length; this.draw(); }
+    else if (e.key === 'Enter' || e.key === 'Tab') this.accept(this.idx);
+    else if (e.key === 'Escape') this.close();
+    else return;
+    e.preventDefault();
+  },
+  accept(i) {
+    const x = this.items[i], ta = this.ta, tk = ta && this.token(ta);
+    if (!x || !tk) return this.close();
+    const v = ta.value, dup = this.have(tk).has(tagKey(x.tag));
+    const open = /[([{|]\s*$/.test(v.slice(0, tk.start)), shut = /^\s*[:)\]}|]/.test(v.slice(tk.end));
+    this.close();
+    let { start, end } = tk, put;
+    if (dup && !open && !shut) {  // steht schon da: den getippten Rest samt Komma wieder herausnehmen
+      put = ''; end += v.slice(end).match(/^\s*,?[ \t]*/)[0].length;
+      toast(`„${x.tag}“ steht schon im Prompt`);
+    } else {
+      put = x.cat === 'lora' ? x.tag : x.tag.replace(/[()]/g, '\\$&');
+      if (!/^\s*[,:)\]}|]/.test(v.slice(end))) { put += ', '; end += v.slice(end).match(/^[ \t]*/)[0].length; }  // vor „:1.2)“ kein Komma
+    }
+    ta.focus();
+    ta.setRangeText(put, start, end, 'end');
+    this.mute = true;
+    ta.dispatchEvent(new Event('input'));  // merken wie getippt, aber ohne neue Vorschläge
+    this.mute = false;
+  },
+};
+TagAC.init();
 
 // ============================================================ Generieren
 function busy(on) {
@@ -474,6 +610,7 @@ function show(t) {
     if (t === 'gal' && scrollY < 5) Gal.load(true);  // schon ganz oben: neu laden
     return scrollTo({ top: 0, behavior: 'smooth' });
   }
+  TagAC.close();
   show.pos = { ...show.pos, [tab]: scrollY };
   tab = t;
   $$('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + t));

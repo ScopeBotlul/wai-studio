@@ -435,12 +435,34 @@ def output(path: str):
 
 @api.get("/api/loras")
 def loras():
-    """Installierte, passende LoRAs – nur, was die Auswahl am Handy zeigt (keine Ordnerpfade)."""
-    return [{"name": l["name"], "title": l["title"], "fav": l["fav"], "added": l["added"], "preview": l["preview"],
+    """Installierte, passende LoRAs – nur, was die Auswahl am Handy zeigt (keine Ordnerpfade).
+    fav = None: aus einem eingebundenen Ordner, lässt sich wie am PC nicht favorisieren."""
+    return [{"name": l["name"], "title": l["title"], "fav": None if l["external"] else l["fav"], "added": l["added"], "preview": l["preview"],
              "kind": (l.get("activation") or {}).get("kind") or "",
              "family": l.get("compat") or l.get("family") or "",
              "words": " ".join([*l.get("trainedWords", []), *(l.get("activation") or {}).get("trigger", [])])[:300]}
             for l in _srv().local_loras(all=False)]
+
+
+@api.post("/api/loras/favorite")
+def lora_favorite(body: dict):
+    name = str(body.get("name") or "")
+    if not any(l["name"] == name and not l["external"] for l in _srv().local_loras(all=False)):  # nur, was die Auswahl zeigt
+        raise HTTPException(404, "LoRA nicht gefunden")
+    return {"fav": _srv().lora_fav_set({"name": name, "on": body.get("on") is True})["fav"]}
+
+
+@api.get("/api/tags")
+def tag_search(q: str = ""):
+    """Vorschläge beim Tippen – dieselben wie am PC."""
+    return _srv().tag_search(q[:100])
+
+
+@api.post("/api/tags/german")
+def tags_german(body: dict):
+    """Deutsche Bedeutung der Tags für die Zeile unter dem Prompt (nur Wörterbuch, das Übersetzungsmodell bleibt aus)."""
+    tags = body.get("tags")
+    return _srv().translate_german({"tags": [str(t)[:200] for t in tags[:400]] if isinstance(tags, list) else []})
 
 
 @api.get("/api/loras/activation")

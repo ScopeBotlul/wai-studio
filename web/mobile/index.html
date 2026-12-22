@@ -38,6 +38,7 @@
 
     <div class="card">
       <textarea id="prompt" rows="4" placeholder="Prompt, z. B. 1girl, silver hair, night city" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Prompt"></textarea>
+      <div id="de"></div>
       <div id="loras"></div>
       <div class="row">
         <button class="btn" id="add-lora">＋ LoRA</button>
@@ -152,6 +153,7 @@
   <button class="btn big" id="inst-x">Im Browser weitermachen</button>
 </div>
 
+<div id="ac" role="listbox" aria-label="Vorschläge" hidden></div>
 <div id="toasts" role="status"></div>
 <script src="/app.js"></script>
 </body>

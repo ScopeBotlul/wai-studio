@@ -1,7 +1,8 @@
 {
-  "version": "1.6.2",
+  "version": "1.6.3",
   "name": "WAI Studio",
   "changes": [
-    "Handy: Favorisierte LoRAs haben jetzt wie am PC einen gelben Stern auf dem Bild, auch in der Liste unter dem Prompt"
+    "Handy: Vorschläge beim Tippen im Prompt wie am PC. Auch auf Deutsch: „rote Haare“ findet „red hair“. Unter dem Prompt steht die deutsche Bedeutung der Tags",
+    "Handy: LoRAs durch Antippen des Sterns favorisieren, in der Auswahl und unter dem Prompt"
   ]
 }

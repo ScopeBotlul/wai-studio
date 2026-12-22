@@ -138,7 +138,7 @@ Startet WAI nach einem Update nicht mehr, erscheint eine Meldung mit den letzten
 - **Benachrichtigungen** (Einstellungen → Benachrichtigungen): Meldung von Windows/macOS und Ton (Ping, Glocke, Melodie, Lautstärke), wenn Bilder, Videos, Training oder Downloads fertig sind oder fehlschlagen. Standard: nur wenn WAI Studio nicht vorne ist und es mindestens 20 Sekunden gedauert hat. Aufträge direkt hintereinander ergeben eine Meldung am Ende.
 
 ### 📱 Vom Handy aus (iPhone, Android)
-Generieren, Fortschritt und Zwischenbild verfolgen, abbrechen, LoRAs wählen, Hires-Fix und die Galerie ansehen (neue Bilder erscheinen von allein) – als Web-App auf dem Home-Bildschirm, ohne App Store. Gerechnet wird auf dem PC, er muss an sein und WAI Studio laufen.
+Generieren, Fortschritt und Zwischenbild verfolgen, abbrechen, Vorschläge beim Tippen, LoRAs wählen und favorisieren, Hires-Fix und die Galerie ansehen (neue Bilder erscheinen von allein) – als Web-App auf dem Home-Bildschirm, ohne App Store. Gerechnet wird auf dem PC, er muss an sein und WAI Studio laufen.
 1. **Einstellungen → Handy**: Passwort festlegen und „Zugang vom Handy“ einschalten (Standard: aus).
 2. Für unterwegs [Tailscale](https://tailscale.com/download) auf PC und Handy installieren und mit demselben Konto anmelden. Am Router muss nichts geöffnet werden, die Verbindung ist verschlüsselt. Alternativ „Auch direkt im Heimnetz“ (nur zu Hause, unverschlüsselt).
 3. Wer Meldungen möchte: **„Meldungen aufs Handy“** einschalten und auf den neuen QR-Code warten (beim ersten Mal bis zu einer Minute). WAI Studio bekommt dann über `tailscale serve` eine HTTPS-Adresse, die nur eigene Geräte im Tailscale-Netz erreichen. Der Name des PCs in Tailscale steht dadurch in einem öffentlichen Zertifikatsverzeichnis.
