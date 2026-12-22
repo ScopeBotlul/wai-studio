@@ -53,11 +53,15 @@
       </div>
       <div class="line"><span>Anzahl</span>
         <div class="seg small" id="batch" role="group" aria-label="Anzahl"><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></div></div>
-      <label class="line"><span>Hires-Fix<small id="hires-hint"></small></span><input type="checkbox" class="tgl" id="hires"></label>
+    </div>
+
+    <details class="card" id="hires-box">
+      <summary>Hires-Fix <b id="hires-state"></b></summary>
+      <label class="line"><span>Einschalten<small id="hires-hint"></small></span><input type="checkbox" class="tgl" id="hires"></label>
       <label class="line hr"><span>Faktor <b id="hscale-n"></b></span><input type="range" id="hscale" min="1.1" max="2.5" step="0.05"></label>
       <label class="line hr"><span>Stärke <b id="hden-n"></b><small>Höher ändert mehr am Bild.</small></span><input type="range" id="hden" min="0.1" max="0.8" step="0.05"></label>
       <label class="line hr"><span>Schritte <b id="hsteps-n"></b></span><input type="range" id="hsteps" min="5" max="50"></label>
-    </div>
+    </details>
 
     <details class="card" id="more">
       <summary>Weitere Einstellungen</summary>

@@ -74,6 +74,8 @@ nav .active i { color: var(--accent); }
 input[type=range] { accent-color: var(--accent); padding: 0; border: 0; background: none; height: 32px; }
 summary { min-height: 32px; display: flex; align-items: center; color: var(--muted); list-style: none; }
 summary::-webkit-details-marker { display: none; }
+summary b { margin-left: 8px; font-weight: 600; color: var(--text); }
+.line.off { opacity: .45; }
 summary::after { content: "›"; margin-left: auto; font-size: 22px; transform: rotate(90deg); }
 details[open] > summary::after { transform: rotate(-90deg); }
 .tgl { appearance: none; -webkit-appearance: none; width: 50px; height: 30px; padding: 0; border-radius: 15px; background: var(--panel2); position: relative; flex: none; transition: background .15s; }

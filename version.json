@@ -1,11 +1,7 @@
 {
-  "version": "1.6.0",
+  "version": "1.6.1",
   "name": "WAI Studio",
   "changes": [
-    "Handy: Meldung, wenn ein Bild fertig ist, auch wenn die App zu ist (iPhone und Android). Einschalten unter Einstellungen → Handy → „Meldungen aufs Handy“, dann den neuen QR-Code scannen und die App neu hinzufügen",
-    "Handy: Auf Wunsch auch Meldungen für Aufträge am PC (Videos, Training, Downloads)",
-    "Handy: Auf Android gibt es einen Knopf „App installieren“",
-    "Handy: Hires-Fix mit Faktor, Stärke und Schritten",
-    "Handy: Neue Bilder erscheinen in der Galerie von allein"
+    "Handy: Hires-Fix hat jetzt ein eigenes Aufklappmenü wie „Weitere Einstellungen“; zugeklappt steht dort, ob er an ist"
   ]
 }

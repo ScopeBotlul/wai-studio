@@ -81,7 +81,8 @@ function labels() {
   const de = v => String(v).replace('.', ','), snap = v => Math.round(v / 64) * 64;
   $('#steps-n').textContent = S.steps; $('#cfg-n').textContent = de(S.cfg);
   $('#hscale-n').textContent = '×' + de(S.hscale); $('#hden-n').textContent = de(S.hden); $('#hsteps-n').textContent = S.hsteps;
-  $$('.hr').forEach(e => { e.hidden = !S.hires; });
+  $$('.hr').forEach(e => { e.classList.toggle('off', !S.hires); $('input', e).disabled = !S.hires; });
+  $('#hires-state').textContent = S.hires ? `an, ×${de(S.hscale)}` : 'aus';
   $('#hires-hint').textContent = S.hires ? `Ergebnis etwa ${snap(S.w * S.hscale)} × ${snap(S.h * S.hscale)}, dauert länger.` : 'Größer und schärfer, dauert länger.';
   $$('#size button').forEach(b => b.classList.toggle('on', +b.dataset.w === S.w && +b.dataset.h === S.h));
   $$('#batch button').forEach(b => b.classList.toggle('on', +b.dataset.v === S.batch));
