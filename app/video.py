@@ -268,6 +268,8 @@ def _fetch(repo: str, path: str, dest: Path, size: int, st: dict, base: int):
 
 
 def _download(mid: str):
+    from . import notify
+    t0 = time.time()
     st = _dl[mid]
     try:
         files = [(s, _resolve(f)) for s, f in _all_files(mid)]
@@ -288,10 +290,12 @@ def _download(mid: str):
         st.update(status="fertig", speed=0, file="")
         import shutil
         shutil.rmtree(VIDEO_DIR / ".tmp", ignore_errors=True)  # Reste älterer Versionen (hf_hub_download)
+        notify.download_done(MODELS[mid]["name"], t0)
     except InterruptedError:  # .part bleibt liegen – erneut starten setzt fort
         st.update(status="abgebrochen", speed=0)
     except Exception as e:  # noqa: BLE001
         st.update(status="fehler", error=str(e), speed=0)
+        notify.download_done(MODELS[mid]["name"], t0, str(e))
 
 
 def is_busy() -> bool:

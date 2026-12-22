@@ -499,7 +499,7 @@ label.date input { padding: 4px 6px; }
 .tr-flow li.done { color: var(--ok); border-color: #2c5b48; }
 .tr-flow li.done::before { content: "✓ "; }
 .tr-empty { margin-top: 14px; padding: 22px; border: 1px dashed var(--line); border-radius: var(--r); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; color: var(--muted); }
-#tr-side.dim { opacity: .55; }
+#tr-side.dim, .ntf-opt.dim { opacity: .55; }
 
 /* Update-Center / Downloads: ältere Einträge aufklappbar */
 details.older { background: transparent; border: 0; padding: 6px 0 0; }

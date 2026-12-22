@@ -3610,6 +3610,7 @@ const SET = {
       CONFIG = await post('/api/config', { show_console: e.target.checked });
       toast(e.target.checked ? 'Konsole eingeblendet' : 'Konsole ausgeblendet', 'ok'); this.flash();
     };
+    this.notify();
     $('#set-openlog').onclick = () => post('/api/console/openlog', {}).catch(e => toast(e.message, 'err'));
     api('/api/console').then(c => { $('#set-console').checked = c.visible; if (c.log) $('#set-logpath').textContent = c.log; }).catch(() => {});
     $('#set-base').oninput = () => $('#key-link').href = $('#set-base').value.replace(/\/$/, '') + '/user/account';
@@ -3638,6 +3639,31 @@ const SET = {
     // Der Key wird aus Sicherheitsgründen nicht angezeigt – das leere Feld soll nicht wie „kein Key“ aussehen
     $('#set-key').placeholder = CONFIG.has_api_key ? '✓ Key gespeichert – nur zum Ändern neu eingeben' : 'Civitai API-Key';
     $('#set-login').textContent = CONFIG.has_api_key ? 'Key ändern' : 'Anmelden';
+  },
+  /* Benachrichtigungen: Feld ntf-<Name> ↔ Einstellung <Name> (app/notify.py) */
+  async notify() {
+    const els = $$('[id^="ntf-"]').filter(e => e.matches('input, select'));
+    const draw = s => {
+      els.forEach(e => {
+        const k = e.id.slice(4);
+        if (e.type === 'checkbox') { e.checked = s[k]; return; }
+        // von Hand in config.json eingetragene Dauer auch anzeigen
+        if (k === 'min_seconds' && ![...e.options].some(o => +o.value === s[k])) e.add(new Option(s[k] + ' Sekunden', s[k]));
+        e.value = s[k];
+      });
+      $('#ntf-vol-n').textContent = s.volume + ' %';
+      $('#ntf-vol-row').hidden = s.sound === 'off';
+      $$('.ntf-opt').forEach(c => c.classList.toggle('dim', !s.on));
+    };
+    const load = () => api('/api/notify').then(draw).catch(e => toast(e.message, 'err'));
+    els.forEach(e => e.onchange = async () => {
+      const v = e.type === 'checkbox' ? e.checked : e.id === 'ntf-sound' ? e.value : +e.value;
+      try { draw(await post('/api/notify', { [e.id.slice(4)]: v })); this.flash(); }
+      catch (x) { toast('Nicht gespeichert: ' + x.message, 'err'); load(); }
+    });
+    $('#ntf-volume').oninput = e => { $('#ntf-vol-n').textContent = e.target.value + ' %'; };
+    $('#ntf-test').onclick = () => post('/api/notify/test').catch(e => toast(e.message, 'err'));
+    await load();
   },
   async folders() {
     const f = await api('/api/folders');

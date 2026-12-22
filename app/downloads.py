@@ -119,6 +119,8 @@ def _civitai_url(url: str, cfg: dict) -> bool:
 
 
 def _run(dl_id: str, url: str, dest: Path, kind: str, meta: dict):
+    from . import notify
+    t0 = time.time()
     cfg = load_config()
     headers = {"User-Agent": "WAI-Studio/1.0"}
     if cfg.get("civitai_api_key") and _civitai_url(url, cfg):
@@ -156,12 +158,14 @@ def _run(dl_id: str, url: str, dest: Path, kind: str, meta: dict):
         _update(dl_id, status="fertig", done=done, total=max(total, done), speed=0)
         from . import lora_info
         lora_info.touch()  # neue Datei → LoRA-Liste neu aufbauen
+        notify.download_done(meta.get("modelName") or dest.stem, t0)
     except InterruptedError:
         part.unlink(missing_ok=True)
         _update(dl_id, status="abgebrochen", speed=0)
     except Exception as e:
         # .part behalten, damit ein erneuter Start fortsetzen kann
         _update(dl_id, status="fehler", error=str(e), speed=0)
+        notify.download_done(meta.get("modelName") or dest.stem, t0, str(e))
 
 
 def _denied(r, headers: dict) -> str:

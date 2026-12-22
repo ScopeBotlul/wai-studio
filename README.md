@@ -135,6 +135,7 @@ Startet WAI nach einem Update nicht mehr, erscheint eine Meldung mit den letzten
 - Während einer Generierung ist **„Generieren“ gesperrt** (kein versehentlicher Doppelstart); rechts daneben **„■ Abbrechen“**.
 - Neue Bilder landen erst in `outputs/_unsaved` und **nicht in der Galerie**. **„💾 Speichern“** (oder Strg+S) übernimmt das angezeigte Bild in die Galerie; gespeicherte Bilder tragen in der Verlaufsleiste ein ✓. Nicht gespeicherte Bilder werden nach 3 Tagen beim Programmstart gelöscht.
 - Comic-Panels speichern ihre Bilder in `outputs/comics/_panels` (gehören zum Comic, erscheinen nicht in der Galerie).
+- **Benachrichtigungen** (Einstellungen → Benachrichtigungen): Meldung von Windows/macOS und Ton (Ping, Glocke, Melodie, Lautstärke), wenn Bilder, Videos, Training oder Downloads fertig sind oder fehlschlagen. Standard: nur wenn WAI Studio nicht vorne ist und es mindestens 20 Sekunden gedauert hat. Aufträge direkt hintereinander ergeben eine Meldung am Ende.
 
 ### Galerie
 Suche nach Prompt-Tags, Seed oder Dateiname, Filter nach LoRA und Zeitraum, Favoriten (★), Sammlungen, Mehrfachauswahl (Strg/Shift+Klick), Blättern mit ← →, **Vergleich** zweier Bilder mit Schieberegler (unterschiedliche Tags werden markiert). Gelöschte Bilder landen im **Windows-Papierkorb**. Ein Index (`outputs/.gallery_index.json`) hält die Suche auch bei vielen Bildern schnell.

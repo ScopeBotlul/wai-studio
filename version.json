@@ -1,9 +1,9 @@
 {
-  "version": "1.5.96",
+  "version": "1.5.97",
   "name": "WAI Studio",
   "changes": [
-    "„Vorschau für alle“ schont den Grafikspeicher: jede Vorschau-LoRA wird danach sofort wieder entladen statt mehrere vorzuhalten – gegen Abstürze, die auch Discord mitreißen",
-    "Kurze Pause zwischen den Vorschaubildern; der Server nimmt höchstens drei wartende Vorschau-Aufträge an (schützt vor alten Tabs, die alle auf einmal schicken)",
-    "Im Wenig-VRAM-Modus bleiben generell keine unbenutzten LoRAs mehr im Grafikspeicher"
+    "Benachrichtigungen: Meldung am Bildschirm und Ton, wenn Bilder, Videos, LoRA-Training oder Downloads fertig sind oder fehlschlagen",
+    "Einstellbar unter Einstellungen → Benachrichtigungen: Ton und Lautstärke, wofür, ab welcher Dauer und ob nur, wenn WAI Studio nicht vorne ist – mit „Ausprobieren“",
+    "Mehrere Aufträge hintereinander (Endlos, „Vorschau für alle“) ergeben nur eine Meldung am Ende"
   ]
 }

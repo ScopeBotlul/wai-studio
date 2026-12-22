@@ -25,6 +25,7 @@ from urllib.parse import quote
 from . import (characters, civitai, downloads, gallery, lora_info, lora_scan, models, selfupdate, tags, trainer,
                translate, updates)
 from . import pyswitch
+from . import notify
 from . import video as video_mod
 from . import config as config_mod
 from .config import (CHECKPOINT_DIR, COMIC_DIR, LORA_DIR, OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, WEB_DIR, app_version,
@@ -246,6 +247,30 @@ def set_config(body: dict):
     cfg.pop("rule34_api_key", None)
     cfg.pop("booru_auth", None)
     return cfg
+
+
+@app.get("/api/notify")
+def get_notify():
+    return notify.settings()
+
+
+@app.post("/api/notify")
+def set_notify(body: dict):
+    """Benachrichtigungen einstellen – nur die mitgeschickten Werte ändern sich."""
+    config_mod.update(lambda cfg: cfg.update(notify=notify.clean({**notify.settings(cfg), **body})))
+    return notify.settings()
+
+
+@app.post("/api/notify/test")
+def test_notify():
+    """Probe-Meldung mit den gespeicherten Einstellungen (auch wenn WAI Studio vorne ist)."""
+    s = notify.settings()
+    err = notify.popup("Fertig", "So sieht die Benachrichtigung aus.") if s["popup"] else None
+    if s["sound"] != "off":
+        threading.Thread(target=notify.play, args=(s["sound"], s["volume"]), daemon=True).start()
+    if err:
+        raise HTTPException(500, f"Meldung konnte nicht angezeigt werden: {err}")
+    return {"ok": True}
 
 
 @app.post("/api/config/update-source")

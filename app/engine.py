@@ -555,6 +555,7 @@ class Engine:
                 continue
             job["status"] = "läuft"
             self.state = "generiert"
+            t0 = time.time()
             try:
                 with self._gpu:
                     self._run_job(job)
@@ -586,6 +587,11 @@ class Engine:
                         pp[k] = {kk: vv for kk, vv in pp[k].items() if kk not in ("images", "image")}
                 from . import gpu
                 gpu.empty_cache()
+            try:
+                from . import notify
+                notify.job_done(job, t0)
+            except Exception as e:  # noqa: BLE001 – eine Meldung darf nie den Arbeits-Thread beenden
+                print("Benachrichtigung:", e)
 
     # ---------------------------------------------------- Modell
     def _free(self):

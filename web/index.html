@@ -362,6 +362,7 @@
         <button data-s="browser"><i>🧩</i>LoRA-Browser</button>
         <button data-s="folders"><i>📁</i>Modell-Ordner</button>
         <button data-s="look"><i>🎨</i>Aussehen</button>
+        <button data-s="notify"><i>🔔</i>Benachrichtigungen</button>
         <button data-s="updates"><i>⬆</i>Updates</button>
         <button data-s="debug"><i>🛠</i>Fehlersuche</button>
         <div class="set-auto"><span id="set-saved">✓ Gespeichert</span><span class="hint">Änderungen werden automatisch gespeichert.</span></div>
@@ -449,6 +450,46 @@
               <span class="row"><button class="btn" id="set-trkey" title="Klicken und neue Tastenkombination drücken"></button>
               <button class="btn small" id="set-trkey-reset" title="Wieder F2">Standard</button>
               <button class="btn small" id="set-tropen">Öffnen</button></span></div>
+          </div>
+        </div>
+
+        <!-- Benachrichtigungen -->
+        <div class="set-page" data-s="notify">
+          <h2>Benachrichtigungen</h2>
+          <p class="set-lead">Meldung und Ton, wenn etwas fertig ist. Mehrere Aufträge hintereinander (Endlos, „Vorschau für alle“) ergeben nur eine Meldung am Ende.</p>
+          <div class="set-card">
+            <label class="srow"><span><b>Benachrichtigungen</b></span>
+              <input type="checkbox" class="tgl" id="ntf-on"></label>
+          </div>
+          <div class="set-card ntf-opt">
+            <h3>Wie</h3>
+            <label class="srow"><span><b>Meldung am Bildschirm</b><span class="hint">Erscheint unten rechts bzw. auf dem Mac oben rechts, auch wenn WAI Studio minimiert ist.</span></span>
+              <input type="checkbox" class="tgl" id="ntf-popup"></label>
+            <div class="srow"><span><b>Ton</b></span>
+              <select id="ntf-sound"><option value="off">Kein Ton</option><option value="ping">Ping</option><option value="glocke">Glocke</option><option value="melodie">Melodie</option></select></div>
+            <div class="srow" id="ntf-vol-row"><span><b>Lautstärke</b></span>
+              <span class="row"><input type="range" id="ntf-volume" min="5" max="100" step="5"><span class="hint" id="ntf-vol-n" style="min-width:36px;text-align:right"></span></span></div>
+            <div class="row"><button class="btn" id="ntf-test">🔔 Ausprobieren</button></div>
+          </div>
+          <div class="set-card ntf-opt">
+            <h3>Wann</h3>
+            <label class="srow"><span><b>Nur wenn WAI Studio nicht vorne ist</b><span class="hint">Keine Meldung, solange du sowieso hinschaust. Wird unter Windows erkannt, auf dem Mac kommt die Meldung immer.</span></span>
+              <input type="checkbox" class="tgl" id="ntf-background_only"></label>
+            <div class="srow"><span><b>Erst ab einer Dauer von</b><span class="hint">Kürzere Aufträge melden sich nicht (Fehler schon).</span></span>
+              <select id="ntf-min_seconds"><option value="0">immer</option><option value="10">10 Sekunden</option><option value="20">20 Sekunden</option><option value="60">1 Minute</option><option value="300">5 Minuten</option></select></div>
+          </div>
+          <div class="set-card ntf-opt">
+            <h3>Wofür</h3>
+            <label class="srow"><span><b>Bilder</b><span class="hint">Auch Comic-Panels und LoRA-Vorschauen.</span></span>
+              <input type="checkbox" class="tgl" id="ntf-images"></label>
+            <label class="srow"><span><b>Videos</b></span>
+              <input type="checkbox" class="tgl" id="ntf-video"></label>
+            <label class="srow"><span><b>LoRA-Training</b></span>
+              <input type="checkbox" class="tgl" id="ntf-train"></label>
+            <label class="srow"><span><b>Downloads</b><span class="hint">LoRAs, Modelle und Video-Modelle.</span></span>
+              <input type="checkbox" class="tgl" id="ntf-download"></label>
+            <label class="srow"><span><b>Fehler</b><span class="hint">Wenn etwas davon fehlschlägt.</span></span>
+              <input type="checkbox" class="tgl" id="ntf-errors"></label>
           </div>
         </div>
 
