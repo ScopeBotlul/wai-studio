@@ -14,6 +14,7 @@
 <link rel="icon" type="image/png" href="/icon.png">
 <link rel="manifest" href="/manifest.json">
 <link rel="stylesheet" href="/style.css">
+<script src="/theme.js"></script>
 </head>
 <body class="boot">
 
@@ -38,10 +39,12 @@
 
     <div class="card">
       <textarea id="prompt" rows="4" placeholder="Prompt, z. B. 1girl, silver hair, night city" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Prompt"></textarea>
+      <div id="p-fields"></div>
       <div id="de"></div>
       <div id="loras"></div>
       <div class="row">
         <button class="btn" id="add-lora">＋ LoRA</button>
+        <button class="btn" id="sort">⇅ Sortieren</button>
         <button class="btn" id="clear-prompt">Leeren</button>
       </div>
     </div>
@@ -121,6 +124,12 @@
       <label class="line push-on" hidden><span>Auch für Aufträge am PC<small>Videos, Training, Downloads und Bilder, wie am PC unter „Benachrichtigungen“ gewählt.</small></span><input type="checkbox" class="tgl" id="push-pc"></label>
       <div class="line push-on" hidden><span>Ausprobieren</span><button class="btn small" id="push-test">Testmeldung</button></div>
     </div>
+    <h2>Aussehen</h2>
+    <div class="card">
+      <label class="line"><span>Prompt in Felder aufteilen<small>Charakter, Aussehen, Kleidung … wie am PC.</small></span><input type="checkbox" class="tgl" id="split"></label>
+      <label class="line"><span>Farben wie am PC<small>Aus: eigenes Farbschema für dieses Gerät.</small></span><input type="checkbox" class="tgl" id="th-pc"></label>
+      <div id="set-theme"></div>
+    </div>
     <h2>Dieses Gerät</h2>
     <div class="card">
       <label class="line"><span>18+-Bilder unscharf<small>In der Galerie und bei Civitai. Antippen zeigt sie trotzdem.</small></span><input type="checkbox" class="tgl" id="blur"></label>
@@ -185,6 +194,7 @@
 <div id="ac" role="listbox" aria-label="Vorschläge" hidden></div>
 <div class="ask" id="ask" role="alertdialog" aria-labelledby="ask-t" hidden><div><p id="ask-t"></p><div class="row"><button class="btn" id="ask-no">Abbrechen</button><button class="btn danger" id="ask-ok"></button></div></div></div>
 <div id="toasts" role="status"></div>
+<script src="/prompt.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

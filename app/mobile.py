@@ -168,6 +168,7 @@ _throttle = _Throttle()
 # ------------------------------------------------------------------ Webserver fürs Handy
 api = FastAPI(title="WAI Studio Handy", docs_url=None, redoc_url=None, openapi_url=None)
 _PAGE = {"/": "mobile/index.html", "/app.js": "mobile/app.js", "/style.css": "mobile/style.css",
+         "/theme.js": "theme.js", "/prompt.js": "prompt.js",  # dieselben Dateien wie am PC
          "/manifest.json": "mobile/manifest.json", "/sw.js": "mobile/sw.js", "/icon.png": "icon-512.png",
          "/icon-192.png": "mobile/icon-192.png", "/icon-mask.png": "mobile/icon-mask.png", "/touch.png": "mobile/touch.png"}
 _PUBLIC = {*_PAGE, "/api/login"}  # alles andere nur angemeldet
@@ -287,6 +288,7 @@ def state():
     return {"version": app_version(), "model": Path(ENGINE.ckpt_name or cfg.get("checkpoint") or "").stem,
             "samplers": SAMPLERS, "styles": [s.get("name", "") for s in cfg.get("styles") or []],
             "negative": cfg.get("default_negative") or "", "https": _net["https_url"], "can": _allowed(),
+            "theme": cfg.get("theme") if isinstance(cfg.get("theme"), dict) else {},
             "jobs": [{"id": j["id"], "status": j["status"], "step": j["step"], "total": j["total"], "message": j["message"],
                       "remote": bool((j.get("params") or {}).get("_remote")),
                       "kind": "LoRA-Vorschau" if (j.get("params") or {}).get("lora_preview")
@@ -316,7 +318,9 @@ def build_params(body: dict, cfg: dict) -> dict:
         if not models.find_lora(name):
             raise HTTPException(400, f"LoRA nicht gefunden: {name}")
         ins = [str(t)[:200] for t in (l.get("inserted") or [])[:80]]
-        loras.append({"name": name, "weight": _num(l.get("weight"), -2, 3, 0.8), **({"inserted": ins} if ins else {})})
+        var = _num(l.get("variant"), -1, 999, -1, int)
+        loras.append({"name": name, "weight": _num(l.get("weight"), -2, 3, 0.8), **({"inserted": ins} if ins else {}),
+                      **({"variant": var} if var >= 0 else {}), **{k: True for k in ("withBody", "withOutfit") if l.get(k) is True}})
     if not user and not loras:
         raise HTTPException(400, "Bitte einen Prompt eingeben.")
     w, h = (_num(body.get(k), 512, 1536, d, int) // 64 * 64 for k, d in (("width", 832), ("height", 1216)))
@@ -325,6 +329,8 @@ def build_params(body: dict, cfg: dict) -> dict:
     hr = body.get("hires")
     hires = {"scale": _num(hr.get("scale"), 1.1, 2.5, 1.5), "denoise": _num(hr.get("denoise"), 0.1, 0.8, 0.4),
              "steps": _num(hr.get("steps"), 5, 50, 15, int)} if isinstance(hr, dict) else None
+    f = body.get("fields")  # Prompt in Feldern: so stehen lassen, wenn man das Bild am PC oder Handy übernimmt
+    fields = {k: str(v)[:8000] for k, v in list(f.items())[:20] if re.fullmatch("[a-z]{1,20}", k)} if isinstance(f, dict) else None
     pos = [cfg.get("default_positive") if quality else "", (style or {}).get("positive"), user]
     return {"mode": "txt2img", "prompt": ", ".join(x for x in pos if x),
             "negative": ", ".join(x for x in (neg, (style or {}).get("negative")) if x),
@@ -333,7 +339,8 @@ def build_params(body: dict, cfg: dict) -> dict:
             "width": w, "height": h, "seed": _num(body.get("seed"), -1, 2 ** 32 - 1, -1, int),
             "batch": _num(body.get("batch"), 1, 4, 1, int), "loras": loras,
             **({"hires": hires} if hires else {}),
-            "ui": {"prompt": user, "negative": neg, "quality": quality, "style": str(si) if style else ""},
+            "ui": {"prompt": user, "negative": neg, "quality": quality, "style": str(si) if style else "",
+                   **({"pstate": {"mode": "struct", "fields": fields, "text": ""}} if fields else {})},
             "_remote": True}  # vom Handy: keine Benachrichtigung am PC (steht nicht in den Bild-Infos)
 
 
@@ -417,8 +424,12 @@ def info(path: str):
     ui = p.get("ui") if isinstance(p.get("ui"), dict) else {}
     out = {k: p.get(k) for k in ("prompt", "negative", "seed", "steps", "cfg", "sampler", "width", "height", "mode", "hires")}
     out["model"] = Path(str(p.get("checkpoint") or "")).stem
-    out["loras"] = [{k: l.get(k) for k in ("name", "weight", "inserted")} for l in p.get("loras") or [] if isinstance(l, dict)]
+    out["loras"] = [{k: l.get(k) for k in ("name", "weight", "inserted", "variant", "withBody", "withOutfit")}
+                    for l in p.get("loras") or [] if isinstance(l, dict)]
     out["ui"] = {k: ui.get(k) for k in ("prompt", "negative", "quality", "style")} if ui.get("prompt") is not None else None
+    st = ui.get("pstate")
+    if out["ui"] and isinstance(st, dict) and st.get("mode") == "struct" and isinstance(st.get("fields"), dict):
+        out["ui"]["fields"] = st["fields"]
     return out
 
 
@@ -652,16 +663,26 @@ def tags_german(body: dict):
     return _srv().translate_german({"tags": [str(t)[:200] for t in tags[:400]] if isinstance(tags, list) else []})
 
 
+@api.get("/api/tags/characters")
+def tag_characters():
+    return JSONResponse(list(_srv().tag_characters()), headers={"Cache-Control": "private, max-age=86400"})  # 55 KB: einmal am Tag reicht
+
+
+@api.post("/api/tags/categories")
+def tag_categories(body: dict):
+    tags = body.get("tags")
+    return _srv().tag_categories({"tags": [str(t)[:200] for t in tags[:400]] if isinstance(tags, list) else []})
+
+
 @api.get("/api/loras/activation")
 def activation(name: str):
-    """Tags, die beim Hinzufügen in den Prompt kommen: Trigger, bei Figuren und Kleidung auch das Aussehen."""
+    """Tags einer LoRA wie am PC: Trigger, Aussehen/Kleidung (core) und Varianten. Was davon in den Prompt kommt,
+    entscheidet die Seite."""
     r = _srv().lora_activation(name)
     a = r.get("activation") or {}
-    v = (a.get("variants") or [None])[0] or {}
-    tags = [*a.get("trigger", []), *v.get("trigger", [])]
-    if a.get("kind") in ("charakter", "kleidung"):
-        tags += [*a.get("core", []), *v.get("tags", [])]
-    return {"tags": [re.sub(r"(?<!\\)([()])", r"\\\1", t) for t in dict.fromkeys(tags)],
+    return {"act": {"kind": a.get("kind") or "", "trigger": a.get("trigger") or [], "core": a.get("core") or [],
+                    "variants": [{"name": v.get("name") or "", "trigger": v.get("trigger") or [], "tags": v.get("tags") or []}
+                                 for v in a.get("variants") or []]},
             "weight": (r.get("hints") or {}).get("weight")}
 
 

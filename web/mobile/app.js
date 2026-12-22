@@ -1,5 +1,11 @@
-/* WAI Studio – Oberfläche fürs Handy. Server dazu: app/mobile.py */
+/* WAI Studio – Oberfläche fürs Handy. Server dazu: app/mobile.py. Farbschema (theme.js) und Prompt-Felder (prompt.js)
+   sind dieselben Dateien wie am PC. */
 'use strict';
+
+if (typeof THEME === 'undefined' || typeof PromptUI === 'undefined') {  // Seite schon neu, das laufende Programm noch nicht
+  document.body.innerHTML = '<p class="old">WAI Studio wurde aktualisiert.<br>Bitte am PC einmal neu starten.</p>';
+  throw new Error('WAI Studio am PC neu starten');
+}
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -39,7 +45,8 @@ const ask = (text, ok) => new Promise(done => {
 
 // ============================================================ Gemerkter Stand (nur auf diesem Handy)
 const DEF = { prompt: '', negative: null, quality: true, style: -1, sampler: 'Euler a', steps: 28, cfg: 6, seed: '', w: 832, h: 1216, batch: 1,
-  hires: false, hscale: 1.5, hden: 0.4, hsteps: 15, loras: [], results: [], sel: 0, job: null, blur: true };
+  hires: false, hscale: 1.5, hden: 0.4, hsteps: 15, loras: [], results: [], sel: 0, job: null, blur: true,
+  split: true, fields: null, pctheme: true };  // fields: nur bei aufgeteiltem Prompt; prompt ist immer der ganze Text
 let S = { ...DEF };
 try { S = { ...DEF, ...JSON.parse(localStorage.getItem('wai-m') || '{}') }; } catch { /* Standard */ }
 const save = () => { try { localStorage.setItem('wai-m', JSON.stringify(S)); } catch { /* voll oder gesperrt */ } };
@@ -71,7 +78,8 @@ async function boot() {
   $('#style').innerHTML = '<option value="-1">Keiner</option>' + INFO.styles.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
   $('#sampler').innerHTML = INFO.samplers.map(n => `<option>${esc(n)}</option>`).join('');
   $('#about').textContent = `WAI Studio ${INFO.version} · ${INFO.model || 'kein Modell'}`;
-  fill(); drawResults(); follow(); Push.init(); perms();
+  Look.follow(); fill(); learn(); drawResults(); follow(); Push.init(); perms();
+  PromptUI.loadChars();
 }
 /* Was am PC fürs Handy freigeschaltet ist (Einstellungen → Handy) */
 const can = k => !!INFO.can?.[k];
@@ -87,16 +95,30 @@ function perms() {
 }
 async function refresh() { try { INFO = await api('/api/state'); perms(); } catch { /* nächstes Mal */ } }
 
+// ============================================================ Farbschema: das vom PC oder ein eigenes nur für dieses Gerät
+THEME.save = () => {};
+THEME.sync = () => Look.draw();
+const Look = {
+  follow() {
+    if (S.pctheme) { try { localStorage.setItem('wai-theme', JSON.stringify(INFO.theme || {})); } catch { /* gesperrt */ } THEME.apply(); }
+    this.draw();
+  },
+  draw() { $('#th-pc').checked = S.pctheme; $('#set-theme').hidden = S.pctheme; THEME.render(); },
+};
+$('#th-pc').onchange = e => { S.pctheme = e.target.checked; save(); Look.follow(); };
+
 // ============================================================ Formular
 function fill() {
   if (S.negative == null) S.negative = INFO.negative;
   if (S.style >= INFO.styles.length) S.style = -1;
   if (!INFO.samplers.includes(S.sampler)) S.sampler = INFO.samplers[0];
-  ['prompt', 'negative', 'style', 'sampler', 'steps', 'cfg', 'seed'].forEach(k => { $('#' + k).value = S[k]; });
+  ['negative', 'style', 'sampler', 'steps', 'cfg', 'seed'].forEach(k => { $('#' + k).value = S[k]; });
+  $('#split').checked = S.split;
+  $('#prompt').hidden = S.split; $('#p-fields').hidden = $('#sort').hidden = !S.split;
+  setPrompt(S.prompt, S.fields);
   ['hscale', 'hden', 'hsteps'].forEach(k => { $('#' + k).value = S[k]; });
   $('#hires').checked = S.hires; $('#quality').checked = S.quality; $('#blur').checked = S.blur;
   labels(); drawLoras();
-  if ($('#de').textContent) German.show();
 }
 function labels() {
   const de = v => String(v).replace('.', ','), snap = v => Math.round(v / 64) * 64;
@@ -112,51 +134,86 @@ function labels() {
 ['steps', 'cfg', 'style', 'hscale', 'hden', 'hsteps'].forEach(k => { $('#' + k).oninput = e => { S[k] = +e.target.value; labels(); save(); }; });
 $('#hires').onchange = e => { S.hires = e.target.checked; labels(); save(); };
 $('#quality').onchange = e => { S.quality = e.target.checked; save(); };
+$('#split').onchange = e => { S.split = e.target.checked; S.fields = null; German.hide(); fill(); };
 $('#blur').onchange = e => { S.blur = e.target.checked; document.body.classList.toggle('blur', S.blur); save(); };
 $('#seed-x').onclick = () => { S.seed = $('#seed').value = ''; save(); };
 $$('#size button').forEach(b => b.onclick = () => { S.w = +b.dataset.w; S.h = +b.dataset.h; labels(); save(); });
 $$('#batch button').forEach(b => b.onclick = () => { S.batch = +b.dataset.v; labels(); save(); });
 $('#clear-prompt').onclick = () => {
-  const old = { prompt: S.prompt, loras: S.loras };
+  const old = { prompt: S.prompt, fields: S.fields, loras: S.loras };
   if (!old.prompt && !old.loras.length) return;
   setPrompt(''); S.loras = []; drawLoras(); save();
   $('#clear-prompt').textContent = 'Rückgängig';
   const back = $('#clear-prompt').onclick;
   const reset = () => { $('#clear-prompt').textContent = 'Leeren'; $('#clear-prompt').onclick = back; clearTimeout(t); };
   const t = setTimeout(reset, 6000);
-  $('#clear-prompt').onclick = () => { setPrompt(old.prompt); S.loras = old.loras; drawLoras(); save(); reset(); };
+  $('#clear-prompt').onclick = () => { S.loras = old.loras; setPrompt(old.prompt, old.fields); drawLoras(); save(); reset(); };
 };
 
 // ============================================================ Prompt & LoRAs
 const norm = t => t.trim().toLowerCase().replace(/_/g, ' ');
 const split = t => t.split(',').map(x => x.trim()).filter(Boolean);
-function setPrompt(t) { S.prompt = $('#prompt').value = t; save(); if ($('#de').textContent) German.show(); }
-/* Zeile „🇩🇪 …“ unter dem Prompt: was die Tags auf Deutsch heißen (wie am PC) */
+/* Prompt setzen. Aufgeteilt: fields so übernehmen, wie sie sind, sonst t auf die Felder verteilen */
+function setPrompt(t, fields) {
+  if (S.split) {
+    PromptUI.write('m', fields || PromptUI.sort(t, { triggers: S.loras.flatMap(l => l.trigger || []) }));
+    if (!fields && t) PromptUI.refine('m').then(n => n && grab());
+    grab();
+  } else { S.prompt = $('#prompt').value = t; save(); }
+  if ($('#de').textContent) German.show();
+}
+/* Felder → S. PromptUI kennt sie unter dem Namen „m“ und liest hier auch die Trigger der aktiven LoRAs. */
+window.GEN = { get m() { return S; } };
+function grab() { S.fields = PromptUI.read('m'); S.prompt = PromptUI.join(S.fields); save(); }
+$('#p-fields').innerHTML = PromptUI.fieldsHTML('m');
+$$('#p-fields textarea').forEach(ta => { ta.autocapitalize = 'off'; ta.spellcheck = false; ta.setAttribute('autocorrect', 'off'); });
+PromptUI.bindFields('m', grab);
+$('#p-fields').addEventListener('focusin', e => {  // breit bleibt es auch danach – sonst rutscht der Knopf weg, den man gerade antippt
+  const f = e.target.closest('.pfield');
+  $$('.pfield.open').forEach(x => x.classList.toggle('open', x === f));
+  f.classList.add('open');
+});
+$('#sort').onclick = async () => {
+  PromptUI.write('m', PromptUI.sortFields(PromptUI.read('m'), { triggers: S.loras.flatMap(l => l.trigger || []) }));
+  await PromptUI.refine('m');
+  grab(); toast('Prompt nach Kategorien sortiert');
+};
+const flash = ta => { const f = ta.closest('.pfield'); if (f) { f.classList.remove('flash'); void f.offsetWidth; f.classList.add('flash'); } };
+
+/* Zeile „🇩🇪 …“: was die Tags auf Deutsch heißen (wie am PC) – unter dem Prompt oder unter dem Feld, in dem man gerade ist */
 const German = {
-  cache: new Map(),
-  show() {
+  cache: new Map(), ta: null,
+  hide() { clearTimeout(this.t); this.ta = null; $('#de').textContent = ''; },
+  show(ta) {
+    this.ta = ta = ta || this.ta;
     clearTimeout(this.t);
-    this.t = setTimeout(async () => {
-      const tags = split(S.prompt.replace(/\n/g, ',')), need = tags.filter(t => !this.cache.has(t));
+    if (ta) this.t = setTimeout(async () => {
+      const tags = () => split(ta.value.replace(/\n/g, ',')), need = tags().filter(t => !this.cache.has(t));
       if (need.length) {
         try { const r = await api('/api/tags/german', { tags: need }); need.forEach(t => this.cache.set(t, r[t] || null)); } catch { return; }
       }
-      const de = split(S.prompt.replace(/\n/g, ',')).map(t => this.cache.get(t)).filter(Boolean);
+      if (this.ta !== ta) return;
+      const de = tags().map(t => this.cache.get(t)).filter(Boolean);
+      if (ta.nextSibling !== $('#de')) ta.after($('#de'));
       $('#de').textContent = de.length ? '🇩🇪 ' + de.join(' · ') : '';
     }, 250);
   },
 };
-['focus', 'input'].forEach(e => $('#prompt').addEventListener(e, () => German.show()));
-/* Tags vorne einfügen, ohne vorhandene zu verdoppeln; Ergebnis: was wirklich neu dazukam */
-function addTags(tags) {
-  const have = new Set(split(S.prompt).map(norm)), add = [];
-  tags.flatMap(split).forEach(t => { if (!have.has(norm(t))) { have.add(norm(t)); add.push(t); } });
+['focusin', 'input'].forEach(e => [$('#prompt'), $('#p-fields')].forEach(el => el.addEventListener(e, ev => German.show(ev.target))));
+
+/* Tags einfügen, ohne vorhandene zu verdoppeln: in ihr Feld oder vorne in den Prompt; Ergebnis: was wirklich neu dazukam */
+function addTags(tags, opt) {
+  if (S.split) { const add = PromptUI.addTags('m', tags, opt); grab(); return add; }
+  const N = PromptUI.norm, have = new Set(PromptUI.split(S.prompt).map(N)), add = [];
+  tags.map(escapeTagParens).forEach(t => { if (t && !have.has(N(t))) { have.add(N(t)); add.push(t); } });
   if (add.length) setPrompt([...add, S.prompt.trim()].filter(Boolean).join(', '));
   return add;
 }
 function removeTags(tags) {
-  const del = new Set(tags.map(norm));
-  if (del.size) setPrompt(split(S.prompt).filter(t => !del.has(norm(t))).join(', '));
+  if (!tags.length) return;
+  if (S.split) { PromptUI.removeTags('m', tags); return grab(); }
+  const del = new Set(tags.map(PromptUI.norm));
+  setPrompt(PromptUI.split(S.prompt).filter(t => !del.has(PromptUI.norm(t))).join(', '));
 }
 
 const img = (src, cls) => src ? `<img class="${cls}" src="${esc(src)}" loading="lazy" alt="">` : `<div class="${cls} ph"></div>`;
@@ -173,13 +230,54 @@ function drawLoras() {
   $('#loras').innerHTML = S.loras.map((l, i) => `<div class="lora" data-i="${i}">${img(l.preview, '')}
     <div class="nm">${star(l)}${esc(l.title)}</div>
     <div class="w"><input type="range" min="0" max="1.5" step="0.05" value="${l.weight}" aria-label="Gewicht"><span>${l.weight.toFixed(2)}</span></div>
-    <button class="x" aria-label="LoRA entfernen">✕</button></div>`).join('');
+    <button class="x" aria-label="LoRA entfernen">✕</button>${actRow(l)}</div>`).join('');
   $$('.lora').forEach(el => {
     const l = S.loras[+el.dataset.i];
     $('input', el).oninput = e => { l.weight = +e.target.value; $('.w span', el).textContent = l.weight.toFixed(2); save(); };
     $('.x', el).onclick = () => dropLora(l.name);
     if ($('.star', el)) $('.star', el).onclick = () => favLora(l.name);
+    $$('.tog', el).forEach(b => b.onclick = () => { l[b.dataset.k] = !l[b.dataset.k]; applyAct(l); });
+    if ($('select', el)) $('select', el).onchange = e => { l.variant = +e.target.value; applyAct(l); };
   });
+}
+/* Trigger, Variante und die Schalter „Aussehen“ und „Kleidung“ (wie am PC) */
+function actRow(l) {
+  if (!l.act) return learning.has(l) ? '<div class="act"><div class="trg">Ermittle Tags …</div></div>' : '';
+  const t = activationTags(l), vars = l.act.variants;
+  const tog = (k, tags, name) => tags.length ? `<button class="tog${l[k] ? ' on' : ''}" data-k="${k}" aria-pressed="${!!l[k]}">${l[k] ? '✓' : '+'} ${name}</button>` : '';
+  return `<div class="act"><div class="trg">${esc(t.trigger.join(', ').replace(/\\([()])/g, '$1')) || 'ohne Trigger'}</div>
+    ${vars.length ? `<label class="opt">Outfit <select><option value="-1">keins</option>${vars.map((v, i) => `<option value="${i}"${i === l.variant ? ' selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>` : ''}
+    ${tog('withBody', t.body, 'Aussehen')}${tog('withOutfit', t.outfit, 'Kleidung')}</div>`;
+}
+/* Die gewählten Tags der LoRA in den Prompt; was vorher von ihr kam, wird ersetzt */
+function applyAct(l) {
+  removeTags(l.inserted || []);
+  const { trigger, body, outfit } = activationTags(l), kind = l.act.kind;
+  const look = [...(l.withBody ? body : []), ...(l.withOutfit ? outfit : [])];
+  l.trigger = trigger.map(escapeTagParens);
+  l.inserted = S.split ? [...addTags(trigger, { forceKey: ['stil', 'pose', 'kleidung', 'ort'].includes(kind) ? kind : 'charakter' }), ...addTags(look, { triggers: trigger })]
+    : addTags([...trigger, ...look]);
+  drawLoras(); save();
+}
+const learning = new Set();  // LoRAs, deren Tags gerade ermittelt werden
+/* LoRAs ohne Tag-Angaben (aus einem Bild übernommen, ältere Version der App): Angaben nachladen. Der Prompt bleibt, wie er
+   ist; fehlen Variante und Schalter, ergeben sie sich aus den Tags, die von der LoRA schon drinstehen. */
+async function learn() {
+  for (const l of S.loras.filter(l => !l.act)) {
+    let a;
+    try { a = cleanAct((await api('/api/loras/activation?name=' + encodeURIComponent(l.name))).act); } catch { continue; }
+    if (l.act || !S.loras.includes(l)) continue;
+    l.act = a;
+    const N = PromptUI.norm, now = new Set(PromptUI.split(S.prompt).map(N));
+    if (!l.inserted?.length) l.inserted = [...a.trigger, ...a.core, ...a.variants.flatMap(v => [...v.trigger, ...v.tags])].map(escapeTagParens).filter((t, i, all) => now.has(N(t)) && all.indexOf(t) === i);
+    const mine = new Set(l.inserted.map(N)), has = tags => tags.some(t => mine.has(N(t)));
+    if (l.variant == null) l.variant = a.variants.findIndex(v => has(v.trigger.length ? v.trigger : v.tags));
+    const t = activationTags(l);
+    l.trigger = t.trigger.map(escapeTagParens);
+    if (l.withBody == null) l.withBody = has(t.body);
+    if (l.withOutfit == null) l.withOutfit = has(t.outfit);
+    drawLoras(); save();
+  }
 }
 function dropLora(name) {
   const l = S.loras.find(x => x.name === name);
@@ -191,14 +289,17 @@ function dropLora(name) {
 async function addLora(l) {
   if (S.loras.length >= 10) return toast('Höchstens 10 LoRAs auf einmal.', true);
   const e = { name: l.name, title: l.title, preview: l.preview, fav: l.fav, weight: 0.8, inserted: [] };
-  S.loras.push(e); drawLoras(); save();
+  S.loras.push(e); learning.add(e); drawLoras(); save();
   try {
     const a = await api('/api/loras/activation?name=' + encodeURIComponent(l.name));
-    if (!S.loras.includes(e)) return;  // inzwischen wieder entfernt
-    e.inserted = addTags(a.tags);
+    learning.delete(e);
+    if (!S.loras.includes(e) || e.act) return;  // inzwischen wieder entfernt
+    e.act = cleanAct(a.act);
+    e.variant = e.act.variants.length ? 0 : -1;
+    e.withBody = e.withOutfit = ['charakter', 'kleidung'].includes(e.act.kind) && !!(e.act.core.length || e.act.variants.length);
     if (a.weight != null) e.weight = Math.min(1.5, Math.max(0, a.weight));
-    drawLoras(); save();
-  } catch (x) { fail(x); }
+    applyAct(e);
+  } catch (x) { learning.delete(e); drawLoras(); fail(x); }
 }
 
 const Picker = {
@@ -250,8 +351,7 @@ const TagAC = {
   CAT: { character: 'Figur', copyright: 'Serie', artist: 'Künstler', meta: 'Meta', lora: 'LoRA' },
   init() {
     const box = $('#ac');
-    ['#prompt', '#negative'].forEach(s => {
-      const ta = $(s);
+    [$('#prompt'), $('#negative'), ...$$('#p-fields textarea')].forEach(ta => {
       ta.addEventListener('input', () => this.input(ta));
       ta.addEventListener('keydown', e => this.key(e));
       ta.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== this.ta) this.close(); }, 150));
@@ -271,6 +371,7 @@ const TagAC = {
     return { text, start: pos - text.length, end: pos + v.slice(pos).match(/^(?:\\[()]|[^,\n|}\]):\\])*/)[0].length };
   },
   input(ta) {
+    if (document.activeElement !== ta) return;  // vom Programm geändert, z. B. ein Tag ist in dieses Feld gesprungen
     clearTimeout(this.t);
     const tk = this.mute ? null : this.token(ta);
     if (!tk) return this.close();
@@ -288,19 +389,30 @@ const TagAC = {
       this.draw();
     }, 100);
   },
-  /* Tags, die schon im selben Feld stehen – ohne den, der gerade getippt wird */
+  /* Tags, die schon im Prompt stehen → ihr Feld; ohne den, der gerade getippt wird */
   have(tk) {
-    const v = this.ta.value;
-    return new Set((v.slice(0, tk.start) + ',' + v.slice(tk.end)).split(/[,\n|{}]/).map(tagKey));
+    const m = new Map(), v = this.ta.value, add = (text, f) => text.split(/[,\n|{}]/).forEach(t => m.set(tagKey(t), f));
+    if (this.ta.dataset.k) $$('#p-fields textarea').forEach(f => { if (f !== this.ta) add(f.value, f); });
+    add(v.slice(0, tk.start) + ',' + v.slice(tk.end), this.ta);
+    return m;
+  },
+  /* Der getippte Tag steht in einer Klammer oder vor einer Gewichtung: an Ort und Stelle ersetzen */
+  inside(tk) { const v = this.ta.value; return /[([{|]\s*$/.test(v.slice(0, tk.start)) || /^\s*[:)\]}|]/.test(v.slice(tk.end)); },
+  /* Aufgeteilter Prompt: das Feld, in das der Vorschlag gehört, falls es ein anderes ist */
+  dest(x, tk) {
+    const from = this.ta.dataset.k;
+    if (!from || this.inside(tk)) return null;
+    const k = { character: 'charakter', lora: 'charakter', copyright: 'charakter', artist: 'stil' }[x.cat] || PromptUI.classify(x.tag);
+    return k === 'sonstiges' || k === from ? null : $('#m-f-' + k);
   },
   draw() {
     const tk = this.items.length && this.token(this.ta);
     if (!tk) return this.close();
     const have = this.have(tk);
     $('#ac').innerHTML = this.items.map((x, i) => {
-      const dup = have.has(tagKey(x.tag));
+      const at = have.get(tagKey(x.tag)), dup = !!at, to = dup ? null : this.dest(x, tk), lab = TagTools.labelOf(at || to || this.ta);
       return `<div class="ac-it${i === this.idx ? ' on' : ''}${dup ? ' dup' : ''}" role="option" data-i="${i}"><span class="t">${esc(x.tag)}${x.alias ? `<small>← ${esc(x.alias)}</small>` : ''}${x.de ? `<small>${esc(x.de)}</small>` : ''}</span>
-        ${dup ? '<em>✓ schon im Prompt</em>' : ''}${this.CAT[x.cat] ? `<b class="c-${x.cat}">${this.CAT[x.cat]}</b>` : ''}${x.count ? `<span class="n">${count(x.count)}</span>` : ''}</div>`;
+        ${dup ? `<em>✓ schon ${lab ? 'in ' + esc(lab) : 'im Prompt'}</em>` : to ? `<em class="to">→ ${esc(lab)}</em>` : ''}${this.CAT[x.cat] ? `<b class="c-${x.cat}">${this.CAT[x.cat]}</b>` : ''}${x.count ? `<span class="n">${count(x.count)}</span>` : ''}</div>`;
     }).join('');
     $('#ac').hidden = false; $('#ac').scrollTop = 0;
     this.place();
@@ -327,21 +439,25 @@ const TagAC = {
   accept(i) {
     const x = this.items[i], ta = this.ta, tk = ta && this.token(ta);
     if (!x || !tk) return this.close();
-    const v = ta.value, dup = this.have(tk).has(tagKey(x.tag));
-    const open = /[([{|]\s*$/.test(v.slice(0, tk.start)), shut = /^\s*[:)\]}|]/.test(v.slice(tk.end));
+    const v = ta.value, at = this.have(tk).get(tagKey(x.tag)), dst = at ? null : this.dest(x, tk);
+    const tag = x.cat === 'lora' ? x.tag : x.tag.replace(/[()]/g, '\\$&');
     this.close();
     let { start, end } = tk, put;
-    if (dup && !open && !shut) {  // steht schon da: den getippten Rest samt Komma wieder herausnehmen
+    if (dst || (at && !this.inside(tk))) {  // gehört in ein anderes Feld oder steht schon da: Getipptes samt Komma wieder herausnehmen
       put = ''; end += v.slice(end).match(/^\s*,?[ \t]*/)[0].length;
-      toast(`„${x.tag}“ steht schon im Prompt`);
+      if (at) { const lab = TagTools.labelOf(at); toast(`„${x.tag}“ steht schon ${lab ? 'in ' + lab : 'im Prompt'}`); flash(at); }
     } else {
-      put = x.cat === 'lora' ? x.tag : x.tag.replace(/[()]/g, '\\$&');
+      put = tag;
       if (!/^\s*[,:)\]}|]/.test(v.slice(end))) { put += ', '; end += v.slice(end).match(/^[ \t]*/)[0].length; }  // vor „:1.2)“ kein Komma
     }
     ta.focus();
     ta.setRangeText(put, start, end, 'end');
     this.mute = true;
     ta.dispatchEvent(new Event('input'));  // merken wie getippt, aber ohne neue Vorschläge
+    if (dst) {
+      dst.value = [dst.value.trim().replace(/,$/, ''), tag].filter(Boolean).join(', ');
+      dst.dispatchEvent(new Event('input')); flash(dst);
+    }
     this.mute = false;
   },
 };
@@ -358,10 +474,10 @@ $('#go').onclick = async () => {
   try {
     const seed = String(S.seed).trim();
     if (seed && !/^\d+$/.test(seed)) throw new Error('Der Seed darf nur aus Ziffern bestehen.');
-    const r = await api('/api/generate', { prompt: S.prompt, negative: S.negative, quality: S.quality, style: S.style, sampler: S.sampler,
+    const r = await api('/api/generate', { prompt: S.prompt, fields: S.fields, negative: S.negative, quality: S.quality, style: S.style, sampler: S.sampler,
       steps: S.steps, cfg: S.cfg, seed: seed ? +seed : -1, width: S.w, height: S.h, batch: S.batch,
       hires: S.hires ? { scale: S.hscale, denoise: S.hden, steps: S.hsteps } : null,
-      loras: S.loras.map(l => ({ name: l.name, weight: l.weight, inserted: l.inserted })) });
+      loras: S.loras.map(({ name, weight, inserted, variant, withBody, withOutfit }) => ({ name, weight, inserted, variant, withBody, withOutfit })) });
     S.job = r.job_id; save();
     scrollTo({ top: 0, behavior: 'smooth' });
     follow();
@@ -626,7 +742,7 @@ $('#v-use').onclick = async () => {
     if (!r) return;
     if (!r.prompt && !r.ui) return toast('Keine Generierungsdaten im Bild.', true);
     const u = r.ui;
-    S.prompt = u ? u.prompt : r.prompt; S.negative = (u ? u.negative : r.negative) ?? '';
+    S.prompt = u ? u.prompt : r.prompt; S.fields = S.split && u?.fields || null; S.negative = (u ? u.negative : r.negative) ?? '';
     S.quality = u ? !!u.quality : false; S.style = u && /^\d+$/.test(u.style) && +u.style < INFO.styles.length ? +u.style : -1;
     if (INFO.samplers.includes(r.sampler)) S.sampler = r.sampler;
     if (r.steps) S.steps = Math.min(50, Math.max(10, r.steps));
@@ -640,9 +756,10 @@ $('#v-use').onclick = async () => {
     S.loras = r.loras.flatMap(l => {
       const m = all.find(x => x.name === l.name);
       if (!m) { missing.push(l.name); return []; }
-      return [{ name: m.name, title: m.title, preview: m.preview, fav: m.fav, weight: +l.weight || 0, inserted: l.inserted || [] }];
+      return [{ name: m.name, title: m.title, preview: m.preview, fav: m.fav, weight: +l.weight || 0, inserted: l.inserted || [],
+        variant: l.variant, withBody: l.withBody, withOutfit: l.withOutfit }];
     });
-    save(); fill(); View.close(); show('gen');
+    save(); fill(); learn(); View.close(); show('gen');
     toast(missing.length ? 'Übernommen, nicht installiert: ' + missing.join(', ') : 'Einstellungen übernommen', !!missing.length);
   } catch (e) { fail(e); }
 };

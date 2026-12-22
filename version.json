@@ -1,7 +1,10 @@
 {
-  "version": "1.6.8",
+  "version": "1.7.0",
   "name": "WAI Studio",
   "changes": [
-    "Handy: Der Knopf zum Speichern eines Bildes sieht jetzt aus wie am PC"
+    "Handy: Farbschema wie am PC, oder ein eigenes nur fürs Handy (Mehr → Aussehen): Vorlagen, Dunkel/Schwarz/Hell und eigene Farben",
+    "Handy: Prompt in Felder aufgeteilt wie am PC (Charakter, Aussehen, Kleidung …). Tags springen in ihr Feld. Abschaltbar unter Mehr → Aussehen",
+    "Handy: bei jeder LoRA „Aussehen“ und „Kleidung“ einzeln an- und ausschalten und das Outfit (Variante) wählen",
+    "Vom Handy erzeugte Bilder lassen sich am PC mit denselben Feldern und LoRA-Schaltern übernehmen"
   ]
 }

@@ -651,14 +651,6 @@ async function fetchActivation(name, refresh = false) {
   return (await api(`/api/loras/activation?name=${encodeURIComponent(name)}${refresh ? '&refresh=true' : ''}`)).activation;
 }
 
-/* Tags einer LoRA: Trigger, Aussehen (Haare, Augen, Ohren …) und Kleidung (Outfit, Accessoires) getrennt. */
-function activationTags(l) {
-  const a = l.act || { trigger: [], core: [], variants: [] };
-  const v = l.variant >= 0 ? a.variants?.[l.variant] : null;
-  const trigger = [...new Map([...a.trigger, ...(v?.trigger || [])].map(t => [PromptUI.norm(t), t])).values()], look = [...(a.core || []), ...(v?.tags || [])];
-  const outfit = look.filter(t => PromptUI.classify(t, trigger) === 'kleidung');
-  return { trigger, look, outfit, body: look.filter(t => !outfit.includes(t)) };
-}
 /* LoRA-Eintrag aus gespeicherten Bild-Einstellungen („Einstellungen übernehmen“). inserted = die Tags, die beim
    Entfernen der LoRA wieder aus dem Prompt sollen: neuere Bilder speichern sie; bei älteren die Trigger-/Aussehen-Tags
    der LoRA, die im übernommenen Prompt stehen. */
@@ -672,14 +664,6 @@ function restoredLora(id, m, l, region = null) {
     variant: l.variant ?? -1, withBody: !!l.withBody, withOutfit: !!l.withOutfit, withLook: !!(l.withBody || l.withOutfit),
     inserted: [...new Set(inserted)], trigger: (a.trigger || []).map(escapeTagParens), region };
 }
-/* Ältere Einträge (ein gemeinsamer „Aussehen“-Schalter) auf die zwei Schalter umstellen. */
-function lookFlags(l) {
-  if (l.withBody === undefined) l.withBody = !!l.withLook;
-  if (l.withOutfit === undefined) l.withOutfit = !!l.withLook;
-  l.withLook = l.withBody || l.withOutfit;
-  return l;
-}
-
 /* Fügt Trigger (+ optional Aussehen) der LoRA in den Prompt ein; vorher von ihr eingefügte Tags werden ersetzt. */
 function applyActivation(id, l) {
   if (l.inserted?.length) PromptUI.removeTags(id, l.inserted);
@@ -720,18 +704,6 @@ function restoreQuality(id, l) {
   if (u.quality && q) { q.checked = true; q.dispatchEvent(new Event("change", { bubbles: true })); }
   if (u.neg.length && n) n.value = [n.value.trim(), ...u.neg].filter(Boolean).join(", "); n && n.dispatchEvent(new Event("input", { bubbles: true }));
   if (u.quality || u.neg.length) toast('Qualitäts-Tags wiederhergestellt');
-}
-
-/* Platzhalter-„Trigger“ wie „see description“ (manche Ersteller tragen das bei Civitai ein) herausfiltern –
-   auch für Aktivierungen, die vor dem Filter gespeichert wurden. */
-const JUNK_TRIG = /^(see|check|read)( the)? (description|desc|notes?|below|details)|^(no|none|n\/?a|not needed|no trigger( words?)?|trigger( words?)?|description)$/i;
-function cleanAct(a) {
-  if (!a) return a;
-  const ok = t => !JUNK_TRIG.test(String(t).trim());
-  let trigger = (a.trigger || []).filter(ok), core = (a.core || []).filter(ok);
-  if (!trigger.length && a.trigger?.length && core.length) { trigger = core.slice(0, 1); core = core.slice(1); }  // nur Platzhalter → erstes Tag (meist der Name)
-  return { ...a, trigger, core,
-    variants: (a.variants || []).map(v => ({ ...v, trigger: (v.trigger || []).filter(ok), tags: (v.tags || []).filter(ok) })) };
 }
 
 async function addLora(id, l, weight = null, opts = {}) {
@@ -796,18 +768,6 @@ async function editActivation(name, onSaved) {
     };
   };
   draw(r.activation);
-}
-
-/* Klammern in Tag-Namen wie "rossi_(arknights)" maskieren – sonst werden sie als Gewichtung gelesen.
-   Echte Gewichtungen wie "(tag:1.2)" und bereits maskierte "\(" bleiben unverändert. */
-function escapeTagParens(text) {
-  const weights = [];
-  let t = String(text).replace(/\((?:[^()]*?):\s*-?[0-9.]+\)/g, m => `\u0000${weights.push(m) - 1}\u0000`);
-  // Klammergruppe mit Komma, z. B. „(net overlay, tangled net)“ aus Civitai-Triggern: Betonung, kein Teil eines Namens → nicht schützen
-  t = t.replace(/(^|[^\\])(\([^()]*,[^()]*\))/g, (m, pre, g) => `${pre}\u0000${weights.push(g) - 1}\u0000`);
-  t = t.replace(/(^|[^\\])\(/g, '$1\\(').replace(/(^|[^\\])\)/g, '$1\\)');
-  t = t.replace(/(^|[^\\])\(/g, '$1\\(').replace(/(^|[^\\])\)/g, '$1\\)'); // direkt aufeinanderfolgende
-  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => weights[+i]);
 }
 
 /* Suche in installierten LoRAs: Titel, Dateiname, Trigger, Aussehen, Outfit-Varianten, Art, Familie.

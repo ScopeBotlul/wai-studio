@@ -144,6 +144,8 @@ Generieren, Fortschritt und Zwischenbild verfolgen, abbrechen, Vorschläge beim 
 3. Wer Meldungen möchte: **„Meldungen aufs Handy“** einschalten und auf den neuen QR-Code warten (beim ersten Mal bis zu einer Minute). WAI Studio bekommt dann über `tailscale serve` eine HTTPS-Adresse, die nur eigene Geräte im Tailscale-Netz erreichen. Der Name des PCs in Tailscale steht dadurch in einem öffentlichen Zertifikatsverzeichnis.
 4. QR-Code scannen: am iPhone in Safari **Teilen → Zum Home-Bildschirm**, auf Android **„App installieren“**. Danach in der App anmelden und unter **Mehr → Meldungen** einschalten. Eine schon vorhandene App mit der alten Adresse vorher löschen.
 
+Der Prompt ist wie am PC in Felder aufgeteilt, und bei jeder LoRA lassen sich Aussehen, Kleidung und Outfit einzeln wählen. Unter **Mehr → Aussehen** gibt es stattdessen ein einziges Prompt-Feld und ein eigenes Farbschema fürs Handy (Standard: die Farben vom PC).
+
 Das Handy spricht mit einem eigenen kleinen Server (Port 7870, `app/mobile.py`), der nur diese Funktionen kennt: Einstellungen, Ordner und gespeicherte Zugänge sind darüber nicht erreichbar. **LoRA-Browser** (Civitai durchsuchen, LoRAs merken und auf den PC laden), **LoRAs löschen** und **Bilder löschen** gehen erst, wenn sie unter Einstellungen → Handy → „Was das Handy darf“ einzeln eingeschaltet sind. Gelöschtes kommt in den Papierkorb des PCs. Vom Passwort wird nur ein Hash in `config.json` gespeichert, nach fünf falschen Versuchen ist 15 Minuten Pause. Meldungen laufen verschlüsselt über den Push-Dienst des Handys (Apple, Google, Mozilla oder Microsoft).
 
 ### Galerie

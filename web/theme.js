@@ -1,5 +1,6 @@
 /* Farbschema (Einstellungen → Farbschema). Wird im <head> geladen und sofort angewendet – kein Aufblitzen der
-   Standardfarben. Gespeichert in localStorage (sofort beim Start) und config.json (gleich in jedem Browser). */
+   Standardfarben. Gespeichert in localStorage (sofort beim Start) und config.json (gleich in jedem Browser).
+   Die Handy-App lädt dieselbe Datei; save() und sync() ersetzt sie in web/mobile/app.js durch eigene. */
 const THEME = {
   PRESETS: {
     violett: { name: 'Violett', accent: '#7c6cff', accent2: '#ff6cab', hue: 225 },
@@ -37,18 +38,24 @@ const THEME = {
     // Schrift auf Akzentflächen: dunkel bei hellen Farben (Gelb, Cyan …), sonst weiß
     r.style.setProperty('--on-accent', this.onColor(v.accent));
     r.style.setProperty('--on-accent2', this.onColor(v.accent2));
+    r.style.setProperty('--accent-mix', this.mix(v.accent, v.accent2, .72));  // Ende des Verlaufs auf Hauptknöpfen
+    r.style.setProperty('--accent-soft', this.hex(v.accent) + '40');
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', v.bg);  // Leiste des Handys
     r.dataset.base = t.base;
     r.style.colorScheme = t.base === 'light' ? 'light' : 'dark';  // Bildlaufleisten, Formularfelder
   },
 
-  set(changes) {
+  set(changes, redraw = true) {
     const t = { ...this.get(), ...changes };
     localStorage.setItem('wai-theme', JSON.stringify(t));
     this.apply(t);
+    this.save(t);
+    if (redraw) this.render();
+  },
+  save(t) {
     clearTimeout(this._s);  // gesammelt speichern (Farbwähler feuert beim Ziehen ständig)
     this._s = setTimeout(() => fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ theme: t }) }).catch(() => {}), 400);
-    this.render();
   },
 
   /* Einstellungen → Karte „Farbschema“ */
@@ -66,7 +73,7 @@ const THEME = {
       <div class="row th-custom">
         <label class="th-pick"><input type="color" data-c="accent" value="${this.hex(v.accent)}"> Hauptfarbe</label>
         <label class="th-pick"><input type="color" data-c="accent2" value="${this.hex(v.accent2)}"> Zweitfarbe</label>
-        ${t.accent || t.accent2 ? '<button class="btn small ghost" data-reset="colors">Farben der Vorlage</button>' : ''}
+        <button class="btn small ghost" data-reset="colors"${t.accent || t.accent2 ? '' : ' style="display:none"'}>Farben der Vorlage</button>
         <button class="btn small ghost" data-reset="all">Standard</button>
       </div>
       <div class="th-preview"><span class="th-brand">WAI <span>Studio</span></span>
@@ -75,7 +82,10 @@ const THEME = {
     el.querySelectorAll('[data-base]').forEach(b => b.onclick = () => this.set({ base: b.dataset.base }));
     el.querySelectorAll('[data-c]').forEach(i => {
       i.oninput = () => { const t2 = { ...this.get(), [i.dataset.c]: i.value }; this.apply(t2); };  // live beim Ziehen
-      i.onchange = () => this.set({ [i.dataset.c]: i.value });
+      i.onchange = () => {  // nicht neu zeichnen: am iPhone kommt das bei jeder Bewegung, und der offene Farbwähler ginge zu
+        this.set({ [i.dataset.c]: i.value }, false);
+        el.querySelector('[data-reset=colors]').style.display = '';
+      };
     });
     el.querySelectorAll('[data-reset]').forEach(b => b.onclick = () =>
       this.set(b.dataset.reset === 'all' ? { ...this.DEFAULT } : { accent: null, accent2: null }));
@@ -87,6 +97,11 @@ const THEME = {
     return L > .4 ? '#14161d' : '#fff';  // Kontrast: ab mittelhellen Farben dunkle Schrift
   },
   hex(c) { return /^#[0-9a-f]{6}$/i.test(c) ? c : '#7c6cff'; },
+  /* Mischfarbe aus a und b (Anteil w von a) – color-mix() kennen ältere iPhones nicht */
+  mix(a, b, w) {
+    const n = c => [1, 3, 5].map(i => parseInt(this.hex(c).slice(i, i + 2), 16)), y = n(b);
+    return '#' + n(a).map((x, i) => Math.round(x * w + y[i] * (1 - w)).toString(16).padStart(2, '0')).join('');
+  },
 
   /* Anderer Browser / gelöschter Speicher: Schema aus config.json übernehmen */
   async sync() {
