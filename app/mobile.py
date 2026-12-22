@@ -4,12 +4,15 @@ Der normale Server bleibt nur auf diesem PC erreichbar. Hier läuft ein zweiter 
 Funktionen: generieren, Fortschritt, Galerie ansehen, LoRAs auswählen. Löschen, Einstellungen, Ordner, Downloads und
 gespeicherte Zugänge gibt es auf diesem Weg gar nicht.
 
-Erreichbar ist er über Tailscale (verschlüsselt, auch von unterwegs) und auf Wunsch zusätzlich im Heimnetz."""
+Erreichbar ist er über Tailscale (verschlüsselt, auch von unterwegs) und auf Wunsch zusätzlich im Heimnetz.
+Meldungen aufs Handy und der Installieren-Knopf auf Android brauchen HTTPS: dafür richtet „tailscale serve“ eine
+Adresse mit Zertifikat ein – nur für die eigenen Tailscale-Geräte, nicht fürs Internet."""
 from __future__ import annotations
 
 import hashlib
 import hmac
 import ipaddress
+import json
 import os
 import re
 import secrets
@@ -26,6 +29,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import config as config_mod
+from . import webpush
 from .config import OUTPUT_DIR, WEB_DIR, app_version, load_config
 from .engine import ENGINE, SAMPLERS
 
@@ -88,6 +92,11 @@ def _load_sessions() -> dict[str, float]:
     return _sessions
 
 
+def _save_sessions(s: dict):
+    """Sitzungen speichern – abgemeldete Geräte bekommen auch keine Meldungen mehr."""
+    _save(sessions=dict(s), push={k: v for k, v in _subs().items() if k in s})
+
+
 def _token_key(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
 
@@ -99,7 +108,7 @@ def _new_session() -> str:
         s[_token_key(token)] = time.time()
         for k in sorted(s, key=s.get)[:-MAX_SESSIONS]:  # älteste Geräte zuerst abmelden
             del s[k]
-        _save(sessions=dict(s))
+        _save_sessions(s)
     return token
 
 
@@ -115,14 +124,14 @@ def _end_session(token: str):
     with _s_lock:
         s = _load_sessions()
         if s.pop(_token_key(token), None) is not None:
-            _save(sessions=dict(s))
+            _save_sessions(s)
 
 
 def logout_all():
     global _sessions
     with _s_lock:
         _sessions = {}
-        _save(sessions={})
+        _save_sessions({})
 
 
 # ------------------------------------------------------------------ Schutz vor Durchprobieren
@@ -158,7 +167,8 @@ _throttle = _Throttle()
 # ------------------------------------------------------------------ Webserver fürs Handy
 api = FastAPI(title="WAI Studio Handy", docs_url=None, redoc_url=None, openapi_url=None)
 _PAGE = {"/": "mobile/index.html", "/app.js": "mobile/app.js", "/style.css": "mobile/style.css",
-         "/manifest.json": "mobile/manifest.json", "/icon.png": "icon-512.png"}
+         "/manifest.json": "mobile/manifest.json", "/sw.js": "mobile/sw.js", "/icon.png": "icon-512.png",
+         "/icon-192.png": "mobile/icon-192.png", "/icon-mask.png": "mobile/icon-mask.png", "/touch.png": "mobile/touch.png"}
 _PUBLIC = {*_PAGE, "/api/login"}  # alles andere nur angemeldet
 
 
@@ -223,9 +233,18 @@ async def _any_error(request: Request, exc: Exception):
     return JSONResponse({"detail": str(exc) or type(exc).__name__}, status_code=500)
 
 
+def _client(request: Request) -> tuple[str, bool]:
+    """(Absender, über HTTPS?). Hinter „tailscale serve“ kommt alles von diesem PC – das echte Gerät steht dann in den
+    Kopfzeilen, die Tailscale selbst setzt. Von anderen Absendern zählen diese Kopfzeilen nicht."""
+    host = request.client.host if request.client else "?"
+    if host == "127.0.0.1":
+        return request.headers.get("x-forwarded-for", host)[:60], request.headers.get("x-forwarded-proto") == "https"
+    return host, False
+
+
 @api.post("/api/login")
 def login(body: dict, request: Request):
-    client = request.client.host if request.client else "?"
+    client, https = _client(request)
     with _throttle.lock:
         wait = _throttle.wait(client)
         if wait:
@@ -236,7 +255,8 @@ def login(body: dict, request: Request):
             raise HTTPException(401, "Falsches Passwort.")
         _throttle.ok(client)
     r = JSONResponse({"ok": True})
-    r.set_cookie(COOKIE, _new_session(), max_age=SESSION_DAYS * 86400, httponly=True, samesite="strict", path="/")
+    r.set_cookie(COOKIE, _new_session(), max_age=SESSION_DAYS * 86400, httponly=True, samesite="strict",
+                 secure=https, path="/")
     return r
 
 
@@ -265,7 +285,7 @@ def state():
         jobs = [j for j in ENGINE.jobs.values() if j.get("status") in ("wartet", "läuft") and not j.get("cancel")]
     return {"version": app_version(), "model": Path(ENGINE.ckpt_name or cfg.get("checkpoint") or "").stem,
             "samplers": SAMPLERS, "styles": [s.get("name", "") for s in cfg.get("styles") or []],
-            "negative": cfg.get("default_negative") or "",
+            "negative": cfg.get("default_negative") or "", "https": _net["https_url"],
             "jobs": [{"id": j["id"], "status": j["status"], "step": j["step"], "total": j["total"], "message": j["message"],
                       "remote": bool((j.get("params") or {}).get("_remote")),
                       "kind": "LoRA-Vorschau" if (j.get("params") or {}).get("lora_preview")
@@ -301,6 +321,9 @@ def build_params(body: dict, cfg: dict) -> dict:
     w, h = (_num(body.get(k), 512, 1536, d, int) // 64 * 64 for k, d in (("width", 832), ("height", 1216)))
     if w * h > 1_700_000:
         raise HTTPException(400, "Bildgröße ist zu groß.")
+    hr = body.get("hires")
+    hires = {"scale": _num(hr.get("scale"), 1.1, 2.5, 1.5), "denoise": _num(hr.get("denoise"), 0.1, 0.8, 0.4),
+             "steps": _num(hr.get("steps"), 5, 50, 15, int)} if isinstance(hr, dict) else None
     pos = [cfg.get("default_positive") if quality else "", (style or {}).get("positive"), user]
     return {"mode": "txt2img", "prompt": ", ".join(x for x in pos if x),
             "negative": ", ".join(x for x in (neg, (style or {}).get("negative")) if x),
@@ -308,13 +331,15 @@ def build_params(body: dict, cfg: dict) -> dict:
             "steps": _num(body.get("steps"), 1, 60, 28, int), "cfg": _num(body.get("cfg"), 1, 20, 6.0),
             "width": w, "height": h, "seed": _num(body.get("seed"), -1, 2 ** 32 - 1, -1, int),
             "batch": _num(body.get("batch"), 1, 4, 1, int), "loras": loras,
+            **({"hires": hires} if hires else {}),
             "ui": {"prompt": user, "negative": neg, "quality": quality, "style": str(si) if style else ""},
             "_remote": True}  # vom Handy: keine Benachrichtigung am PC (steht nicht in den Bild-Infos)
 
 
 @api.post("/api/generate")
-def generate(body: dict):
+def generate(body: dict, request: Request):
     p = build_params(body, load_config())
+    p["_remote"] = _token_key(request.cookies.get(COOKIE, ""))  # dieses Gerät bekommt die Meldung, wenn es fertig ist
     if ENGINE.waiting("_remote") >= MAX_WAITING:
         raise HTTPException(429, "Es warten schon genug Aufträge – bitte erst abwarten.")
     return {"job_id": ENGINE.submit(p)}
@@ -326,6 +351,9 @@ def job(job_id: str, pv: str = ""):
     j = ENGINE.get_job(job_id)
     if not j:
         raise HTTPException(404, "Auftrag unbekannt")
+    _seen[job_id] = time.time()
+    while len(_seen) > 100:
+        _seen.pop(next(iter(_seen)), None)
     out = {k: j.get(k) for k in ("id", "status", "step", "total", "message", "error", "images", "queue_pos")}
     if j.get("preview"):
         out["pv"] = f"{zlib.crc32(j['preview'].encode()):08x}"
@@ -350,6 +378,15 @@ def gallery(offset: int = 0, limit: int = 60, q: str = "", fav: bool = False, al
     r = _srv().gallery_list(offset=max(0, offset), limit=max(1, min(limit, 90)), q=q, fav=fav, collection=album)
     return {"total": r["total"], "albums": [{"name": a["name"], "n": a["n"]} for a in r["albums"]],
             "items": [{k: i[k] for k in ("path", "fav", "nsfw", "w", "h", "day", "time")} for i in r["items"]]}
+
+
+@api.get("/api/gallery/new")
+def gallery_new(top: str = "", q: str = "", fav: bool = False, album: str = ""):
+    """Was ist seit dem obersten Bild am Handy (top) dazugekommen? Meist eine winzige Antwort ohne Bilder.
+    items = None: top ist nicht mehr da oder zu viel Neues → Liste neu laden."""
+    r = gallery(0, 60, q, fav, album)
+    n = next((i for i, x in enumerate(r["items"]) if x["path"] == top), None if top else len(r["items"]))
+    return {"total": r["total"], "items": None if n is None else r["items"][:n]}
 
 
 @api.post("/api/gallery/favorite")
@@ -377,7 +414,7 @@ def info(path: str):
     r = _srv().gallery_info(_image(path).relative_to(OUTPUT_DIR.resolve()).as_posix())
     p = r.get("params") or (r.get("a1111") or {}).get("params") or {}
     ui = p.get("ui") if isinstance(p.get("ui"), dict) else {}
-    out = {k: p.get(k) for k in ("prompt", "negative", "seed", "steps", "cfg", "sampler", "width", "height", "mode")}
+    out = {k: p.get(k) for k in ("prompt", "negative", "seed", "steps", "cfg", "sampler", "width", "height", "mode", "hires")}
     out["model"] = Path(str(p.get("checkpoint") or "")).stem
     out["loras"] = [{k: l.get(k) for k in ("name", "weight", "inserted")} for l in p.get("loras") or [] if isinstance(l, dict)]
     out["ui"] = {k: ui.get(k) for k in ("prompt", "negative", "quality", "style")} if ui.get("prompt") is not None else None
@@ -426,6 +463,114 @@ def lora_preview(name: str, v: str | None = None):
     return r
 
 
+# ------------------------------------------------------------------ Meldungen aufs Handy
+_seen: dict[str, float] = {}  # Auftrag -> wann das Handy zuletzt nachgefragt hat (App offen?)
+
+
+def _subs() -> dict[str, dict]:
+    """Geräte mit eingeschalteten Meldungen: {Sitzung: {endpoint, p256dh, auth, pc}}"""
+    p = _cfg().get("push")
+    return {k: v for k, v in p.items() if isinstance(v, dict)} if isinstance(p, dict) else {}
+
+
+def _push_key() -> str:
+    """Schlüssel, mit dem sich dieser PC beim Push-Dienst ausweist (einmal erzeugt, bleibt gleich)."""
+    with _s_lock:
+        k = _cfg().get("vapid")
+        if not k:
+            k = webpush.new_key()
+            _save(vapid=k)
+    return k
+
+
+def _push(sessions: list[str], title: str, body: str, tag: str) -> str | None:
+    """An diese Geräte melden. Rückgabe: letzter Fehler oder None."""
+    err = None
+    for k in sessions:
+        sub = _subs().get(k)
+        if not sub:
+            continue
+        try:
+            webpush.send(sub, {"title": title, "body": body[:300], "tag": tag}, _push_key())
+        except webpush.Gone:
+            err = "Das Handy nimmt keine Meldungen mehr an – bitte dort neu einschalten."
+            with _s_lock:
+                _save(push={x: v for x, v in _subs().items() if x != k})
+        except Exception as e:  # noqa: BLE001 – kein Internet, Dienst gestört …
+            err = str(e)
+            print("Meldung aufs Handy:", e)
+    return err
+
+
+def job_finished(job: dict, started: float):
+    """Auftrag vom Handy ist durch: melden, außer die App ist dort noch offen und hat das Ergebnis selbst abgeholt."""
+    session, end = (job.get("params") or {}).get("_remote"), time.time()
+    if job.get("status") not in ("fertig", "fehler") or session not in _subs():
+        return
+
+    def run():
+        time.sleep(3)
+        if _seen.get(job["id"], 0) > end:
+            return
+        n = len(job.get("images") or [])
+        if job["status"] == "fertig":
+            _push([session], "Dein Bild ist fertig" if n == 1 else f"{n} Bilder sind fertig",
+                  f"Hat {round(end - started)} Sekunden gedauert.", "bild")
+        else:
+            _push([session], "Bild fehlgeschlagen", str(job.get("error") or "Unbekannter Fehler").strip().splitlines()[0], "bild")
+    threading.Thread(target=run, daemon=True).start()
+
+
+def pc_finished(title: str, body: str):
+    """Etwas am PC Gestartetes ist fertig: an Geräte, die das wollen (läuft schon in einem eigenen Thread)."""
+    _push([k for k, v in _subs().items() if v.get("pc")], f"PC: {title}", body, "pc")
+
+
+@api.get("/api/push")
+def push_state(request: Request):
+    sub = _subs().get(_token_key(request.cookies.get(COOKIE, "")))
+    try:
+        key = webpush.public_key(_push_key())
+    except ImportError:
+        raise HTTPException(503, "Am PC fehlt ein Paket. Dort im Update-Center die Pakete installieren.")
+    return {"key": key, "on": bool(sub), "pc": bool(sub and sub.get("pc"))}
+
+
+@api.post("/api/push")
+def push_on(body: dict, request: Request):
+    s = body.get("sub") if isinstance(body.get("sub"), dict) else {}
+    keys = s.get("keys") if isinstance(s.get("keys"), dict) else {}
+    sub = {"endpoint": str(s.get("endpoint") or ""), "p256dh": str(keys.get("p256dh") or ""),
+           "auth": str(keys.get("auth") or ""), "pc": body.get("pc") is True}
+    if not webpush.allowed(sub["endpoint"]):
+        raise HTTPException(400, "Der Push-Dienst dieses Browsers wird nicht unterstützt.")
+    try:
+        webpush.check_keys(sub["p256dh"], sub["auth"])
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "Ungültige Anmeldung für Meldungen.")
+    me = _token_key(request.cookies.get(COOKIE, ""))
+    with _s_lock:  # dasselbe Gerät nach neuer Anmeldung: alten Eintrag ersetzen, sonst käme alles doppelt
+        _save(push={**{k: v for k, v in _subs().items() if v.get("endpoint") != sub["endpoint"]}, me: sub})
+    return {"ok": True}
+
+
+@api.post("/api/push/off")
+def push_off(request: Request):
+    me = _token_key(request.cookies.get(COOKIE, ""))
+    with _s_lock:
+        _save(push={k: v for k, v in _subs().items() if k != me})
+    return {"ok": True}
+
+
+@api.post("/api/push/test")
+def push_test(request: Request):
+    me = _token_key(request.cookies.get(COOKIE, ""))
+    err = _push([me], "WAI Studio", "So sieht eine Meldung aus.", "test") if me in _subs() else "Meldungen sind aus."
+    if err:
+        raise HTTPException(502, err)
+    return {"ok": True}
+
+
 # ------------------------------------------------------------------ Netzwerk: wo ist der PC erreichbar?
 def _tailscale_exe() -> str | None:
     exe = shutil.which("tailscale")
@@ -440,18 +585,119 @@ def _tailscale_exe() -> str | None:
 
 def _tailscale() -> tuple[str | None, str]:
     """(Adresse dieses PCs in Tailscale, Zustand: ok | off | missing)."""
-    exe = _tailscale_exe()
-    if not exe:
+    if not _tailscale_exe():
         return None, "missing"
     try:
-        r = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=8,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        ip = ipaddress.ip_address(r.stdout.split()[0])
-        if r.returncode == 0 and ip in ipaddress.ip_network("100.64.0.0/10"):
+        ip = ipaddress.ip_address(_ts("ip", "-4").split()[0])
+        if ip in ipaddress.ip_network("100.64.0.0/10"):
             return str(ip), "ok"
     except Exception:  # noqa: BLE001 – nicht verbunden, abgemeldet, Dienst aus
         pass
     return None, "off"
+
+
+def _ts(*args: str, timeout: float = 8) -> str:
+    """Tailscale-Befehl ausführen. RuntimeError mit der Meldung von Tailscale, wenn er scheitert."""
+    p = subprocess.Popen([_tailscale_exe() or "tailscale", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        o, e = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:  # „serve“ wartet z. B., bis man es auf der angezeigten Seite freischaltet
+        p.kill()
+        o, e = p.communicate()
+        p.returncode = p.returncode or 1
+    o, e = o.decode("utf-8", "replace"), e.decode("utf-8", "replace")
+    if p.returncode:
+        raise RuntimeError(" ".join((e.strip() or o.strip() or "Keine Antwort von Tailscale").split())[:300])
+    return o
+
+
+# ---- HTTPS über „tailscale serve“
+def _serve_port(cfg: dict, name: str) -> int | None:
+    """Port, auf dem Tailscale schon genau diese App weiterleitet."""
+    for hp, w in (cfg.get("Web") or {}).items():
+        host, _, port = hp.rpartition(":")
+        if host == name and {k: v.get("Proxy") for k, v in (w.get("Handlers") or {}).items()} == {"/": f"http://127.0.0.1:{PORT}"}:
+            return int(port)
+    return None
+
+
+def _serve_on(ip: str) -> str:
+    """HTTPS-Adresse einrichten (oder die vorhandene nehmen) und prüfen. Andere „serve“-Einträge bleiben unberührt."""
+    st = json.loads(_ts("status", "--json"))
+    name = str((st.get("Self") or {}).get("DNSName") or "").rstrip(".")
+    if not name or name not in (st.get("CertDomains") or []):
+        raise RuntimeError("HTTPS ist in deinem Tailscale-Konto noch aus. Auf login.tailscale.com unter „DNS“ "
+                           "erst „MagicDNS“ und dann „HTTPS Certificates“ einschalten.")
+    cfg = json.loads(_ts("serve", "status", "--json") or "{}")
+    port = _serve_port(cfg, name)
+    if port is None:
+        used = {int(p) for p in cfg.get("TCP") or {}}
+        port = next((p for p in (443, 8443, 10443) if p not in used), None)
+        if port is None:
+            raise RuntimeError("In Tailscale sind alle möglichen HTTPS-Ports schon belegt (tailscale serve status).")
+        _ts("serve", "--bg", f"--https={port}", f"http://127.0.0.1:{PORT}", timeout=20)
+        if _serve_port(json.loads(_ts("serve", "status", "--json") or "{}"), name) != port:
+            raise RuntimeError("Tailscale hat die Adresse nicht eingerichtet.")
+    _check_https(ip, port, name)
+    return f"https://{name}" + ("" if port == 443 else f":{port}")
+
+
+def _check_https(ip: str, port: int, name: str):
+    """Einmal verbinden: holt beim ersten Mal das Zertifikat (dauert ein paar Sekunden) und prüft es."""
+    import ssl
+    import certifi
+    err = None
+    for _ in range(3):
+        try:
+            with socket.create_connection((ip, port), 10) as s:
+                s.settimeout(45)
+                ssl.create_default_context(cafile=certifi.where()).wrap_socket(s, server_hostname=name).close()
+            return
+        except OSError as e:  # auch ssl.SSLError
+            err = e
+            time.sleep(2)
+    raise RuntimeError(f"Die HTTPS-Adresse antwortet noch nicht ({err}).")
+
+
+def _serve_off():
+    """Nur den eigenen Eintrag entfernen."""
+    name = str((json.loads(_ts("status", "--json")).get("Self") or {}).get("DNSName") or "").rstrip(".")
+    port = _serve_port(json.loads(_ts("serve", "status", "--json") or "{}"), name)
+    if port:
+        _ts("serve", f"--https={port}", "off")
+
+
+_https_try = 0.0
+
+
+def _sync_https():
+    """Nur im Hintergrund-Thread: HTTPS-Adresse einrichten oder wegräumen."""
+    global _https_try
+    c = _cfg()
+    if not (c.get("on") and c.get("pw") and c.get("https")):
+        if c.get("served"):
+            try:
+                _serve_off()
+                _save(served=False)
+            except Exception as e:  # noqa: BLE001
+                print("Handy-Zugang, HTTPS abschalten:", e)
+        _net.update(https_url=None, https_error=None)
+        return
+    ip = _net["ts"]
+    if not ip or not _listener:
+        _net["https_url"], _https_try = None, 0.0  # sobald Tailscale wieder da ist, gleich neu prüfen
+        return
+    if time.time() - _https_try < 600:  # eingerichtet oder fehlgeschlagen: alle 10 Minuten nachsehen
+        return
+    _https_try = time.time()
+    try:
+        if not c.get("served"):
+            _save(served=True)
+        _net.update(https_url=_serve_on(ip), https_error=None)
+    except Exception as e:  # noqa: BLE001
+        _net.update(https_url=None, https_error=str(e))
+        print("Handy-Zugang, HTTPS:", e)
 
 
 def _lan_ip() -> str | None:
@@ -518,7 +764,7 @@ class _Listener:
 
 _net_lock = threading.Lock()
 _listener: _Listener | None = None
-_net = {"ts": None, "ts_state": "", "error": None}
+_net = {"ts": None, "ts_state": "", "error": None, "https_url": None, "https_error": None}
 _wake = threading.Event()
 _watcher: threading.Thread | None = None
 
@@ -559,6 +805,7 @@ def _watch():
         _wake.clear()
         try:
             sync()
+            _sync_https()
         except Exception as e:  # noqa: BLE001
             print("Handy-Zugang:", e)
 
@@ -586,6 +833,7 @@ def info_pc() -> dict:
     with _s_lock:
         devices = len(_load_sessions())
     return {"on": bool(c.get("on")), "lan": bool(c.get("lan")), "has_password": bool(c.get("pw")), "running": running,
+            "https": bool(c.get("https")), "https_url": _net["https_url"], "https_error": _net["https_error"],
             "error": error, "tailscale": ts_state, "devices": devices, "min_password": MIN_PASSWORD,
             "ts_url": f"http://{ts}:{PORT}" if ts else None, "lan_url": f"http://{lan}:{PORT}" if lan else None}
 
@@ -595,9 +843,14 @@ def configure(body: dict) -> dict:
         set_password(str(body["password"]))
     if body.get("on") is True and not _cfg().get("pw"):
         raise ValueError("Bitte zuerst ein Passwort festlegen.")
-    _save(**{k: body[k] for k in ("on", "lan") if isinstance(body.get(k), bool)})
+    global _https_try
+    _save(**{k: body[k] for k in ("on", "lan", "https") if isinstance(body.get(k), bool)})
+    if body.keys() & {"on", "https"}:
+        _https_try = 0.0
+        _net.update(https_url=None, https_error=None)
     sync()
     start()
+    _wake.set()
     return info_pc()
 
 

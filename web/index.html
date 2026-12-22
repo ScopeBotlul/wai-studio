@@ -503,6 +503,8 @@
               <input type="checkbox" class="tgl" id="mob-on"></label>
             <div class="sfield"><b>Passwort</b><span class="hint" id="mob-pw-hint"></span>
               <div class="row"><input id="mob-pw" type="password" autocomplete="new-password" style="flex:1;margin:0"><button class="btn primary" id="mob-pw-save">Speichern</button></div></div>
+            <label class="srow"><span><b>Meldungen aufs Handy</b><span class="hint">Nachricht aufs Handy, wenn ein Bild fertig ist, und auf Android ein Knopf „App installieren“. Dafür bekommt WAI Studio über Tailscale eine HTTPS-Adresse. Der Name dieses PCs in Tailscale steht dann in einem öffentlichen Zertifikatsverzeichnis; Zugriff bekommt dadurch niemand.</span><span class="hint" id="mob-https-state"></span></span>
+              <input type="checkbox" class="tgl" id="mob-https"></label>
             <label class="srow"><span><b>Auch direkt im Heimnetz</b><span class="hint">Ohne Tailscale, nur zu Hause im WLAN. Die Verbindung ist dabei nicht verschlüsselt, also nur im eigenen WLAN einschalten. Fragt die Windows-Firewall nach, „Private Netzwerke“ erlauben.</span></span>
               <input type="checkbox" class="tgl" id="mob-lan"></label>
             <div class="srow"><span><b>Angemeldete Geräte</b><span class="hint" id="mob-dev"></span></span>

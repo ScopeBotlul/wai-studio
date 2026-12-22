@@ -3669,7 +3669,12 @@ const SET = {
   /* Handy-Zugang (app/mobile.py) */
   async mobile() {
     const draw = m => {
-      $('#mob-on').checked = m.on; $('#mob-lan').checked = m.lan;
+      $('#mob-on').checked = m.on; $('#mob-lan').checked = m.lan; $('#mob-https').checked = m.https;
+      const wait = m.https && m.running && m.tailscale === 'ok' && !m.https_url && !m.https_error, hs = $('#mob-https-state');
+      hs.textContent = !m.https || !m.on ? '' : m.https_error || (m.https_url ? '✓ Eingerichtet. Am Handy unter „Mehr“ einschalten.' : wait ? 'Wird eingerichtet, das dauert beim ersten Mal bis zu einer Minute …' : 'Wartet auf Tailscale.');
+      hs.style.color = m.https_error ? 'var(--err)' : m.https_url ? 'var(--ok)' : '';
+      clearTimeout(this._mt);
+      if (wait) this._mt = setTimeout(load, 2000);
       $('#mob-state').textContent = m.error ? m.error : !m.on ? (m.has_password ? 'Ausgeschaltet.' : 'Zuerst unten ein Passwort festlegen.')
         : m.running ? 'Läuft.' : 'Startet nicht – Details in der Log-Datei.';
       $('#mob-state').style.color = m.error ? 'var(--err)' : '';
@@ -3682,10 +3687,11 @@ const SET = {
         : '<p><b>Tailscale ist nicht verbunden.</b> Am PC das Tailscale-Symbol unten rechts anklicken und verbinden.</p>';
       $('#mob-links').hidden = !m.on || !m.running;
       $('#mob-links').innerHTML = `<h3>Aufs Handy bringen</h3>${ts}
-        ${m.ts_url ? code('ts', m.ts_url, 'Überall (mit Tailscale)') : ''}${m.lan_url ? code('lan', m.lan_url, 'Nur zu Hause im WLAN') : ''}
+        ${m.https_url ? code('https', m.https_url, 'Überall (mit Tailscale)') : m.ts_url && !wait ? code('ts', m.ts_url, 'Überall (mit Tailscale)') : ''}
+        ${m.https_url ? '<p class="hint">Schon eine App von vorher auf dem Handy? Dann die alte löschen und über diesen Code neu hinzufügen. Nur die neue kann Meldungen empfangen.</p>' : ''}${m.lan_url ? code('lan', m.lan_url, 'Nur zu Hause im WLAN') : ''}
         ${m.ts_url || m.lan_url ? `<ol class="mob-steps">${m.ts_url ? '<li>Am Handy die App „Tailscale“ öffnen und verbinden.</li>' : ''}
           <li>Mit der Kamera den QR-Code scannen und die Seite öffnen.</li>
-          <li>Die Seite zeigt dir dort, wie du sie als App hinzufügst (iPhone: Teilen, dann „Zum Home-Bildschirm“).</li>
+          <li>Die Seite zeigt dir dort, wie du sie als App hinzufügst (iPhone: Teilen, dann „Zum Home-Bildschirm“${m.https_url ? ', Android: Knopf „App installieren“' : ''}).</li>
           <li>WAI Studio über das neue Symbol öffnen und mit dem Passwort anmelden.</li></ol>` : ''}`;
     };
     const send = async (path, body) => {
@@ -3694,6 +3700,7 @@ const SET = {
     };
     const load = () => api('/api/mobile').then(draw).catch(e => { $('#mob-state').textContent = e.message; });
     $('#mob-on').onchange = e => send('/api/mobile', { on: e.target.checked });
+    $('#mob-https').onchange = e => send('/api/mobile', { https: e.target.checked });
     $('#mob-lan').onchange = e => send('/api/mobile', { lan: e.target.checked });
     $('#mob-pw-save').onclick = async () => {
       if (await send('/api/mobile', { password: $('#mob-pw').value })) { $('#mob-pw').value = ''; toast('Passwort gespeichert', 'ok'); }

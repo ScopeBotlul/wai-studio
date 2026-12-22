@@ -45,7 +45,9 @@ body.out main, body.out nav, body.boot main, body.boot nav { display: none; }
 .inst i { flex: none; width: 42px; height: 42px; border-radius: 11px; background: var(--panel2); display: grid; place-items: center; font-style: normal; font-size: 20px; color: #5aa9ff; }
 .inst svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .inst small { display: block; color: var(--muted); font-size: 13px; }
-.inst .btn { max-width: 380px; margin-bottom: auto; margin-top: 8px; flex: none; }
+.inst .btn { max-width: 380px; margin-top: 8px; flex: none; }
+#inst-x { margin-bottom: auto; }
+#push-hint a { color: #8fb8ff; }
 
 /* Aufbau */
 main { padding: calc(var(--st) + 10px) 12px calc(var(--nav) + var(--sb) + 16px); max-width: 720px; margin: 0 auto; }

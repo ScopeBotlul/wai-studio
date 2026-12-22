@@ -103,8 +103,11 @@ def job_done(job: dict, started: float):
     """Vom Arbeits-Thread der Engine nach jedem Auftrag. Abgebrochenes und reines Modell-Laden zählt nicht."""
     p = job.get("params") or {}
     mode = p.get("mode")
-    if mode == "load" or p.get("_remote"):  # vom Handy gestartet: am PC wartet niemand darauf
+    if mode == "load":
         return
+    if p.get("_remote"):  # vom Handy gestartet: dort melden, am PC wartet niemand darauf
+        from . import mobile
+        return mobile.job_finished(job, started)
     kind = mode if mode in ("video", "train") else "preview" if p.get("lora_preview") else "images"
     if job.get("status") == "fehler":
         _jobs.add("error", 1, str(job.get("error") or "Unbekannter Fehler"), started)
@@ -153,6 +156,10 @@ def _report(items: list, secs: float):
     m = message(items, secs, s)
     if m and not (s["background_only"] and in_front()):
         show(*m, s)
+    m = message(items, secs, {**s, "on": True})  # fürs Handy zählen „Wofür“ und „Ab welcher Dauer“, nicht der Schalter am PC
+    if m:
+        from . import mobile
+        mobile.pc_finished(*m)
 
 
 def show(title: str, text: str, s: dict):

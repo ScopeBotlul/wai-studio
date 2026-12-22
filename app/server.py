@@ -297,8 +297,8 @@ def mobile_logout_all():
 
 @app.get("/api/mobile/qr/{kind}")
 def mobile_qr(kind: str):
-    """QR-Code mit der Adresse (kind: ts | lan) – nur die eigenen Adressen, ohne Passwort."""
-    url = mobile.info_pc().get(f"{kind}_url") if kind in ("ts", "lan") else None
+    """QR-Code mit der Adresse (kind: https | ts | lan) – nur die eigenen Adressen, ohne Passwort."""
+    url = mobile.info_pc().get(f"{kind}_url") if kind in ("https", "ts", "lan") else None
     if not url:
         raise HTTPException(404, "Keine Adresse")
     return Response(mobile.qr_png(url), media_type="image/png", headers={"Cache-Control": "no-store"})

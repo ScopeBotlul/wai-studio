@@ -32,7 +32,7 @@ const fail = e => { if (e.status !== 401) toast(e.message, true); };
 
 // ============================================================ Gemerkter Stand (nur auf diesem Handy)
 const DEF = { prompt: '', negative: null, quality: true, style: -1, sampler: 'Euler a', steps: 28, cfg: 6, seed: '', w: 832, h: 1216, batch: 1,
-  loras: [], results: [], sel: 0, job: null, blur: true };
+  hires: false, hscale: 1.5, hden: 0.4, hsteps: 15, loras: [], results: [], sel: 0, job: null, blur: true };
 let S = { ...DEF };
 try { S = { ...DEF, ...JSON.parse(localStorage.getItem('wai-m') || '{}') }; } catch { /* Standard */ }
 const save = () => { try { localStorage.setItem('wai-m', JSON.stringify(S)); } catch { /* voll oder gesperrt */ } };
@@ -64,7 +64,7 @@ async function boot() {
   $('#style').innerHTML = '<option value="-1">Keiner</option>' + INFO.styles.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
   $('#sampler').innerHTML = INFO.samplers.map(n => `<option>${esc(n)}</option>`).join('');
   $('#about').textContent = `WAI Studio ${INFO.version} · ${INFO.model || 'kein Modell'}`;
-  fill(); drawResults(); follow();
+  fill(); drawResults(); follow(); Push.init();
 }
 
 // ============================================================ Formular
@@ -73,16 +73,22 @@ function fill() {
   if (S.style >= INFO.styles.length) S.style = -1;
   if (!INFO.samplers.includes(S.sampler)) S.sampler = INFO.samplers[0];
   ['prompt', 'negative', 'style', 'sampler', 'steps', 'cfg', 'seed'].forEach(k => { $('#' + k).value = S[k]; });
-  $('#quality').checked = S.quality; $('#blur').checked = S.blur;
+  ['hscale', 'hden', 'hsteps'].forEach(k => { $('#' + k).value = S[k]; });
+  $('#hires').checked = S.hires; $('#quality').checked = S.quality; $('#blur').checked = S.blur;
   labels(); drawLoras();
 }
 function labels() {
-  $('#steps-n').textContent = S.steps; $('#cfg-n').textContent = String(S.cfg).replace('.', ',');
+  const de = v => String(v).replace('.', ','), snap = v => Math.round(v / 64) * 64;
+  $('#steps-n').textContent = S.steps; $('#cfg-n').textContent = de(S.cfg);
+  $('#hscale-n').textContent = '×' + de(S.hscale); $('#hden-n').textContent = de(S.hden); $('#hsteps-n').textContent = S.hsteps;
+  $$('.hr').forEach(e => { e.hidden = !S.hires; });
+  $('#hires-hint').textContent = S.hires ? `Ergebnis etwa ${snap(S.w * S.hscale)} × ${snap(S.h * S.hscale)}, dauert länger.` : 'Größer und schärfer, dauert länger.';
   $$('#size button').forEach(b => b.classList.toggle('on', +b.dataset.w === S.w && +b.dataset.h === S.h));
   $$('#batch button').forEach(b => b.classList.toggle('on', +b.dataset.v === S.batch));
 }
 ['prompt', 'negative', 'seed', 'sampler'].forEach(k => { $('#' + k).oninput = e => { S[k] = e.target.value; save(); }; });
-['steps', 'cfg', 'style'].forEach(k => { $('#' + k).oninput = e => { S[k] = +e.target.value; labels(); save(); }; });
+['steps', 'cfg', 'style', 'hscale', 'hden', 'hsteps'].forEach(k => { $('#' + k).oninput = e => { S[k] = +e.target.value; labels(); save(); }; });
+$('#hires').onchange = e => { S.hires = e.target.checked; labels(); save(); };
 $('#quality').onchange = e => { S.quality = e.target.checked; save(); };
 $('#blur').onchange = e => { S.blur = e.target.checked; document.body.classList.toggle('blur', S.blur); save(); };
 $('#seed-x').onclick = () => { S.seed = $('#seed').value = ''; save(); };
@@ -190,6 +196,7 @@ $('#go').onclick = async () => {
     if (seed && !/^\d+$/.test(seed)) throw new Error('Der Seed darf nur aus Ziffern bestehen.');
     const r = await api('/api/generate', { prompt: S.prompt, negative: S.negative, quality: S.quality, style: S.style, sampler: S.sampler,
       steps: S.steps, cfg: S.cfg, seed: seed ? +seed : -1, width: S.w, height: S.h, batch: S.batch,
+      hires: S.hires ? { scale: S.hscale, denoise: S.hden, steps: S.hsteps } : null,
       loras: S.loras.map(l => ({ name: l.name, weight: l.weight, inserted: l.inserted })) });
     S.job = r.job_id; save();
     scrollTo({ top: 0, behavior: 'smooth' });
@@ -235,7 +242,7 @@ async function follow() {
   following = false;
   if (!S.job) { busy(false); drawResults(); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.body.className.includes('out')) { follow(); if (tab === 'more') Jobs.poll(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.body.className.includes('out')) { follow(); if (tab === 'more') Jobs.poll(); Gal.live(); } });
 
 function progress(text, part, src) {
   const box = $('#res');
@@ -298,17 +305,49 @@ const Gal = {
     // Ist das Ende noch zu sehen (großer Bildschirm), gleich weiterladen – der Beobachter meldet sich nur bei Änderungen
     if (req === this.req && this.items.length < this.total && !this.stale && $('#gal-end').getBoundingClientRect().top < innerHeight + 600) this.load();
   },
-  append(items) {
-    let last = this.items.at(-1)?.day, h = '';
-    items.forEach((it, k) => {
+  html(items, last) {
+    let h = '';
+    items.forEach(it => {
       if (it.day !== last) { last = it.day; h += `<h3>${new Date(it.day + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</h3>`; }
-      h += `<button data-i="${this.items.length + k}" class="${it.fav ? 'f ' : ''}${it.nsfw ? 'n' : ''}" aria-label="Bild vom ${esc(it.time)}"><img src="/thumb/${esc(enc(it.path))}" loading="lazy" alt=""></button>`;
+      h += `<button data-p="${esc(it.path)}" class="${it.fav ? 'f ' : ''}${it.nsfw ? 'n' : ''}" aria-label="Bild vom ${esc(it.time)}"><img src="/thumb/${esc(enc(it.path))}" loading="lazy" alt=""></button>`;
     });
+    return h;
+  },
+  append(items) {
+    const h = this.html(items, this.items.at(-1)?.day);
     this.items.push(...items);
     $('#grid').insertAdjacentHTML('beforeend', h);
   },
+  /* Neue Bilder oben einreihen, ohne dass die Stelle verrutscht, an der man gerade schaut */
+  prepend(items) {
+    const g = $('#grid'), before = g.offsetHeight, y = scrollY;
+    if (items.at(-1).day === this.items[0]?.day) $('h3', g)?.remove();  // gleicher Tag: die Überschrift kommt mit den neuen
+    g.insertAdjacentHTML('afterbegin', this.html(items));
+    this.items.unshift(...items);
+    if (y > 80) scrollTo(0, y + g.offsetHeight - before);
+  },
+  /* Läuft nur, solange die Galerie zu sehen ist */
+  async live() {
+    clearTimeout(this.lt);
+    if (tab !== 'gal' || document.hidden || document.body.className.includes('out')) return;
+    const req = this.req;
+    if (!this.loading && !this.stale && $('#view').hidden) {
+      try {
+        const r = await api('/api/gallery/new?' + new URLSearchParams({ top: this.items[0]?.path || '', q: $('#gal-q').value, fav: this.fav, album: $('#gal-album').value }));
+        if (req === this.req && !this.loading && $('#view').hidden && tab === 'gal') {
+          const n = r.items?.length || 0;
+          if (n) { this.prepend(r.items); this.total += n; }
+          if (!r.items || r.total !== this.total) {  // etwas gelöscht oder umsortiert: neu laden, sobald man oben ist
+            if (scrollY < 80) this.load(true);
+          } else if (n) $('#gal-end').textContent = this.items.length < this.total ? 'Lade weitere …' : `${this.total} Bilder`;
+        }
+      } catch { /* nächstes Mal wieder */ }
+    }
+    clearTimeout(this.lt);
+    this.lt = setTimeout(() => this.live(), 5000);
+  },
 };
-$('#grid').onclick = e => { const b = e.target.closest('button'); if (b) View.open(Gal.items, +b.dataset.i); };
+$('#grid').onclick = e => { const b = e.target.closest('button'); if (b) View.open(Gal.items, Gal.items.findIndex(x => x.path === b.dataset.p)); };
 $('#gal-q').oninput = () => { clearTimeout(Gal.t); Gal.t = setTimeout(() => Gal.load(true), 350); };
 $('#gal-fav').onclick = e => { Gal.fav = !Gal.fav; e.currentTarget.setAttribute('aria-pressed', Gal.fav); Gal.load(true); };
 $('#gal-album').onchange = () => Gal.load(true);
@@ -350,7 +389,7 @@ const View = {
       if (!r) return;
       const row = (k, v) => v ? `<p><b>${k}</b>${esc(v)}</p>` : '';
       p.innerHTML = row('Prompt', r.ui?.prompt || r.prompt) + row('LoRAs', r.loras.map(l => `${l.name.replace(/\.safetensors$/, '')} (${l.weight})`).join(', '))
-        + row('Einstellungen', [r.width && `${r.width}×${r.height}`, r.sampler, r.steps && `${r.steps} Schritte`, r.cfg && `CFG ${r.cfg}`, r.seed != null && `Seed ${r.seed}`].filter(Boolean).join(' · '))
+        + row('Einstellungen', [r.width && `${r.width}×${r.height}`, r.sampler, r.steps && `${r.steps} Schritte`, r.cfg && `CFG ${r.cfg}`, r.seed != null && `Seed ${r.seed}`, r.hires && `Hires ×${r.hires.scale}`].filter(Boolean).join(' · '))
         + row('Modell', r.model) || '<p>Keine Generierungsdaten im Bild.</p>';
     } catch (e) { fail(e); }
   },
@@ -363,7 +402,7 @@ $('#v-main').onclick = async () => {
   try {
     await api('/api/gallery/favorite', { path: it.path, on: !it.fav });
     it.fav = !it.fav; View.btn();
-    $(`#grid button[data-i="${Gal.items.indexOf(it)}"]`)?.classList.toggle('f', it.fav);
+    $(`#grid button[data-p="${CSS.escape(it.path)}"]`)?.classList.toggle('f', it.fav);
   } catch (e) { fail(e); }
 };
 $('#v-use').onclick = async () => {
@@ -378,6 +417,8 @@ $('#v-use').onclick = async () => {
     if (r.steps) S.steps = Math.min(50, Math.max(10, r.steps));
     if (r.cfg) S.cfg = Math.min(12, r.cfg);
     if (r.seed != null) S.seed = String(r.seed);
+    S.hires = !!r.hires;
+    if (r.hires) { S.hscale = +r.hires.scale || 1.5; S.hden = +r.hires.denoise || 0.4; S.hsteps = +r.hires.steps || 15; }
     if (r.width && r.height) { const q = r.width / r.height; [S.w, S.h] = q > 1.1 ? [1216, 832] : q < 0.9 ? [832, 1216] : [1024, 1024]; }
     const all = Picker.list || (r.loras.length ? Picker.list = await api('/api/loras') : []);
     const missing = [];
@@ -437,15 +478,83 @@ function show(t) {
   scrollTo(0, show.pos[t] || 0);
   if (t === 'gal' && (Gal.stale || !show.pos.gal)) Gal.load(true);  // oben angefangen: auch neue Bilder vom PC zeigen
   if (t === 'more') Jobs.poll();
+  Gal.live();
 }
 $$('#nav button').forEach(b => { b.onclick = () => show(b.dataset.tab); });
 
+// ============================================================ Meldungen
+const UA = navigator.userAgent, IOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+const IS_APP = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const Push = {
+  key: '',
+  /* Warum es hier (noch) nicht geht – oder null */
+  blocked() {
+    if (!isSecureContext) return INFO.https && !INFO.https.startsWith(location.origin)
+      ? `Geht nur über die neue Adresse: <a href="${esc(INFO.https)}">${esc(INFO.https.replace('https://', ''))}</a>. Dort neu als App hinzufügen.`
+      : 'Zuerst am PC unter Einstellungen → Handy „Meldungen aufs Handy“ einschalten.';
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return IOS && !IS_APP ? 'Zuerst als App hinzufügen und dann dort einschalten.' : 'Dieser Browser kann das nicht.';
+    if (Notification.permission === 'denied') return 'Am Handy gesperrt. In den Einstellungen des Handys Mitteilungen für WAI Studio erlauben.';
+    return null;
+  },
+  draw(on, pc) {
+    const why = this.blocked();
+    $('#push').disabled = !!why; $('#push').checked = on && !why;
+    $('#push-hint').innerHTML = why || 'Kommt, wenn die App zu oder im Hintergrund ist.';
+    $$('.push-on').forEach(e => { e.hidden = !on || !!why; });
+    $('#push-pc').checked = pc;
+  },
+  async init() {
+    this.draw(false, false);
+    if (this.blocked()) return;
+    try {
+      const r = await api('/api/push');
+      this.key = r.key;
+      const sub = await (await this.worker()).pushManager.getSubscription();
+      const on = r.on && !!sub && Notification.permission === 'granted';
+      this.draw(on, r.pc);
+      if (on) await this.send(sub, r.pc);  // Kennung kann sich geändert haben
+    } catch (e) { fail(e); }
+  },
+  async worker() { await navigator.serviceWorker.register('/sw.js'); return navigator.serviceWorker.ready; },
+  send: (sub, pc) => api('/api/push', { sub: sub.toJSON(), pc }),
+  async enable() {
+    if (await Notification.requestPermission() !== 'granted') return this.draw(false, false);  // zuerst: iOS verlangt das direkt nach dem Antippen
+    const pm = (await this.worker()).pushManager;
+    if (!this.key) this.key = (await api('/api/push')).key;
+    const raw = Uint8Array.from(atob(this.key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    const old = await pm.getSubscription();
+    if (old) await old.unsubscribe();  // evtl. noch mit dem Schlüssel eines früheren PCs
+    await this.send(await pm.subscribe({ userVisibleOnly: true, applicationServerKey: raw }), $('#push-pc').checked);
+    this.draw(true, $('#push-pc').checked);
+  },
+  async disable() {
+    await api('/api/push/off', {});
+    await (await (await this.worker()).pushManager.getSubscription())?.unsubscribe();
+    this.draw(false, false);
+  },
+};
+$('#push').onchange = async e => {
+  const on = e.target.checked;
+  e.target.disabled = true;
+  try { await (on ? Push.enable() : Push.disable()); }
+  catch (x) { toast('Nicht geändert: ' + x.message, true); Push.draw(!on, $('#push-pc').checked); }
+};
+$('#push-pc').onchange = async e => {
+  try { await Push.send(await (await Push.worker()).pushManager.getSubscription(), e.target.checked); }
+  catch (x) { e.target.checked = !e.target.checked; fail(x); }
+};
+$('#push-test').onclick = async e => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  try { await api('/api/push/test', {}); } catch (x) { fail(x); }
+  b.disabled = false;
+};
+
 // ============================================================ Als App hinzufügen
-/* Weder iOS noch Android (ohne HTTPS) lassen eine Seite das Symbol selbst anlegen – daher eine Anleitung, passend zum
-   Gerät. Beim ersten Besuch von allein: noch vor der Anmeldung, denn die fertige App hat eine eigene. */
+/* iOS lässt keine Seite das Symbol selbst anlegen – daher eine Anleitung. Android kann es über HTTPS: Chrome meldet
+   sich dann mit „beforeinstallprompt“, und statt der Anleitung gibt es einen Knopf. Beim ersten Besuch von allein: noch vor der Anmeldung, denn die fertige App hat eine eigene. */
 {
-  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-  const isApp = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const ua = UA, ios = IOS, isApp = IS_APP;
   const phone = ios || /Android/.test(ua), box = $('#inst');
   $$('ol', box).forEach(o => { o.hidden = o.dataset.os !== (ios ? 'ios' : 'android'); });
   $('#inst-where').textContent = /CriOS/.test(ua) ? 'In Chrome oben rechts in der Adresszeile.' : /iPad|Macintosh/.test(ua) ? 'In Safari oben rechts.'
@@ -454,6 +563,15 @@ $$('#nav button').forEach(b => { b.onclick = () => show(b.dataset.tab); });
   $('#inst-open').onclick = () => { box.hidden = false; box.scrollTop = 0; };
   $('#inst-x').onclick = () => { box.hidden = true; try { localStorage.setItem('wai-m-inst', '1'); } catch { /* egal */ } };
   box.hidden = isApp || !phone || localStorage.getItem('wai-m-inst') === '1';
+  let ask = null;
+  const button = on => { $('#inst-go').hidden = !on; $('#inst-after').hidden = on; $('ol[data-os=android]', box).hidden = on || ios; };
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); ask = e; button(true); });
+  $('#inst-go').onclick = async () => {
+    const a = ask;
+    ask = null; button(false);  // Chrome erlaubt die Nachfrage nur einmal – danach bleibt die Anleitung
+    await a.prompt();
+    if ((await a.userChoice).outcome === 'accepted') { $('#inst-x').click(); $('#inst-row').hidden = true; toast('WAI Studio liegt gleich bei deinen Apps.'); }
+  };
 }
 
 boot();

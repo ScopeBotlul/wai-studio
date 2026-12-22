@@ -10,6 +10,7 @@ safetensors
 huggingface_hub
 fastapi
 uvicorn
+cryptography
 requests
 pillow
 numpy

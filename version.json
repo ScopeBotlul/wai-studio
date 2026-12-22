@@ -1,7 +1,11 @@
 {
-  "version": "1.5.99",
+  "version": "1.6.0",
   "name": "WAI Studio",
   "changes": [
-    "Handy: Beim ersten Öffnen im Browser zeigt die Seite Schritt für Schritt, wie man sie als App auf den Home-Bildschirm legt (iPhone, iPad, Android) – später auch unter „Mehr“"
+    "Handy: Meldung, wenn ein Bild fertig ist, auch wenn die App zu ist (iPhone und Android). Einschalten unter Einstellungen → Handy → „Meldungen aufs Handy“, dann den neuen QR-Code scannen und die App neu hinzufügen",
+    "Handy: Auf Wunsch auch Meldungen für Aufträge am PC (Videos, Training, Downloads)",
+    "Handy: Auf Android gibt es einen Knopf „App installieren“",
+    "Handy: Hires-Fix mit Faktor, Stärke und Schritten",
+    "Handy: Neue Bilder erscheinen in der Galerie von allein"
   ]
 }
