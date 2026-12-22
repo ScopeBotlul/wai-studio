@@ -1,7 +1,7 @@
 {
-  "version": "1.8.2",
+  "version": "1.8.3",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser: für mehrere ausgewählte LoRAs auf einmal Favorit setzen oder entfernen (Knopf in der Auswahl-Leiste und im Rechtsklick-Menü)"
+    "Handy: Ist der PC oder WAI Studio aus, zeigt die App jetzt eine Hinweisseite mit dem Grund und öffnet sich von allein, sobald der PC wieder antwortet (über die HTTPS-Adresse; dafür die App nach dem Update einmal bei laufendem PC öffnen)"
   ]
 }

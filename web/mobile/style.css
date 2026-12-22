@@ -55,6 +55,12 @@ body.out main, body.out nav, body.boot main, body.boot nav { display: none; }
 .inst small { display: block; color: var(--muted); font-size: 13px; }
 .inst .btn { max-width: 380px; margin-top: 8px; flex: none; }
 #inst-x { margin-bottom: auto; }
+
+/* PC antwortet nicht: liegt über allem außer den Meldungen */
+.off { z-index: 29; }
+.off::after { content: ""; margin-bottom: auto; }
+.off-wait { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 14px; }
+.off-wait i { all: unset; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); animation: wait 1s infinite alternate; }
 #push-hint a { color: var(--link); }
 
 /* Aufbau */

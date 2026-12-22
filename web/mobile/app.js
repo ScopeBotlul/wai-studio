@@ -24,17 +24,25 @@ function toast(msg, err = false) {
 
 async function api(path, body) {
   let r;
+  const slow = setTimeout(() => Off.look(), 8000);
   try {
     r = await fetch(path, body === undefined ? {} : body instanceof Blob ? { method: 'POST', body } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch { throw Object.assign(new Error('PC nicht erreichbar. Läuft WAI Studio, und ist Tailscale am Handy an?'), { offline: true }); }
+  finally { clearTimeout(slow); }
   const d = await r.json().catch(() => null);
+  if (!d && OFF.includes(r.status)) throw Object.assign(new Error('WAI Studio läuft am PC gerade nicht.'), { offline: true });
+  Off.hid = false;
   if (r.ok) return d;
   if (r.status === 401 && path !== '/api/login') document.body.className = 'out';
   const e = new Error((typeof d?.detail === 'string' && d.detail) || 'Fehler ' + r.status);
   e.status = r.status;
   throw e;
 }
-const fail = e => { if (e.status !== 401) toast(e.message, true); if (e.status === 403) refresh(); };
+const fail = e => {
+  if (e.offline) { Off.look(); if (Off.on) return; }
+  if (e.status !== 401) toast(e.message, true);
+  if (e.status === 403) refresh();
+};
 /* Nachfrage, meist vor dem Löschen → true/false */
 const ask = (text, ok, kind = 'danger') => new Promise(done => {
   $('#ask-ok').className = 'btn ' + kind;
@@ -43,6 +51,101 @@ const ask = (text, ok, kind = 'danger') => new Promise(done => {
   $('#ask-ok').onclick = () => end(true); $('#ask-no').onclick = () => end(false);
   $('#ask').onclick = e => { if (e.target.id === 'ask') end(false); };
 });
+
+// ============================================================ PC oder WAI Studio aus
+/* Über HTTPS öffnet sich die App auch ohne PC: der Service-Worker (sw.js) liefert dann die Oberfläche, die beim letzten
+   Besuch gespeichert wurde. Off zeigt darüber, woran es liegt, sucht weiter und macht von allein auf.
+   Ist WAI Studio aus, der PC aber an, antwortet Tailscale selbst mit 502 (ohne Inhalt) – ohne Tailscale sieht beides gleich aus. */
+const SHELL = ['/', '/style.css', '/theme.js', '/prompt.js', '/app.js', '/icon.png'], OFF = [502, 503, 504];
+const CACHED = document.currentScript.src.endsWith('?off');  // diese Seite kommt aus dem Speicher
+const booted = () => !/boot|out/.test(document.body.className);
+const Off = {
+  on: null, hid: false, looking: false, wake: null,  // hid: weggetippt – bis der PC wieder geantwortet hat
+  TEXT: {
+    search: ['Suche deinen PC …', ''],
+    program: ['WAI Studio ist aus', 'Dein PC ist an, aber WAI Studio läuft dort gerade nicht. Falls doch: am PC unter Einstellungen → Handy den Zugang einschalten.'],
+    pc: ['Dein PC antwortet nicht', 'Schau bitte kurz nach:'],
+    net: ['Keine Internetverbindung', 'Dein Handy ist gerade offline.'],
+  },
+  /* null = erreichbar, sonst der Grund */
+  async check() {
+    let t;
+    try {
+      const r = await Promise.race([fetch('/manifest.json', { cache: 'no-store' }), new Promise((_, no) => { t = setTimeout(no, 6000); })]);
+      return OFF.includes(r.status) ? 'program' : null;
+    } catch { return navigator.onLine === false ? 'net' : 'pc'; }
+    finally { clearTimeout(t); }
+  },
+  /* Mit etwas Geduld: Nach dem Aufwecken brauchen Handy und Tailscale oft ein paar Sekunden. */
+  async find() {
+    const t0 = Date.now();
+    let why;
+    while ((why = await this.check()) && why !== 'program' && Date.now() - t0 < 5000) await sleep(1000);
+    return why;
+  },
+  draw(why) {
+    const [t, p] = this.TEXT[why], vpn = location.protocol === 'https:' || location.hostname.startsWith('100.');
+    $('#off-t').textContent = t; $('#off-p').textContent = p; $('#off-p').hidden = !p;
+    $('#off-net').textContent = vpn ? 'Ist Tailscale am Handy an?' : 'Ist das Handy im WLAN zu Hause?';
+    $('#off-net2').textContent = vpn ? 'In der Tailscale-App muss der Schalter an sein.' : 'Diese Adresse geht nur im Heimnetz.';
+    $('#off-list').hidden = why !== 'pc';
+    $('#off-go').hidden = why === 'search';
+    $('#off-go').disabled = false; $('#off-go').textContent = 'Erneut versuchen';
+    $('#off-x').hidden = !booted();
+    $('#off').hidden = false;
+  },
+  /* Beim Öffnen der App */
+  async start() {
+    const t = setTimeout(() => this.draw('search'), 400), why = await this.find();
+    clearTimeout(t);
+    if (why) return this.run(why);
+    $('#off').hidden = true;
+    boot();
+  },
+  /* In der offenen App: antwortet der PC wirklich nicht mehr? */
+  async look() {
+    if (this.on || this.looking || this.hid || document.hidden || !booted()) return;
+    this.looking = true;
+    const why = await this.find();
+    this.looking = false;
+    if (why && !document.hidden && booted()) this.run(why);
+  },
+  /* Hinweis zeigen, bis der PC wieder da ist */
+  async run(why) {
+    if (this.on) return;
+    const me = this.on = {};
+    document.activeElement?.blur();  // Tastatur zu
+    $$('#toasts .toast.err').forEach(t => t.remove());
+    do {
+      this.draw(why);
+      await new Promise(r => { this.wake = r; if (!document.hidden) setTimeout(r, 4000); });
+      why = (await Promise.all([this.check(), sleep(500)]))[0];
+      if (this.on !== me) return;  // inzwischen weggetippt
+    } while (why);
+    this.on = null;
+    $('#off').hidden = true;
+    if (!booted()) return boot();
+    const v = INFO.version;
+    await refresh();
+    if (INFO.version !== v) return location.reload();  // WAI Studio wurde inzwischen aktualisiert
+    if (!S.job) drawResults();
+    resume();
+  },
+  /* Die Oberfläche für das nächste Mal speichern – genau die Dateien, die gerade geladen wurden */
+  async keep() {
+    if (CACHED || !isSecureContext || !('serviceWorker' in navigator) || !window.caches) return;
+    try {
+      await navigator.serviceWorker.register('/sw.js');
+      const all = await Promise.all(SHELL.map(async f => [f, await fetch(f, { cache: 'force-cache' })]));
+      if (all.some(([, r]) => !r.ok)) return;
+      const c = await caches.open('wai');
+      for (const [f, r] of all) await c.put(f, r);
+    } catch { /* nächstes Mal */ }
+  },
+};
+$('#off-go').onclick = e => { e.target.disabled = true; e.target.textContent = 'Suche …'; Off.wake(); };
+$('#off-x').onclick = () => { Off.on = null; Off.hid = true; $('#off').hidden = true; };
+addEventListener('online', () => Off.wake?.());
 
 // ============================================================ Gemerkter Stand (nur auf diesem Handy)
 const DEF = { prompt: '', negative: null, quality: true, style: -1, sampler: 'Euler a', steps: 28, cfg: 6, seed: '', w: 832, h: 1216, batch: 1,
@@ -71,10 +174,18 @@ async function boot() {
   try { INFO = await api('/api/state'); }
   catch (e) {
     if (e.status === 401) return;
+    if (e.offline && !document.body.className.includes('out')) { await sleep(500); return Off.start(); }
     document.body.className = 'out';
     $('#login-err').textContent = e.message;
     return;
   }
+  try {
+    if (!CACHED) { localStorage.setItem('wai-m-ver', INFO.version); sessionStorage.removeItem('wai-m-re'); }
+    else if (localStorage.getItem('wai-m-ver') !== INFO.version && !sessionStorage.getItem('wai-m-re')) {  // gespeicherte Seite ist älter als der PC
+      sessionStorage.setItem('wai-m-re', '1');
+      return location.reload();
+    }
+  } catch { /* Speicher gesperrt oder voll */ }
   document.body.className = S.blur ? 'blur' : '';
   $('#style').innerHTML = '<option value="-1">Keiner</option>' + INFO.styles.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
   $('#sampler').innerHTML = INFO.samplers.map(n => `<option>${esc(n)}</option>`).join('');
@@ -558,6 +669,7 @@ async function follow() {
     catch (e) {
       if (e.status === 404) { S.job = null; save(); toast('Der Auftrag ist nicht mehr da – WAI Studio wurde neu gestartet.', true); break; }
       if (e.status === 401) break;
+      if (e.offline) Off.look();
       progress('Verbindung unterbrochen, versuche es weiter …', 0, shown);
       await sleep(3000); continue;
     }
@@ -578,7 +690,12 @@ async function follow() {
   following = false;
   if (!S.job) { busy(false); drawResults(); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.body.className.includes('out')) { follow(); refresh(); if (tab === 'more') Jobs.poll(); Gal.live(); Browser.poll(); } });
+function resume() { follow(); refresh(); if (tab === 'more') Jobs.poll(); Gal.live(); Browser.poll(); }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (Off.on) return Off.wake?.();
+  if (booted()) { resume(); Off.look(); }
+});
 
 function progress(text, part, src) {
   const box = $('#res');
@@ -1273,4 +1390,5 @@ $('#push-test').onclick = async e => {
   };
 }
 
-boot();
+if (CACHED) Off.start(); else boot();
+if (document.readyState === 'complete') Off.keep(); else addEventListener('load', () => Off.keep());

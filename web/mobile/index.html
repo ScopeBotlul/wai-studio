@@ -211,6 +211,21 @@
   <button class="btn big" id="inst-x">Im Browser weitermachen</button>
 </div>
 
+<!-- PC antwortet nicht (Off in app.js) -->
+<div class="inst off" id="off" role="alert" hidden>
+  <img src="/icon.png" alt="">
+  <h1 id="off-t"></h1>
+  <p id="off-p"></p>
+  <ol id="off-list">
+    <li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v8M6.8 7a7.5 7.5 0 1 0 10.4 0"/></svg></i><span><b>Ist der PC an?</b><small>Er darf auch nicht im Ruhezustand sein.</small></span></li>
+    <li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg></i><span><b>Läuft WAI Studio?</b><small>Ohne das Programm antwortet der PC nicht.</small></span></li>
+    <li><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5a12 12 0 0 1 16 0M7 13a7.5 7.5 0 0 1 10 0M10 16.4a3 3 0 0 1 4 0"/></svg></i><span><b id="off-net"></b><small id="off-net2"></small></span></li>
+  </ol>
+  <p class="off-wait"><i></i>Öffnet sich von allein, sobald der PC antwortet.</p>
+  <button class="btn primary big" id="off-go">Erneut versuchen</button>
+  <button class="btn big" id="off-x">Zurück zur App</button>
+</div>
+
 <div id="ac" role="listbox" aria-label="Vorschläge" hidden></div>
 <div class="ask" id="ask" role="alertdialog" aria-labelledby="ask-t" hidden><div><p id="ask-t"></p><div class="row"><button class="btn" id="ask-no">Abbrechen</button><button class="btn danger" id="ask-ok"></button></div></div></div>
 <div id="toasts" role="status"></div>

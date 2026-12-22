@@ -144,6 +144,8 @@ Generieren, Fortschritt und Zwischenbild verfolgen, abbrechen, Vorschläge beim 
 3. Wer Meldungen möchte: **„Meldungen aufs Handy“** einschalten und auf den neuen QR-Code warten (beim ersten Mal bis zu einer Minute). WAI Studio bekommt dann über `tailscale serve` eine HTTPS-Adresse, die nur eigene Geräte im Tailscale-Netz erreichen. Der Name des PCs in Tailscale steht dadurch in einem öffentlichen Zertifikatsverzeichnis.
 4. QR-Code scannen: am iPhone in Safari **Teilen → Zum Home-Bildschirm**, auf Android **„App installieren“**. Danach in der App anmelden und unter **Mehr → Meldungen** einschalten. Eine schon vorhandene App mit der alten Adresse vorher löschen.
 
+Ist der PC oder WAI Studio aus, zeigt die App einen Hinweis, woran es liegt, und öffnet sich von allein, sobald der PC wieder antwortet. Beim Öffnen der App braucht das die HTTPS-Adresse aus Schritt 3 und einen früheren Besuch bei laufendem PC.
+
 Der Prompt ist wie am PC in Felder aufgeteilt, und bei jeder LoRA lassen sich Aussehen, Kleidung und Outfit einzeln wählen. Unter **Mehr → Aussehen** gibt es stattdessen ein einziges Prompt-Feld und ein eigenes Farbschema fürs Handy (Standard: die Farben vom PC). Im LoRA-Browser hat das Handy einen eigenen Umschalter **Normal / 18+**; bis man ihn benutzt, gilt die Einstellung vom PC.
 
 Unter **Foto als Vorlage** macht der PC aus einem Handyfoto und dem Prompt ein neues Bild (Bild → Bild). Bilder lassen sich **teilen** oder in Fotos sichern (braucht die HTTPS-Adresse aus Schritt 3) und in **Alben** einsortieren, einzeln oder mehrere auf einmal. Eine LoRA kann man wie am PC ausschalten, ohne sie zu entfernen. Steht der Cursor in einem Tag, erscheint darunter die Leiste für seine Gewichtung.
