@@ -786,9 +786,9 @@ def gallery_delete(body: dict):
 
 
 @api.get("/api/tags")
-def tag_search(q: str = ""):
+def tag_search(q: str = "", loras: str = ""):
     """Vorschläge beim Tippen – dieselben wie am PC."""
-    return _srv().tag_search(q[:100])
+    return _srv().tag_search(q[:100], loras=loras[:6000])
 
 
 @api.post("/api/tags/german")

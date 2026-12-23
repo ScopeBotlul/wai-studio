@@ -1017,8 +1017,8 @@ def tag_import(body: dict):
 
 
 @app.get("/api/tags/search")
-def tag_search(q: str = "", limit: int = 14):
-    return tags.search(q, min(40, max(1, limit)))
+def tag_search(q: str = "", limit: int = 14, loras: str = ""):
+    return tags.search(q, min(40, max(1, limit)), loras.split("|"))
 
 
 # ------------------------------------------------------------------ Deutsch -> Tags

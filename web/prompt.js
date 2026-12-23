@@ -32,6 +32,20 @@ const PromptUI = (() => {
     ['licht', W(String.raw`(sun|moon|star|candle|fire|day|back|side|rim|soft|hard|natural|ambient|neon)light(ing)?\b|\b(light|lighting|lit|shadow|shadows|glow|glowing|sunset|sunrise|dusk|dawn|twilight|backlight(ing)?|rim light|bloom|lens flare|light rays|sunbeam|god rays|dark|darkness|night|evening|day|daytime|morning|golden hour|neon|cinematic|atmospheric|moody|dramatic|soft|warm|cold|colorful|vibrant|pastel|chromatic aberration|film grain|bokeh|reflections?|highlights)\b`)],
   ];
 
+  /* Zweite Runde: nur für Tags, die oben keine Regel trifft (Instrumente, Gegenstände, Tiere, Speisen, Tätigkeiten …).
+     So kann hier nichts ändern, was oben schon richtig einsortiert wird. */
+  const MORE = [
+    ['ausdruck', W(String.raw`\b(smirk|drooling|mouth drool|saliva|saliva trail|tearing up|teardrop|heavy breathing|breath|moaning|ahegao|torogao|licking|licking lips|glaring|wince|shy|yandere|tsundere|drunk|shouting|screaming|talking|triangle mouth|chestnut mouth|split mouth|sideways mouth|shaded face|spoken .*|biting|lip biting|sideways glance|blinking|unamused|disgust|jealous|worried|lonely|relaxed|curious|thinking|breast envy|facepalm|sobbing|pain|disappointed|proud|fear|despair|gloom \(expression\))(s|es)?\b|^(> <|@ @|\+ \+|= =|o o|0 0|\|\| \|\||x x|>:\)|>:\(|:/|:\||xd|3:|d:|zzz|\.\.\.|!\?|\+\+\+)$`)],
+    ['kleidung', W(String.raw`\b(pelvic curtain|zettai ryouiki|(covered|cleavage|navel|shoulder|back|heart|clothing) cutout|covered (navel|nipples)|stuffed .*|playboy bunny|sheath|sheathed|scabbard|buckle|gold trim|armlet|bracer|vambraces|greaves|faulds|breastplate|arm guards|muneate|circlet|beads|center opening|side slit|hip vent|underbust|buruma|thong|fundoshi|sarashi|pasties|lolita fashion|gothic lolita|pajamas|nightgown|babydoll|lapels|notched lapels|undershirt|v-neck|jumpsuit|plugsuit|bodystocking|petticoat|habit|nun|miko|gakuran|kariginu|dougi|tabi|geta|zouri|uwabaki|tasuki|obijime|hachimaki|randoseru|bonnet|headdress|headscarf|earmuffs|fedora|beanie|tate eboshi|head wreath|sportswear|cutoffs|waistcoat|loincloth|shoulder pads|fringe trim|cable knit|leather|latex|camouflage|pinstripe.*|(red|blue|green|black|white) buruma|race queen|police|policewoman|waitress|ninja|knight|bride|enmaided|crossdressing|casual|military|male swimwear|drawstring|bandaged.*|thighlet|anklet|bangle|earclip|blindfold|gag|ball gag|gagged|handcuffs|shackles|leash|monocle|bespectacled|over-rim.*|under-rim.*|innertube|wardrobe malfunction|upskirt|downblouse|see-through.*|crotchless|open fly|two-sided fabric|single glove|single sock|single shoe|crotch seam|lowleg|bare.*|areola slip|nipple slip|instrument|musical instruments?|piano|grand piano|upright piano|piano keys|keyboard \(instrument\)|synthesizer|violin|viola|cello|contrabass|guitar|electric guitar|acoustic guitar|bass guitar|ukulele|lute|lyre|harp|flute|recorder|clarinet|oboe|saxophone|trumpet|trombone|tuba|horn \(instrument\)|drum|drum set|drumsticks|tambourine|maracas|accordion|harmonica|ocarina|xylophone|shamisen|koto|biwa \(instrument\)|erhu|triangle \(instrument\)|bagpipes|metronome|sheet music|music box|plectrum|gramophone|knife|polearm|handgun|revolver|dagger|scythe|hammer|whip|cannon|arm cannon|quiver|arrow|baseball bat|bat|crossbow|trident|naginata|halberd|mace|club|machete|grenade|bomb|missile|bullet|torpedo|ship turret|rigging|gohei|ofuda|magatama|shimenawa|orb|crystal|scroll|syringe|pill|scissors|rope|string|chain|cable|tape|stick|cane|broom|mop|bucket|ladle|spoon|fork|chopsticks|plate|bowl|tray|mug|teacup|teapot|saucer|wine glass|drinking glass|beer mug|coffee mug|jug|kettle|pot|frying pan|can|cigarette|smoking pipe|lighter|kiseru|towel|parasol|hand fan|folding fan|paper fan|fan|handbag|basket|suitcase|briefcase|sack|box|gift|gift box|cardboard box|bouquet|balloon|ball|beachball|basketball|soccer ball|volleyball|baseball|tennis racket|racket|poke ball|doll|teddy bear|toy|sex toy|dildo|vibrator|condom|condom wrapper|anal beads|yo-yo|kite|puppet|dice|chess piece|playing card|card|id card|coin|money|key|flag|clipboard|paper|envelope|letter|notebook|newspaper|magazine|map|pen|pencil|paintbrush|palette \(object\)|quill|eraser|ruler|laptop|computer|tablet pc|monitor|television|camera|microphone|microphone stand|controller|game controller|handheld game console|nintendo switch|radio|megaphone|whistle|earphones|remote control|flashlight|binoculars|telescope|compass|stopwatch|hourglass|toothbrush|comb|hairbrush|hair dryer|perfume bottle|thermometer|stethoscope|wrench|screwdriver|saw|shovel|pickaxe|fishing rod|skateboard|surfboard|bicycle helmet|photo \(object\)|poster \(object\)|charm \(object\)|clothes hanger|iron cross|candle|oversized object|pocky|lollipop|popsicle|ice cream|ice cream cone|cigar|mechanical arms?|money|wallet|purse|trophy|gears?|machinery|(musical|eighth) note|beamed eighth notes)(s|es)?\b`)],
+    ['stil', W(String.raw`\b(blurry|outline|white outline|faux .*|toned|spot color|limited palette|muted color|sepia|halftone|polka dot|letterboxed|pillarboxed|oekaki|(2|3|5)koma|reference sheet|character doll|sound effects|emphasis lines|speed lines|notice lines|motion blur|jaggy lines|page number|company name|copyright notice|content rating|barcode|ranguage|thank you|fake screenshot|gameplay mechanics|(white|black|red|blue|pink|green|purple|yellow|orange|brown|grey) theme|crossover|meme|thought bubble|sketch|bad anatomy|artistic error|censored|uncensored|censoring|censor|zoom layer|tachi-e|heart of string|unmoving pattern|science fiction|still life|steampunk|afterimage|silhouette|photo \(medium\)|one-hour drawing challenge|animification|genderswap|personification|expressions|chart|diagram|cross-section|x-ray)(s|es)?\b`)],
+    ['kamera', W(String.raw`\b(foot focus|ass focus|hip focus|other focus|\w+ focus|cropped (legs|torso|arms|shoulders|head)|three quarter view|looking afar|sideways|looking.*|facing.*|foreground|panorama|fourth wall|headshot|bust shot|long shot|zoom|overhead view|bird's-eye view|worm's-eye view|over-the-shoulder)(s|es)?\b`)],
+    ['pose', W(String.raw`\b(all fours|straddling|interlocked fingers|arm at side|knee up|feet up|leg lift|leg grab|upside-down|back-to-back|side-by-side|face-to-face|heads together|girl sandwich|ok sign|princess carry|headpat|tiptoes|pigeon-toed|m legs|v arms|double v|knees together feet apart|arched back|twisted torso|top-down bottom-up|yokozuwari|on one knee|kicking|punching|fingering|aiming|firing|splashing|soaking feet|cooking|feeding|smoking|shushing|recording|taking picture|waking up|undressing|dressing|unzipped|unbuttoned|partially unbuttoned|partially unzipped|unsheathing|dual wielding|battle|reclining|peeking out|facing another|open hands?|hand to own mouth|pinky out|the pose|groping|grabbing.*|spreading.*|covering.*|covered mouth|presenting.*|breast press|breast sucking|breast rest|restrained|bound|bondage|bdsm|shibari|sex|clothed sex|after sex|implied sex|group sex|threesome|gangbang|vaginal|anal|oral|fellatio|cunnilingus|paizuri|handjob|footjob|masturbation|missionary|doggystyle|cowgirl position|reverse cowgirl position|girl on top|boy on top|orgasm|ejaculation|cum|peeing|object insertion|bukkake|double penetration|pantyshot|panty peek|panty pull|wind lift|skirt lift|shirt lift|between legs|between fingers|on head|over shoulder|under covers|arm around shoulder|looking for|balancing|climbing|crawling|cleaning|sweeping|washing|drawing|painting|driving|fishing|shopping|texting|working|studying|exercising|workout|training|yoga|cheering|clapping|hiding|chasing|exploring|resting|relaxing|napping|posing|bowing|curtsey|shrugging|trembling|knocking|opening|pouring|throwing|catching|pulling|pushing|lifting|digging|surfing|skating|skiing|skateboarding|cycling|sleepwalking|meditation|meditating|handstand|split|splits|cuddling|spooning|piggyback|dance|hand holding|holding hands|whispering|listening|blowing)(s|es)?\b`)],
+    ['aussehen', W(String.raw`^(?!magical|bunny|race)\w+ (girl|boy)$|\b(navel|belly|stomach|midriff|midriff peek|linea alba|armpits?|feet|foot|barefoot|toes?|toenails?|soles?|legs?|knees?|kneepits?|thigh gap|wide hips|narrow waist|groin|back|nose|mouth|snout|whiskers|sideburns|goatee|facial hair|bald|undercut|cowlick|wolf cut|bowl cut|adam's apple|topknot|half updo|single sidelock|(two|multiple|extra) (tails|arms)|antlers|antennae|claws?|fins?|fur|sclera|biceps|pectorals?|ribs|veins?|cleavage|sideboob|underboob|backboob|nipples?|areolae?|ass|butt crack|penis|testicles|pussy|clitoris|anus|vulva|cleft of venus|cameltoe|bulge|foreskin|skindentation|crotch|tanlines|tsurime|tareme|jitome|sanpaku|wide-eyed|dot nose|albino|gyaru|fat|skinny|manly|bishounen|bara|cyborg|zombie|ghost|fairy|mermaid|oni|alien|skeleton|humanization|doll joints|joints|prosthesis|amputee|bruise|injury|stitches|facepaint|blood on (hands|clothes)|tomboy|pregnant|one-eyed|miqo'te|draph|erune|inkling|octoling|nekomata)(s|es)?\b`)],
+    ['ort', W(String.raw`\b(waves?|ship|boat|watercraft|aircraft|airplane|helicopter|motorcycle|bicycle|truck|tank|spacecraft|rocket|architecture|house|skyscraper|tower|torii|lamppost|utility pole|power lines|traffic light|street light|railing|bench|stool|armchair|throne|bathtub|shower|kotatsu|sliding doors|shouji|chalkboard|television|locker|poolside|pole|pillar|statue|fountain|rock|stone|sand|bamboo|vines?|bush|mushroom|branch|hibiscus|hydrangea|tulip|lily|lotus|dandelion|wisteria|bouquet|christmas|christmas tree|halloween|valentine|new year|birthday|underwater|partially submerged|bubble|air bubble|ripples|ground vehicle|railroad tracks|station|airport|harbor|pier|dock|lighthouse|farm|barn|market|festival|amusement park|ferris wheel|carousel|hospital|infirmary|laboratory|museum|gym|gymnasium|locker room|prison|bar|bakery|theater|concert|hotel|cemetery|grave|tombstone|jungle|swamp|cliff|canyon|valley|island|volcano|glacier|iceberg|oasis|savanna|planet|earth \(planet\)|galaxy|milky way|aurora|rainbow|wind|snowing|snowflakes?|fog|mist|storm|steam|smoke|against (glass|wall)|crowd|east asian architecture|in container|in box|tent|picnic|hot spring|sidewalk|crosswalk|tunnel|elevator|escalator|staircase|attic|basement|courtyard|greenhouse|windmill|gate|wooden floor|fireplace|picture frame|wardrobe|dresser|cabinet|drawer|refrigerator|oven|stove|sink|toilet|confetti|fish|goldfish|shark|whale|dolphin|jellyfish|octopus|crab|starfish|seashell|shell|rabbit|snake|frog|turtle|lizard|dragon|horse|cow|pig|sheep|goat|deer|bear|panda|monkey|elephant|lion|tiger|fox|wolf|mouse|hamster|squirrel|hedgehog|penguin|duck|chicken|chick|owl|crow|dove|eagle|swan|bee|spider|dragonfly|ladybug|firefly|monster|slime \(creature\)|tentacles?|apple|strawberry|cherry|peach|orange \(fruit\)|lemon|banana|grapes?|watermelon|pineapple|pumpkin|carrot|tomato|onigiri|dango|mochi|wagashi|sushi|ramen|noodles|rice|meat|egg|burger|pizza|sandwich|cookie|doughnut|chocolate|pancake|macaron|pudding|parfait|crepe|coffee|tea|juice|milk|beer|wine|sake|alcohol|cocktail)(s|es)?\b`)],
+    ['licht', W(String.raw`\b(sparkle|glint|aura|energy|electricity|lightning|magic|magic circle|explosion|shade|backlit|light particles|dappled.*|spotlight|floating hearts|hitodama|fireflies|high noon|noon|midnight|overexposure|contrast|shiny|iridescent)(s|es)?\b`)],
+    ['charakter', W(String.raw`\b(everyone|multiple others|clone|dual persona|multiple persona|ambiguous gender|otoko no ko|futanari|husband and wife|hetero|height difference|size difference)(s|es)?\b`)],
+  ];
+
   // ------------------------------------------------------------ Tags
   /* Tags mit Position: [{text, start, end}]. Komma/Zeilenumbruch trennt nur außerhalb von Klammern; escapte
      Klammern „\(“ zählen nicht. Bleibt eine „(“ offen (Smiley „>:(“, halb getippt), gilt sie als normales Zeichen –
@@ -106,8 +120,34 @@ const PromptUI = (() => {
     const n = norm(tag);
     if (triggers.some(t => norm(t) === n) || CHARS.has(n)) return 'charakter';
     // Bracket-escaped Tags ("rossi \(arknights\)") sind fast immer Figuren – vor Kleidung prüfen
-    for (const [k, re] of RULES) if (re.test(n)) return k;
-    return 'sonstiges';
+    return byRule(n) || DB_KEY[KNOWN.get(n)] || 'sonstiges';
+  }
+  const byRule = n => (RULES.find(([, re]) => re.test(n)) || MORE.find(([, re]) => re.test(n)) || [])[0];
+
+  /* Was die Regeln nicht kennen, steht oft in der Danbooru-Tagliste: Figuren/Serien → Charakter, Künstler/Meta → Stil.
+     KNOWN merkt sich die Antworten (norm(Tag) → Kategorie, '' = steht nicht in der Liste). */
+  const DB_KEY = { character: 'charakter', copyright: 'charakter', artist: 'stil', meta: 'stil' };
+  const KNOWN = new Map();
+  const unknown = tags => [...new Set(tags.filter(t => !repeatable(t) && !/^</.test(t)).map(norm))].filter(n => n && !KNOWN.has(n) && !CHARS.has(n) && !byRule(n));
+  /* true = es kam etwas Neues dazu */
+  async function learn(tags) {
+    const ask = unknown(tags).slice(0, 300);
+    if (!ask.length) return false;
+    try {
+      const r = await fetch('/api/tags/categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags: ask }) });
+      if (!r.ok) return false;
+      const cats = await r.json();
+      ask.forEach(n => KNOWN.set(n, cats[n] || ''));
+      return true;
+    } catch { return false; }
+  }
+  /* Vorschläge bringen ihre Kategorie schon mit */
+  const learned = items => items.forEach(x => { if (x.cat !== 'lora') KNOWN.set(norm(x.tag), x.cat); });
+  /* Feld, in das ein Tag gehört, der gerade in „src“ steht. Unbekanntes bleibt dort – außer in „Charakter“: ein normaler
+     Danbooru-Tag, der keine Figur ist, kommt nach „Sonstiges“. */
+  function home(tag, src, triggers = []) {
+    const k = classify(tag, triggers);
+    return k !== 'sonstiges' ? k : src === 'charakter' && KNOWN.get(norm(tag)) === 'general' ? k : src;
   }
 
   function sort(text, { triggers = [], keys = KEYS, fallback } = {}) {
@@ -130,8 +170,8 @@ const PromptUI = (() => {
     keys.forEach(k => f[k] = []);
     keys.forEach(src => split(fields[src] || '').forEach(t => {
       if (!repeatable(t)) { if (seen.has(norm(t))) return; seen.add(norm(t)); }
-      let k = classify(t, triggers);
-      if (k === 'sonstiges' || !keys.includes(k)) k = src;
+      let k = home(t, src, triggers);
+      if (!keys.includes(k)) k = src;
       f[k].push(t);
     }));
     Object.keys(f).forEach(k => f[k] = f[k].join(', '));
@@ -139,20 +179,21 @@ const PromptUI = (() => {
   }
 
   /* Abgeschlossene Tags (Cursor nicht darin) eines Feldes in ihre Kategorie verschieben, wenn die eindeutig ist.
-     Gibt die Zielfelder zurück. Unbekannte Tags („Sonstiges“) bleiben, wo sie getippt wurden. */
+     Gibt die Zielfelder zurück. Unbekannte Tags schlägt learn() nach, danach läuft es noch einmal. */
   function autoMove(ta, { all = false } = {}) {
     const grid = ta?.closest?.('.pgrid'), src = ta?.dataset?.k;
     if (!grid || !src) return [];
     const id = grid.id.replace(/-pgrid$/, ''), caret = all ? -1 : ta.selectionStart;
-    const triggers = triggersOf(id), moves = [];
+    const triggers = triggersOf(id), moves = [], ask = [];
     spans(ta.value).forEach(sp => {
       if (caret >= sp.start && caret <= sp.end) return;     // daran wird gerade getippt
       if (repeatable(sp.text) || /^</.test(sp.text)) return; // BREAK, Wildcards, <lora:…>
-      const k = classify(sp.text, triggers);
-      if (k === 'sonstiges' || k === src) return;
+      const k = home(sp.text, src, triggers);
+      if (k === src) { ask.push(sp.text); return; }
       const dst = grid.querySelector(`textarea[data-k="${k}"]`);
       if (dst) moves.push({ sp, dst });
     });
+    if (unknown(ask).length) learn(ask).then(ok => { if (ok && ta.isConnected) autoMove(ta, { all: document.activeElement !== ta }); });
     if (!moves.length) return [];
     // Feld aus den verbleibenden Tags neu zusammensetzen; was hinter dem letzten Tag steht („,“ gerade getippt)
     // bleibt, damit das nächste getippte Leerzeichen kein doppeltes ergibt
@@ -379,31 +420,22 @@ const PromptUI = (() => {
     }
     searchAll(id);  // LoRA-Tags von Anfang an hervorheben (nicht erst nach einer Suche)
   }
-  /* Was die Regeln nicht kennen („Sonstiges“), in der Danbooru-Tagliste nachschlagen: Figuren/Serien → Charakter,
-     Künstler/Meta → Stil. Gibt die Zahl verschobener Tags zurück. */
-  const DB_KEY = { character: 'charakter', copyright: 'charakter', artist: 'stil', meta: 'stil' };
+  /* Tags, die nur die Danbooru-Tagliste kennt, nachschlagen und einsortieren. Gibt die Zahl verschobener Tags zurück. */
   async function refine(id) {
-    const keys = fieldKeys(id), f = read(id), rest = split(f.sonstiges || '');
-    if (!rest.length || !keys.includes('sonstiges')) return 0;
-    let cats;
-    try {
-      const r = await fetch('/api/tags/categories', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tags: rest.map(norm) }) });
-      if (!r.ok) return 0;
-      cats = await r.json();
-    } catch { return 0; }
+    const keys = fieldKeys(id), f = read(id), trig = triggersOf(id);
+    await learn(keys.flatMap(k => split(f[k])));
     const now = read(id);
-    if (now.sonstiges !== f.sonstiges) return 0;  // inzwischen weitergetippt → nichts verschieben
-    const stay = [], moved = {};
-    rest.forEach(t => {
-      const k = DB_KEY[cats[norm(t)]];
-      if (k && keys.includes(k)) (moved[k] = moved[k] || []).push(t); else stay.push(t);
-    });
-    const n = rest.length - stay.length;
-    if (!n) return 0;
-    Object.entries(moved).forEach(([k, ts]) => { now[k] = [now[k], ...ts].filter(x => (x || '').trim()).join(', '); });
-    now.sonstiges = stay.join(', ');
-    write(id, now);
+    if (keys.some(k => now[k] !== f[k])) return 0;  // inzwischen weitergetippt → nichts verschieben
+    const out = Object.fromEntries(keys.map(k => [k, []]));
+    let n = 0;
+    keys.forEach(src => split(f[src]).forEach(t => {
+      let k = src;
+      if (KNOWN.has(norm(t)) && !byRule(norm(t)) && !repeatable(t)) k = home(t, src, trig);
+      if (!keys.includes(k)) k = src;
+      if (k !== src) n++;
+      out[k].push(t);
+    }));
+    if (n) write(id, Object.fromEntries(keys.map(k => [k, out[k].join(', ')])));
     return n;
   }
   const triggersOf = id => (window.GEN?.[id]?.loras || []).flatMap(l => l.trigger || []);
@@ -457,7 +489,7 @@ const PromptUI = (() => {
   /* Textfelder der Bereiche: LoRA-Tags dort genauso farbig hervorheben */
   const paintRegions = id => $$(`#${id}-reg-list textarea`).forEach(ta => { ta._hlId = id; hlWrap(ta); paintHL(ta); });
   const paintAll = id => { if ($(`#${id}-pgrid`)) searchAll(id); paintRegions(id); };
-  return { paintAll, paintRegions, loraColor, CATS, KEYS, spans, split, edit, replace, norm, repeatable, classify, sort, sortFields, autoMove, join, fieldsHTML, bindFields, read, write, refine, loadChars, panelHTML, bindPanel,
+  return { paintAll, paintRegions, loraColor, CATS, KEYS, spans, split, edit, replace, norm, repeatable, classify, home, learn, learned, sort, sortFields, autoMove, join, fieldsHTML, bindFields, read, write, refine, loadChars, panelHTML, bindPanel,
     get, setText, setMode, mode, state, restore, addTags, removeTags, knownChars };
 })();
 window.PromptUI = PromptUI;

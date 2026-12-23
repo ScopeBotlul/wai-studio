@@ -76,6 +76,11 @@ const TagAC = {
     }));
     return m;
   },
+  /* LoRAs des Prompts, zu dem das Feld gehört – nur ihre Trigger werden vorgeschlagen */
+  loras(ta) {
+    const list = ta.closest('.char-edit') ? CHARS.editing?.loras : ta.closest('#tab-comic') || /^cmp?-/.test(ta.id) ? GEN.cm?.loras : Object.values(GEN).find(g => g.root?.contains(ta))?.loras;
+    return (list || []).filter(l => !l.off).map(l => l.name).join('|');
+  },
   onInput(ta) {
     const tk = this.token(ta);
     if (!tk) return this.close();
@@ -83,10 +88,11 @@ const TagAC = {
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
       const q = tk.text.toLowerCase();
-      let res = this.cache.get(q);
+      const loras = this.loras(ta), key = q + '\n' + loras;
+      let res = this.cache.get(key);
       if (!res) {
-        try { res = await api('/api/tags/search?q=' + encodeURIComponent(q)); } catch { return; }
-        this.cache.set(q, res);
+        try { res = await api('/api/tags/search?q=' + encodeURIComponent(q) + '&loras=' + encodeURIComponent(loras)); } catch { return; }
+        this.cache.set(key, res); PromptUI.learned(res);
       }
       if (this.ta !== ta || document.activeElement !== ta || this.token(ta)?.text !== tk.text) return;
       this.items = res.filter(r => PromptUI.norm(r.tag) !== PromptUI.norm(tk.text) || res.length > 1);
@@ -99,8 +105,8 @@ const TagAC = {
     if (!ta?.dataset.k) return null;
     const tk = this.token(ta);
     if (tk && this.inGroup(ta, tk)) return null;
-    let k = { character: 'charakter', lora: 'charakter', copyright: 'charakter', artist: 'stil' }[it.cat] || PromptUI.classify(it.tag);
-    if (k === 'sonstiges' || k === ta.dataset.k) return null;
+    const k = it.cat === 'lora' ? 'charakter' : PromptUI.home(it.tag, ta.dataset.k);
+    if (k === ta.dataset.k) return null;
     return ta.closest('.pgrid')?.querySelector(`textarea[data-k="${k}"]`) ? k : null;
   },
   render() {
@@ -240,6 +246,7 @@ const CHARS = {
   },
 
   edit(c, target) {
+    this.editing = c;
     const thumbs = [...new Set([c.thumb, ...(c._thumbs || []), ...(c.ip || [])].filter(Boolean))];
     let thumbSel = thumbs[0] || null;
     const body = modal(`<h3>${c.id ? 'Charakter bearbeiten' : 'Charakter speichern'}</h3>

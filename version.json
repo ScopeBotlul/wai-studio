@@ -1,9 +1,9 @@
 {
-  "version": "1.9.0",
+  "version": "1.9.1",
   "name": "WAI Studio",
   "changes": [
-    "LoRA-Browser: LoRAs, die auf Civitai Buzz kosten, zeigen den Preis auf dem Bild und ab wann sie kostenlos werden (am PC und am Handy)",
-    "LoRA-Browser: Filter „Nur kostenlose“ / „Nur kostenpflichtige“",
-    "LoRA-Browser: eigenes Buzz-Guthaben neben der Suche; Knopf „Auf Civitai freischalten“, danach lässt sich die LoRA direkt herunterladen"
+    "Prompt-Felder: Tausende weitere Tags werden automatisch einsortiert, z. B. Instrumente wie „piano“, Gegenstände, Tiere, Speisen und Tätigkeiten (am PC und am Handy)",
+    "Prompt-Felder: Tags ohne passendes Feld bleiben nicht mehr in „Charakter“ stehen, sondern kommen nach „Sonstiges“; Künstler, Figuren und Serien werden schon beim Tippen nachgeschlagen",
+    "Vorschläge beim Tippen: Trigger-Wörter von LoRAs erscheinen nur noch, wenn die LoRA im Prompt aktiv ist"
   ]
 }

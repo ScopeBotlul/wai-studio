@@ -543,12 +543,12 @@ const TagAC = {
     const tk = this.mute ? null : this.token(ta);
     if (!tk) return this.close();
     this.t = setTimeout(async () => {
-      const q = tk.text.toLowerCase();
-      let r = this.cache.get(q);
+      const q = tk.text.toLowerCase(), loras = S.loras.filter(l => !l.off).map(l => l.name).join('|'), key = q + '\n' + loras;  // nur Trigger der gewählten LoRAs
+      let r = this.cache.get(key);
       if (!r) {
-        try { r = await api('/api/tags?q=' + encodeURIComponent(q)); } catch { return; }
+        try { r = await api('/api/tags?q=' + encodeURIComponent(q) + '&loras=' + encodeURIComponent(loras)); } catch { return; }
         if (this.cache.size > 300) this.cache.clear();
-        this.cache.set(q, r);
+        this.cache.set(key, r); PromptUI.learned(r);
       }
       if (document.activeElement !== ta || this.token(ta)?.text !== tk.text) return;  // inzwischen weitergetippt
       this.ta = ta; this.idx = 0;
@@ -569,8 +569,8 @@ const TagAC = {
   dest(x, tk) {
     const from = this.ta.dataset.k;
     if (!from || this.inside(tk)) return null;
-    const k = { character: 'charakter', lora: 'charakter', copyright: 'charakter', artist: 'stil' }[x.cat] || PromptUI.classify(x.tag);
-    return k === 'sonstiges' || k === from ? null : $('#m-f-' + k);
+    const k = x.cat === 'lora' ? 'charakter' : PromptUI.home(x.tag, from);
+    return k === from ? null : $('#m-f-' + k);
   },
   draw() {
     const tk = this.items.length && this.token(this.ta);
@@ -690,7 +690,7 @@ async function follow() {
   following = false;
   if (!S.job) { busy(false); drawResults(); }
 }
-function resume() { follow(); refresh(); if (tab === 'more') Jobs.poll(); Gal.live(); Browser.poll(); Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; if (Browser.buying && Browser.v?.id === Browser.buying) Browser.recheck().catch(() => {}); }
+function resume() { follow(); refresh(); if (tab === 'more') Jobs.poll(); Gal.live(); Browser.poll(); Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; if (Browser.buying && Browser.v?.id === Browser.buying) Browser.recheck().catch(() => {}); }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (Off.on) return Off.wake?.();

@@ -50,18 +50,22 @@ def _load() -> list:
         return _tags
 
 
+def _triggers_of(path) -> list[tuple[str, str]]:
+    from . import lora_info
+    meta = lora_info.load_meta(path)
+    a = meta.get("activation") or {}
+    title = meta.get("modelName") or path.stem
+    return [(t, title) for t in a.get("trigger", []) + [t for v in a.get("variants", []) for t in v.get("trigger", [])]]
+
+
 def _lora_triggers() -> list[tuple[str, str]]:
     if time.time() - _lora_cache["t"] > 60:
-        from . import lora_info, models
+        from . import models
         items = []
         for l in models.list_loras():
             if l["arch"] not in ("SDXL", "unbekannt"):
                 continue
-            meta = lora_info.load_meta(l["path"])
-            a = meta.get("activation") or {}
-            title = meta.get("modelName") or l["path"].stem
-            for t in a.get("trigger", []) + [t for v in a.get("variants", []) for t in v.get("trigger", [])]:
-                items.append((t, title))
+            items += _triggers_of(l["path"])
         _lora_cache.update(t=time.time(), items=items)
     return _lora_cache["items"]
 
@@ -93,7 +97,8 @@ def categories(names: list[str]) -> dict[str, str]:
     return out
 
 
-def search(q: str, limit: int = 14) -> list[dict]:
+def search(q: str, limit: int = 14, loras: list[str] | None = None) -> list[dict]:
+    """Vorschläge beim Tippen. loras: Dateinamen der LoRAs im Prompt – nur deren Trigger werden vorgeschlagen."""
     q = q.strip().lower().replace("\\(", "(").replace("\\)", ")")
     if len(q) < 2:
         return []
@@ -110,7 +115,9 @@ def search(q: str, limit: int = 14) -> list[dict]:
         out.append({"tag": name if lora else (name.replace("_", " ") if len(name) > 3 else name),
                     "cat": "lora" if lora else CAT.get(cat, "general"), "count": count, "alias": alias, "lora": lora})
 
-    for t, title in _lora_triggers():
+    from . import models
+    paths = filter(None, (models.find_lora(n) for n in (loras or [])[:30] if n))
+    for t, title in (x for p in paths for x in _triggers_of(p)):
         if len(out) < 3 and (t.lower().startswith(q) or q in t.lower()):
             add(t, 0, 0, lora=title)
     tags = _load()
@@ -147,7 +154,7 @@ def _with_german(q: str, out: list, limit: int) -> list:
         for tag, de in translate.search_de(q, 8):
             if tag.lower() in have or (sfw and _NSFW.search(tag.replace(" ", "_"))):
                 continue
-            de_hits.append({"tag": tag, "cat": "general", "count": cnt.get(tag, 0), "alias": None, "lora": None, "de": de})
+            de_hits.append({"tag": tag, "cat": categories([tag]).get(tag, "general"), "count": cnt.get(tag, 0), "alias": None, "lora": None, "de": de})
         loras = [o for o in out if o.get("lora")]
         rest = sorted([o for o in out if not o.get("lora")] + de_hits, key=lambda o: -(o["count"] or 0)) if de_hits else \
             [o for o in out if not o.get("lora")]
