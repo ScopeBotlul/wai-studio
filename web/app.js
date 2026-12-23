@@ -406,6 +406,14 @@ const UNDO = {
   },
 };
 document.addEventListener('keydown', e => UNDO.key(e), true);
+// Strg+A in Galerie und LoRA-Browser (Installiert): alles auswählen. In Textfeldern markiert es weiter den Text.
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'a' || !$('#modal').classList.contains('hidden')) return;
+  if (document.activeElement?.matches('textarea, [contenteditable=true], input:not([type=range]):not([type=checkbox])')) return;
+  const t = activeTab();
+  if (t === 'gallery') { e.preventDefault(); GAL.selAll(); }
+  else if (t === 'browser' && BR.selAll()) e.preventDefault();
+});
 // Neu laden: Im App-Fenster (pywebview) sind die Browser-Tasten abgeschaltet – F5 / Strg+R selbst umsetzen
 document.addEventListener('keydown', e => {
   if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'r')) { e.preventDefault(); location.reload(); }
@@ -2158,6 +2166,13 @@ const BR = {
     this.selPaint();
     if (this.src === 'local' && !this.video) this.local();  // Favoriten stehen vorne
   },
+  /* Strg+A: genau die angezeigten LoRAs (Filter, Art, Suche) */
+  selAll() {
+    if (this.src !== 'local' || this.video) return false;
+    this.lsel.clear(); this.lselOn = true;
+    $('#br-sel-all').click();
+    return true;
+  },
   selClick(c, l, e) {
     if (l.external) return toast('LoRAs aus eingebundenen Ordnern lassen sich hier nicht auswählen.', 'err');
     const cards = $$('#br-grid .lcard[data-n]').filter(x => !x.classList.contains('ext'));
@@ -2627,7 +2642,7 @@ const GAL = {
     }, { passive: false });
     $('#gal-select').onclick = () => this.setSelecting(!this.selecting);
     $('#gal-colmenu').onclick = () => this.manageCollection();
-    $('#gal-sel-all').onclick = () => { this.items.forEach(it => this.sel.add(it.path)); $$('.gitem').forEach(d => d.classList.add('sel')); this.selbar(); };
+    $('#gal-sel-all').onclick = () => this.selAll();
     $('#gal-sel-fav').onclick = () => this.favorite([...this.sel], true);
     $('#gal-sel-col').onclick = async () => {
       const name = await this.pickCollection(`${this.sel.size} Bild(er) zum Album hinzufügen`);
@@ -2643,13 +2658,16 @@ const GAL = {
     $('#gal-sel-del').onclick = async () => {
       if (!await ask(`${this.sel.size} Bild${this.sel.size > 1 ? 'er' : ''} endgültig löschen?`, { ok: 'Löschen', danger: true })) return;
       let n = 0, bad = 0, err = '';
-      for (const p of [...this.sel]) {
+      const list = [...this.sel], more = this.unloaded(list);
+      for (const p of list) {
+        if (list.length > 20) $('#gal-seln').textContent = `Lösche ${n + bad + 1} von ${list.length} …`;
         try { await del('/api/gallery?path=' + encodeURIComponent(p)); n++; }
         catch (e) { bad++; err = e.message; continue; }  // weitermachen, am Ende zusammengefasst melden
         const it = this.items.find(i => i.path === p);
         if (it) this.drop(it);  // an Ort und Stelle entfernen – Scroll-Position bleibt
       }
-      this.setSelecting(false); this.refreshAlbums();
+      this.setSelecting(false);
+      if (more) this.load(true); else this.refreshAlbums();
       if (n) toast(`${n} Bild${n > 1 ? 'er' : ''} gelöscht`, 'ok');
       if (bad) toast(`${bad} Bild${bad > 1 ? 'er' : ''} nicht gelöscht: ${err}`, 'err');
     };
@@ -2657,10 +2675,9 @@ const GAL = {
     document.addEventListener('keydown', e => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
       const v = $('#modal-body .gal-view');
-      // Raster (kein Dialog offen): Entf löscht die ausgewählten Bilder, Strg+A wählt alle geladenen, Esc beendet die Auswahl
+      // Raster (kein Dialog offen): Entf löscht die ausgewählten Bilder, Esc beendet die Auswahl
       if (!v && $('#modal').classList.contains('hidden') && $('#tab-gallery').classList.contains('active')) {
         if (e.key === 'Delete' && this.sel.size) { e.preventDefault(); $('#gal-sel-del').click(); }
-        else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); if (!this.selecting) this.setSelecting(true); $('#gal-sel-all').click(); }
         else if (e.key === 'Escape' && this.selecting) this.setSelecting(false);
         return;
       }
@@ -2889,6 +2906,7 @@ const GAL = {
     // Ansicht gleich anpassen: Bilder, die nicht mehr hierher gehören, verschwinden sofort
     // … auch aus „Ohne Album“: dort gehört ein Bild nicht mehr hin, sobald es in irgendeinem Album liegt
     const gone = from || (cur === 'o:' + L && this.parentOf(name) === L) || cur === '__none';
+    const more = gone && this.unloaded(paths);
     this.items.filter(i => paths.includes(i.path)).forEach(i => {
       if (!i.cols.includes(name)) i.cols.push(name);
       if (from) i.cols = i.cols.filter(c => c !== from);
@@ -2898,7 +2916,8 @@ const GAL = {
     paths.forEach(p => this.sel.delete(p));
     this.items.filter(i => paths.includes(i.path)).forEach(i => i._el?.classList.remove('sel'));
     if (!this.sel.size) this.setSelecting(false); else this.selbar();
-    this.endDrag(); this.refreshAlbums();
+    this.endDrag();
+    if (more) this.load(true); else this.refreshAlbums();
   },
   /* Album samt Unteralben in ein anderes Album legen ('' = oberste Ebene) */
   async moveAlbum(src, target) {
@@ -3190,6 +3209,20 @@ const GAL = {
     }
     this.selbar();
   },
+  /* Alle Bilder der aktuellen Ansicht (Album, Filter, Suche) – auch die, die erst beim Scrollen geladen werden */
+  async selAll() {
+    const qs = this.query(), key = qs.toString();
+    qs.set('offset', 0); qs.set('limit', 1000000);
+    let r;
+    try { r = await api('/api/gallery?' + qs); } catch (e) { return toast(e.message, 'err'); }
+    if (this.query().toString() !== key || activeTab() !== 'gallery') return;  // inzwischen woanders
+    if (!r.items.length) return;
+    this.compareA = null;
+    this.sel.clear(); r.items.forEach(i => this.sel.add(i.path));
+    this.items.forEach(i => i._el?.classList.toggle('sel', this.sel.has(i.path)));
+    if (this.selecting) this.selbar(); else this.setSelecting(true);
+  },
+  unloaded(paths) { const have = new Set(this.items.map(i => i.path)); return paths.some(p => !have.has(p)); },
   setSelecting(on) {
     this.selecting = on;
     if (!on) { this.sel.clear(); this.compareA = null; this._last = null; $$('.gitem.sel').forEach(x => x.classList.remove('sel')); }

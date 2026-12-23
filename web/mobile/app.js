@@ -690,7 +690,7 @@ async function follow() {
   following = false;
   if (!S.job) { busy(false); drawResults(); }
 }
-function resume() { follow(); refresh(); if (tab === 'more') Jobs.poll(); Gal.live(); Browser.poll(); Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; if (Browser.buying && Browser.v?.id === Browser.buying) Browser.recheck().catch(() => {}); }
+function resume() { follow(); refresh(); if (tab === 'more') Jobs.poll(); Gal.live(); Browser.poll(); Browser.buzz = null; if (Browser.buying && Browser.v?.id === Browser.buying) Browser.recheck().catch(() => {}); }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (Off.on) return Off.wake?.();

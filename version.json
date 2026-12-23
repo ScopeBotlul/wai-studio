@@ -1,9 +1,8 @@
 {
-  "version": "1.9.1",
+  "version": "1.9.2",
   "name": "WAI Studio",
   "changes": [
-    "Prompt-Felder: Tausende weitere Tags werden automatisch einsortiert, z. B. Instrumente wie „piano“, Gegenstände, Tiere, Speisen und Tätigkeiten (am PC und am Handy)",
-    "Prompt-Felder: Tags ohne passendes Feld bleiben nicht mehr in „Charakter“ stehen, sondern kommen nach „Sonstiges“; Künstler, Figuren und Serien werden schon beim Tippen nachgeschlagen",
-    "Vorschläge beim Tippen: Trigger-Wörter von LoRAs erscheinen nur noch, wenn die LoRA im Prompt aktiv ist"
+    "Galerie: Strg+A wählt alle Bilder des geöffneten Albums aus, auch die noch nicht geladenen",
+    "LoRA-Browser (Installiert): Strg+A wählt alle angezeigten LoRAs aus"
   ]
 }
