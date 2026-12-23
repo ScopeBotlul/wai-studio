@@ -207,7 +207,9 @@
       <datalist id="br-hist"></datalist>
       <div class="br-filters"><select id="br-cat" class="cat-sel" title="Nach Art der LoRA filtern (Civitai: Kategorie-Tag, Installiert: erkannte Art)"></select>
       <div class="seg mini" id="br-nsfw" title="Civitai-Suche: Normal = nur jugendfreie Inhalte, 18+ = auch Erwachseneninhalte (gleiche Einstellung wie unter Einstellungen)">
-        <button data-v="0">Normal</button><button data-v="1">18+</button></div></div>
+        <button data-v="0">Normal</button><button data-v="1">18+</button></div>
+      <select id="br-pay" class="cat-sel" title="Civitai-Suche: manche LoRAs kosten Buzz, viele davon nur in den ersten Tagen (Early Access)">
+        <option value="">Alle Preise</option><option value="free">Nur kostenlose</option><option value="paid">⚡ Nur kostenpflichtige</option></select></div>
       <select id="br-sort">
         <option value="Relevance" title="Beste Treffer zum Suchbegriff (ohne Suchbegriff: meiste Downloads)">Relevanz</option><option>Most Downloaded</option><option>Highest Rated</option><option>Newest</option>
       </select>
@@ -216,6 +218,7 @@
         <option value="Week">Woche</option><option value="Day">Tag</option>
       </select>
       <button class="btn primary" id="br-search">Suchen</button>
+      <a class="btn hidden" id="br-buzz" target="_blank"></a>
     </div>
     <div class="hint" id="br-info"></div>
     <div class="selbar hidden" id="br-selbar">

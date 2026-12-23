@@ -294,7 +294,7 @@ def state():
         jobs = [j for j in ENGINE.jobs.values() if j.get("status") in ("wartet", "läuft") and not j.get("cancel")]
     return {"version": app_version(), "model": Path(ENGINE.ckpt_name or cfg.get("checkpoint") or "").stem,
             "samplers": SAMPLERS, "styles": [s.get("name", "") for s in cfg.get("styles") or []],
-            "feat": 1,  # Alben, Teilen, Foto: fehlt die Angabe, läuft am PC noch eine ältere Version und die Seite blendet das aus
+            "feat": 2,  # 1: Alben, Teilen, Foto, 2: Buzz-Preise; fehlt die Angabe, läuft am PC noch eine ältere Version und die Seite blendet das aus
             "negative": cfg.get("default_negative") or "", "https": _net["https_url"], "can": _allowed(),
             "theme": cfg.get("theme") if isinstance(cfg.get("theme"), dict) else {}, "nsfw": bool(cfg.get("show_nsfw")),
             "jobs": [{"id": j["id"], "status": j["status"], "step": j["step"], "total": j["total"], "message": j["message"],
@@ -657,20 +657,33 @@ def _shown(m: dict, adult: bool) -> dict:
 
 def _card(m: dict, installed: bool, marked: bool) -> dict:
     img = next((i for v in m["versions"] for i in v["images"]), None)
-    return {**_stats(m), "installed": installed, "marked": marked, "img": _still(img) if img else None}
+    return {**_stats(m), "installed": installed, "marked": marked, "img": _still(img) if img else None,
+            "vid": m["versions"][0]["id"], "paid": m["versions"][0].get("paid")}
 
 
 @api.get("/api/browser", dependencies=_need("browser"))
-def browser_search(q: str = "", sort: str = "", period: str = "", cat: str = "", creator: str = "", cursor: str = "", nsfw: bool | None = None):
+def browser_search(q: str = "", sort: str = "", period: str = "", cat: str = "", creator: str = "", cursor: str = "", nsfw: bool | None = None,
+                   pay: str = ""):
     from . import marks
     adult = _adult(nsfw)
     r = _srv().civitai_loras(q.strip()[:200], sort if sort in _SORTS else _SORTS[0], period if period in _PERIODS else _PERIODS[0],
-                             cursor[:500] or None, _CATS.get(cat, ""), creator[:100], nsfw=adult)
+                             cursor[:500] or None, _CATS.get(cat, ""), creator[:100], nsfw=adult, pay=pay if pay in ("free", "paid") else "")
     if not cursor:
         _models.clear()
     _models.update(((m["id"], adult), m) for m in r["items"])
     marked = marks.ids()
     return {"items": [_card(m, any(v["installed"] for v in m["versions"]), m["id"] in marked) for m in r["items"]], "next": r["nextCursor"], "creators": [f["name"] for f in load_config().get("fav_creators") or []]}
+
+
+@api.get("/api/browser/prices", dependencies=_need("browser"))
+def browser_prices(ids: str = "", fresh: bool = False):
+    return _srv().civitai_prices(ids[:2000], fresh)
+
+
+@api.get("/api/browser/buzz", dependencies=_need("browser"))
+def browser_buzz():
+    """Nur der Kontostand. Den Zugang zu Civitai selbst bekommt das Handy nie."""
+    return _srv().civitai_buzz()
 
 
 @api.get("/api/browser/marks", dependencies=_need("browser"))
@@ -695,10 +708,10 @@ def browser_mark(body: dict):
 
 @api.get("/api/browser/model", dependencies=_need("browser"))
 def browser_model(id: int, nsfw: bool | None = None):
-    from . import marks
+    from . import civitai, marks
     m = _model(id, _adult(nsfw))
-    return {**_stats(m), "marked": m["id"] in marks.ids(), "versions": [
-        {"id": v["id"], "name": v["name"], "base": v["baseModel"], "mb": round((v["file"]["sizeKB"] or 0) / 1024), "installed": v["installed"],
+    return {**_stats(m), "marked": m["id"] in marks.ids(), "url": f"{civitai._base(load_config())}/models/{m['id']}", "versions": [
+        {"id": v["id"], "name": v["name"], "base": v["baseModel"], "mb": round((v["file"]["sizeKB"] or 0) / 1024), "installed": v["installed"], "paid": v.get("paid"),
          "words": [str(w)[:300] for w in v["trainedWords"][:30]], "desc": _plain(v["description"] or m["description"]),
          "imgs": [_still(i, "full") for i in v["images"][:12]]} for v in m["versions"]]}
 

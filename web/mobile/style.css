@@ -238,10 +238,19 @@ body.blur .n img, body.blur img.n { filter: blur(18px); }
 #b-nsfw button { flex: auto; padding: 0 12px; }
 .b-filt { display: grid; grid-template-columns: repeat(auto-fit, minmax(40%, 1fr)); gap: 8px; width: 100%; }
 .b-filt select { width: 100%; }
+#b-pay { grid-column: 1 / -1; }
 #b-grid .th p { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; font-size: 13px; color: var(--muted); }
 #b-grid small { display: block; margin: -4px 8px 8px; font-size: 12px; color: var(--muted); }
 .lgrid em { position: absolute; left: 6px; top: 6px; padding: 2px 7px; border-radius: 8px; background: #0b3b26e6; color: #7ff0b8; font-style: normal; font-size: 11px; }
+.lgrid em.bz { background: #ffc93c; color: #241a00; font-weight: 700; }
 .lgrid .n .th { overflow: hidden; }
+/* Freischalten auf Civitai (Buzz) */
+.bolt { width: 1em; height: 1em; fill: currentColor; vertical-align: -.13em; margin-right: 2px; }
+.buy { display: grid; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 10px; }
+.buy b { font-size: 20px; } .buy b .bolt { color: var(--gold-t); }
+.buy s { color: var(--muted); margin-left: 8px; }
+.buy p { margin: 0; }
+.buy a.btn { display: grid; place-items: center; text-decoration: none; }
 .sheet-head > b { flex: 1; align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .b-imgs { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; margin: 0 -12px; padding: 0 12px; scrollbar-width: none; }
 .b-imgs img { height: 52vh; min-width: 120px; max-width: calc(100vw - 48px); object-fit: contain; border-radius: 14px; background: var(--panel); scroll-snap-align: center; flex: none; }

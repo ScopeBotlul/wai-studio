@@ -1,7 +1,9 @@
 {
-  "version": "1.8.3",
+  "version": "1.9.0",
   "name": "WAI Studio",
   "changes": [
-    "Handy: Ist der PC oder WAI Studio aus, zeigt die App jetzt eine Hinweisseite mit dem Grund und öffnet sich von allein, sobald der PC wieder antwortet (über die HTTPS-Adresse; dafür die App nach dem Update einmal bei laufendem PC öffnen)"
+    "LoRA-Browser: LoRAs, die auf Civitai Buzz kosten, zeigen den Preis auf dem Bild und ab wann sie kostenlos werden (am PC und am Handy)",
+    "LoRA-Browser: Filter „Nur kostenlose“ / „Nur kostenpflichtige“",
+    "LoRA-Browser: eigenes Buzz-Guthaben neben der Suche; Knopf „Auf Civitai freischalten“, danach lässt sich die LoRA direkt herunterladen"
   ]
 }

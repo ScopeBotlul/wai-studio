@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from datetime import datetime, timezone
 
 import requests
 
@@ -99,6 +101,23 @@ def _norm_image(img: dict) -> dict:
     }
 
 
+def _running(until: str | None) -> bool:
+    """Läuft die Frist noch? Ohne Datum gilt sie dauerhaft."""
+    try:
+        return not until or datetime.fromisoformat(until.replace("Z", "+00:00")) > datetime.now(timezone.utc)
+    except (ValueError, AttributeError, TypeError):
+        return True
+
+
+def _paid(v: dict) -> dict | None:
+    """Kostet die Version Buzz? {"until": danach kostenlos, None = dauerhaft} oder None. Den Preis kennt erst prices()."""
+    p = v.get("paidAccess")
+    if not isinstance(p, dict) or not (p.get("permanent") or p.get("endsAt")):
+        return None
+    until = None if p.get("permanent") else p["endsAt"]
+    return {"until": until} if _running(until) else None
+
+
 def normalize_model(m: dict, bases: list[str], installed: set[int], show_nsfw: bool) -> dict | None:
     versions = []
     for v in m.get("modelVersions", []):
@@ -125,6 +144,7 @@ def normalize_model(m: dict, bases: list[str], installed: set[int], show_nsfw: b
                                     "downloadUrl": f.get("downloadUrl") or v.get("downloadUrl")}],
             "images": imgs,
             "installed": v["id"] in installed,
+            "paid": _paid(v),
             "description": v.get("description") or "",
         })
     if not versions:
@@ -151,12 +171,17 @@ def video_bases(model: str = "") -> list[str]:
 
 def search_loras(query: str = "", sort: str = "Most Downloaded", period: str = "AllTime",
                  cursor: str | None = None, limit: int = 24, tag: str = "", username: str = "",
-                 video: str = "", nsfw: bool | None = None) -> dict:
+                 video: str = "", nsfw: bool | None = None, pay: str = "") -> dict:
+    """pay: "free" = nur kostenlose, "paid" = nur solche, die Buzz kosten."""
     cfg = load_config()
     # video: "" = Bild-LoRAs (WAI/SDXL); "all"/Modell-ID = Video-LoRAs (Wan 2.2)
     bases = video_bases("" if video == "all" else video) if video else compatible_bases(cfg.get("include_noobai", False))
     show_nsfw = bool(cfg.get("show_nsfw")) if nsfw is None else nsfw  # das Handy hat einen eigenen Umschalter
+    if pay == "paid":
+        limit = 100  # Civitai meint das ganze Modell, hier zählen nur die passenden Versionen: aus vielen auswählen
     params: list[tuple[str, str]] = [("limit", str(limit)), ("nsfw", "true" if show_nsfw else "false")]
+    if pay == "paid":
+        params.append(("earlyAccess", "true"))
     if sort == "Relevance" and query:
         pass  # ohne sort/period sortiert Civitai nach Treffergüte. Mit Sortierung findet die Suche manche Begriffe
         # nicht (z. B. „blue archive“ → die beliebtesten LoRAs überhaupt), andere schon.
@@ -170,17 +195,91 @@ def search_loras(query: str = "", sort: str = "Most Downloaded", period: str = "
         params.append(("tag", tag))
     if username:
         params.append(("username", username))
-    if cursor:
-        params.append(("cursor", cursor))
-    data = _get("models", params=params, cfg=cfg)
     if video:
         from .video import installed_version_ids as video_installed
         installed = video_installed()
     else:
         installed = installed_version_ids()
-    items = [n for n in (normalize_model(m, bases, installed, show_nsfw) for m in data.get("items", [])) if n]
-    return {"items": items, "nextCursor": (data.get("metadata") or {}).get("nextCursor"),
+    items, t0 = [], time.time()
+    for _ in range(5 if pay else 1):
+        data = _get("models", params=params + ([("cursor", cursor)] if cursor else []), cfg=cfg)
+        new = [n for n in (normalize_model(m, bases, installed, show_nsfw) for m in data.get("items", [])) if n]
+        if pay:  # passende Version nach vorne: die zeigt die Karte
+            new = [m for m in new if any(bool(v["paid"]) == (pay == "paid") for v in m["versions"])]
+            for m in new:
+                m["versions"].sort(key=lambda v: bool(v["paid"]) != (pay == "paid"))
+        items += new
+        cursor = (data.get("metadata") or {}).get("nextCursor")
+        if not cursor or len(items) >= 12 or time.time() - t0 > 8:
+            break
+    return {"items": items, "nextCursor": cursor,
             "bases": bases, "blur": bool(cfg.get("blur_nsfw", True))}
+
+
+# ---------------------------------------------------------------- Buzz (Guthaben und Preise)
+# Preis, „schon freigeschaltet“ und Guthaben stehen nur in der Schnittstelle der Website (tRPC). Lesen darf man dort mit
+# dem eigenen API-Key, kaufen nicht: das hat Civitai für API-Keys gesperrt, es geht nur auf der Website selbst.
+_prices: dict[tuple[int, int], tuple[float, dict]] = {}  # (Key, Modell) → (Zeit, {Version: Angebot})
+
+
+def _trpc(calls: list[tuple[str, dict | None]], cfg: dict) -> list:
+    """Mehrere lesende Abfragen auf einmal. Was es nicht gibt, ist None; scheitern alle, gibt es einen CivitaiError."""
+    data = json.dumps({str(i): {"json": arg} for i, (_, arg) in enumerate(calls) if arg is not None})
+    try:
+        r = requests.get(f"{_base(cfg)}/api/trpc/{','.join(n for n, _ in calls)}", params={"batch": 1, "input": data},
+                         headers=_headers(cfg), timeout=25)
+        res = r.json()
+    except (requests.RequestException, ValueError) as e:
+        raise CivitaiError("Civitai antwortet gerade nicht") from e
+    res = res if isinstance(res, list) else [res] * len(calls)
+    out = [((x.get("result") or {}).get("data") or {}).get("json") for x in res]
+    if not any(x is not None for x in out):
+        if r.status_code in (401, 403):
+            raise CivitaiError("Der Civitai-API-Key ist abgelaufen oder darf das nicht lesen. Bitte neu anmelden (Einstellungen).")
+        err = (res[0] if res else {}).get("error") or {}
+        raise CivitaiError(str((err.get("json") or err).get("message") or f"Civitai-Fehler {r.status_code}")[:200])
+    return out
+
+
+def _offer(v: dict) -> dict | None:
+    p = v.get("paidAccess")
+    if not isinstance(p, dict) or not _running(p.get("endsAt")):
+        return None
+
+    def price(terms):
+        return ((terms or {}).get("download") or {}).get("price")
+    cost, owned = price(p.get("terms")), v.get("canDownload") is True
+    if cost is None and owned:  # nur das Generieren auf Civitai kostet etwas
+        return None
+    return {"until": p.get("endsAt"), "price": cost, "was": price((p.get("sale") or {}).get("listTerms")),
+            "blue": (p.get("terms") or {}).get("acceptsBlueBuzz") is True, "owned": owned}
+
+
+def prices(ids: list[int], fresh: bool = False) -> dict[int, dict]:
+    """{Modell: {Version: Angebot oder None = kostenlos}}. Ohne Anmeldung leer. fresh: nicht aus dem Zwischenspeicher."""
+    cfg = load_config()
+    if not cfg.get("civitai_api_key"):
+        return {}
+    who, now, ids = hash(cfg["civitai_api_key"]), time.time(), list(dict.fromkeys(ids))[:100]
+    if len(_prices) > 3000:
+        _prices.clear()
+    todo = [i for i in ids if fresh or now - _prices.get((who, i), (0, {}))[0] > 600]
+    for k in range(0, len(todo), 20):
+        part = todo[k:k + 20]
+        for mid, m in zip(part, _trpc([("model.getById", {"id": i}) for i in part], cfg)):
+            if isinstance(m, dict):
+                _prices[who, mid] = (now, {v["id"]: _offer(v) for v in m.get("modelVersions") or []})
+    return {i: _prices[who, i][1] for i in ids if (who, i) in _prices}
+
+
+def buzz() -> dict:
+    """Guthaben. pays: Farbe, mit der man auf der eingestellten Website bezahlt (Blau zusätzlich, wenn der Ersteller es annimmt)."""
+    cfg = load_config()
+    if not cfg.get("civitai_api_key"):
+        return {"login": False}
+    b = _trpc([("buzz.getBuzzAccount", None)], cfg)[0]
+    return {"login": True, **{c: int(b.get(c) or 0) for c in ("yellow", "green", "blue")},
+            "pays": "yellow" if "civitai.red" in _base(cfg) else "green"}
 
 
 def get_model(model_id: int) -> dict:

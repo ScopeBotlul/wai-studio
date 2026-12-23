@@ -1621,6 +1621,7 @@ const BR = {
     $('#br-grid').innerHTML = list.length ? '' : '<span class="hint">Noch nichts gemerkt – auf einer Karte oder in der Detailansicht auf 🔖 klicken.</span>';
     this.items = list;
     list.forEach(m => $('#br-grid').appendChild(this.card(m)));
+    this.loadPrices(list);
     $('#br-more').classList.add('hidden');
   },
   addHistory(q) {
@@ -1638,6 +1639,89 @@ const BR = {
     try { this.favs = await post('/api/creators/favs', { name, on }); } catch (e) { return toast(e.message, 'err'); }
     toast(on ? `★ ${name} gemerkt – unter „★ Ersteller“` : `${name} aus den Lieblings-Erstellern entfernt`, 'ok');
     $$(`[data-fav-c]`).forEach(b => { if (b.dataset.favC.toLowerCase() === name.toLowerCase()) { b.classList.toggle('on', on); b.textContent = on ? '★' : '☆'; } });
+  },
+  // ---------- Buzz: Preis auf den Karten, Guthaben, Freischalten. Gekauft wird immer auf Civitai selbst (Programmen ist das gesperrt).
+  pay: '', prices: {}, buzz: null, buzzT: 0, buying: null,
+  BOLT: '<svg class="bolt" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2 4 13.6h6.6L9.8 22 20 10h-7.3z"/></svg>',
+  num: n => Number(n).toLocaleString('de-DE'),
+  /* Kostet die Version etwas? { until, price, was, blue, owned } oder null. Der Preis kommt mit loadPrices() nach. */
+  offer(m, v) {
+    const p = this.prices[m.id], o = p && v.id in p ? p[v.id] : v.paid;
+    return o && !(o.until && Date.parse(o.until) < Date.now()) ? o : null;
+  },
+  day: (t, long) => new Date(t).toLocaleString('de-DE', long ? { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'numeric' }),
+  buzzTag(m) {
+    const v = m.versions[0], o = v.installed ? null : this.offer(m, v);
+    if (!o) return '';
+    if (o.owned) return '<span class="tagb buzz own" title="Auf Civitai schon freigeschaltet">✓ freigeschaltet</span>';
+    return `<span class="tagb buzz" title="${o.price ? `Kostet auf Civitai ${this.num(o.price)} Buzz` : 'Kostet auf Civitai Buzz'}${o.until ? `, ab ${this.day(o.until, true)} Uhr kostenlos` : ' (dauerhaft)'}">${this.BOLT}${o.price ? this.num(o.price) : 'Buzz'}${o.until ? ` · frei ab ${this.day(o.until)}` : ''}</span>`;
+  },
+  async loadPrices(list, fresh = false) {
+    // paid fehlt (undefined) bei LoRAs, die vor 1.9 gemerkt wurden
+    const ids = list.filter(m => fresh || m.versions.some(v => v.paid !== null)).map(m => m.id);
+    for (let i = 0; i < ids.length; i += 100) {
+      const part = ids.slice(i, i + 100);
+      try { Object.assign(this.prices, await api(`/api/civitai/prices?ids=${part}${fresh ? '&fresh=true' : ''}`)); } catch (e) { if (fresh) throw e; return; }  // dann ohne Preis
+      part.forEach(id => {
+        const m = list.find(x => x.id === id);
+        $$(`#br-grid .lcard[data-mid="${id}"] .thumb`).forEach(t => { $('.buzz', t)?.remove(); t.insertAdjacentHTML('beforeend', this.buzzTag(m)); });
+        if (this.shown?.m.id === id) { this.paintVersions(); this.renderActions(this.shown.m, this.shown.v); }
+      });
+    }
+  },
+  verName(m, v) {
+    const o = v.installed ? null : this.offer(m, v);
+    return `${v.name} (${v.baseModel})${v.installed ? ' ✓' : o && !o.owned ? ` ⚡ ${o.price ? this.num(o.price) : 'Buzz'}` : ''}`;
+  },
+  paintVersions() { const { m } = this.shown; $$('#ld-ver option').forEach(x => { x.textContent = this.verName(m, m.versions[+x.value]); }); },
+  /* Guthaben oben neben der Suche, höchstens einmal pro Minute frisch */
+  async loadBuzz(fresh = false) {
+    if (!fresh && Date.now() - this.buzzT < 60000) return;
+    this.buzzT = Date.now();
+    const b = $('#br-buzz');
+    try { this.buzz = await api('/api/civitai/buzz'); }
+    catch (e) { this.buzz = null; b.classList.toggle('hidden', !b.textContent); b.title = 'Buzz-Guthaben: ' + e.message; return; }
+    b.classList.toggle('hidden', !this.buzz.login);
+    if (!this.buzz.login) { b.textContent = ''; return; }
+    const cols = [['yellow', 'Gelb'], ['green', 'Grün'], ['blue', 'Blau']], show = cols.filter(([c]) => this.buzz[c] || c === this.buzz.pays);
+    b.innerHTML = show.map(([c]) => `<span class="bz-${c}">${this.BOLT}${this.num(this.buzz[c])}</span>`).join('');
+    b.title = `Dein Buzz auf Civitai: ${cols.map(([c, n]) => `${n} ${this.num(this.buzz[c])}`).join(' · ')}. Anklicken: Buzz auf Civitai aufladen.`;
+    b.href = `${this.site()}/purchase/buzz`;
+    if (this.shown) this.renderActions(this.shown.m, this.shown.v);
+  },
+  site: () => CONFIG?.civitai_base_url || 'https://civitai.red',
+  /* Statt „Herunterladen“: Preis, eigenes Guthaben und der Weg zum Freischalten */
+  renderBuy(el, m, v, o) {
+    const b = this.buzz, name = { yellow: 'gelbe', green: 'grüne' }[b?.pays];
+    let own = '';
+    if (b && !b.login) own = 'Preis und Guthaben siehst du, wenn du bei Civitai angemeldet bist (Einstellungen → Civitai-Login).';
+    else if (b && o.price) {
+      const best = Math.max(b[b.pays], o.blue ? b.blue : 0);
+      own = `Du hast ${this.num(b[b.pays])} ${name}${o.blue ? ` und ${this.num(b.blue)} blaue` : ''} Buzz${best >= o.price ? ', das reicht.' : `, es fehlen ${this.num(o.price - best)}.`}`
+        + (o.blue ? ' Bezahlen geht mit einer der beiden Farben.' : b.blue ? ' Blaue Buzz nimmt der Ersteller hier nicht an.' : '');
+    }
+    el.innerHTML = `<div class="buy">
+      <div class="buy-p">${this.BOLT}<b>${o.price ? `${this.num(o.price)} Buzz` : 'Kostet Buzz'}</b>${o.was > o.price ? `<s>${this.num(o.was)}</s>` : ''}<span>${o.until ? `Ab ${this.day(o.until, true)} Uhr kostenlos` : 'Dauerhaft kostenpflichtig'}</span></div>
+      ${own ? `<div class="hint">${own}</div>` : ''}
+      <div class="row wrap"><a class="btn primary" id="ld-buy" target="_blank" href="${this.site()}/models/${m.id}?modelVersionId=${v.id}">Auf Civitai freischalten ↗</a>
+        <button class="btn" id="ld-chk">Schon freigeschaltet?</button></div>
+      <div class="hint">Bezahlt wird auf Civitai, aus anderen Programmen heraus ist das dort gesperrt. Komm danach hierher zurück, dann kannst du die LoRA herunterladen.</div></div>`;
+    $('#ld-buy').onclick = () => { this.buying = v.id; };
+    $('#ld-chk').onclick = async e => {
+      const x = e.target; x.disabled = true; x.textContent = 'Prüfe …';
+      try { if (!await this.recheck(m, v)) toast(b && !b.login ? 'Dafür bitte zuerst bei Civitai anmelden (Einstellungen).' : 'Auf Civitai noch nicht freigeschaltet.'); } catch (er) { toast(er.message, 'err'); }
+      if (x.isConnected) { x.disabled = false; x.textContent = 'Schon freigeschaltet?'; }
+    };
+  },
+  /* Inzwischen gekauft? */
+  async recheck(m, v) {
+    await this.loadPrices([m], true);
+    const o = this.offer(m, v);
+    if (o && !o.owned) return false;
+    this.buying = null;
+    toast(`„${m.name}“ ist freigeschaltet und kann jetzt geladen werden`, 'ok');
+    this.loadBuzz(true);
+    return true;
   },
   /* Nur LoRAs eines Erstellers (online) zeigen. */
   showCreator(name) {
@@ -1657,7 +1741,7 @@ const BR = {
       .replace(/\b(illustrious|ilxl|il|xl|sdxl|pony|noob(ai)?|lora|v?\d+)\b/gi, ' ').split(/\s+/).filter(Boolean);
     const plain = words.filter(w => !/^[A-Z0-9]{3,}$/.test(w));
     if (plain.length >= 2) words = plain;
-    this.creator = '';
+    this.creator = ''; this.pay = $('#br-pay').value = '';
     if (this.src !== 'online') {
       this.src = 'online';
       $$('#br-source button').forEach(x => x.classList.toggle('active', x.dataset.src === 'online'));
@@ -1690,7 +1774,13 @@ const BR = {
   init() {
     this.loadFavs();
     this._sync = this.syncMarks();
-    window.addEventListener('focus', () => { if (activeTab() === 'browser') this.syncMarks(); });
+    window.addEventListener('focus', () => {
+      if (activeTab() !== 'browser') return;
+      this.syncMarks();
+      if (this.src !== 'local') this.loadBuzz();
+      const s = this.shown;  // zurück von Civitai: freigeschaltet?
+      if (s && this.buying === s.v.id && $('#ld-buy')) this.recheck(s.m, s.v).catch(() => {});
+    });
     this.drawHistory();
     $('#br-favs').onclick = () => this.favsDialog();
     $('#br-search').onclick = () => this.search(true);
@@ -1698,6 +1788,13 @@ const BR = {
     // „Installiert“: schon beim Tippen filtern
     $('#br-query').oninput = () => { if (this.src === 'local') { clearTimeout(this._qt); this._qt = setTimeout(() => this.local(), 200); } };
     $('#br-sort').onchange = $('#br-period').onchange = () => this.search(true);
+    try { this.pay = localStorage.getItem('wai-br-pay') || ''; } catch { /* egal */ }
+    $('#br-pay').value = this.pay;
+    $('#br-pay').onchange = e => {
+      this.pay = e.target.value;
+      try { localStorage.setItem('wai-br-pay', this.pay); } catch { /* egal */ }
+      this.search(true);
+    };
     $('#br-cat').innerHTML = loraCat.options();
     $('#br-cat').onchange = e => { loraCat.set(e.target.value); this.search(true); };
     // Normal / 18+: dieselbe Einstellung wie „NSFW-Inhalte im LoRA-Browser anzeigen“
@@ -1780,6 +1877,8 @@ const BR = {
     const req = this.req = (this.req || 0) + 1; // nur die zuletzt angeforderte Ansicht zählt
     this.busy = true; this.loaded = true;
     this.selPaint();  // Auswahl-Leiste gehört nur zu „Installiert“
+    $('#br-pay').classList.toggle('hidden', this.src !== 'online');
+    if (this.src !== 'local') this.loadBuzz();
     if (reset) {
       this.cursor = null; this.items = [];
       if (this.src !== 'local' && activeTab() === 'browser') $('main').scrollTop = 0;  // neue Suche beginnt oben
@@ -1804,15 +1903,21 @@ const BR = {
       const ctag = loraCat.def($('#br-cat').value)[2];
       if (ctag && !this.video) qs.set('tag', ctag);
       if (this.video) qs.set('video', this.video);
+      if (this.pay) qs.set('pay', this.pay);
       const r = await api('/api/civitai/loras?' + qs);
       if (req !== this.req || this.src !== 'online') return;
       this.cursor = r.nextCursor; this.blur = r.blur;
       this.items.push(...r.items);
       $('#br-grid .br-loading')?.remove();
       r.items.forEach(m => $('#br-grid').appendChild(this.card(m)));
+      this.loadPrices(r.items);
+      if (this.pay && r.items[0] && !('paid' in r.items[0].versions[0])) toast('Der Preis-Filter ist neu. Bitte WAI Studio einmal neu starten.', 'err');
+      const kind = { free: 'kostenlose ', paid: 'kostenpflichtige ' }[this.pay] || '';
+      if (!this.items.length) $('#br-grid').innerHTML = `<span class="hint">Keine ${kind}LoRA gefunden.${this.cursor ? ' „Mehr laden“ sucht weiter.' : ''}</span>`;
+      else $('#br-grid > .hint')?.remove();
       $('#br-info').innerHTML = (this.creator ? `<span class="creator-filter">${this.isFav(this.creator) ? '★' : '👤'} Nur von <b>${esc(this.creator)}</b> <button class="btn small" id="br-cr-x" title="Filter aufheben">✕</button></span> ` : '')
-        + (this.video ? `${this.items.length} Video-LoRAs für Bild → Video (Basis: ${esc(r.bases.join(', '))}) – High/Low-Paare werden zusammen geladen`
-          : `${this.items.length} ${loraCat.def($('#br-cat').value)[4]}LoRAs · nur kompatibel mit WAI (Basis: ${esc(r.bases.join(', '))})`);
+        + (this.video ? `${this.items.length} ${kind}Video-LoRAs für Bild → Video (Basis: ${esc(r.bases.join(', '))}) – High/Low-Paare werden zusammen geladen`
+          : `${this.items.length} ${kind}${loraCat.def($('#br-cat').value)[4]}LoRAs · nur kompatibel mit WAI (Basis: ${esc(r.bases.join(', '))})`);
       if ($('#br-cr-x')) $('#br-cr-x').onclick = () => this.showCreator('');
       $('#br-more').classList.toggle('hidden', !this.cursor);
     } catch (e) { if (req === this.req) { $('#br-info').textContent = ''; $('#br-grid .br-loading')?.remove(); toast(e.message, 'err'); } }
@@ -1833,10 +1938,10 @@ const BR = {
     const imgs = m.versions.flatMap(x => x.images);
     const img = imgs[0];
     const el = document.createElement('div');
-    el.className = 'lcard';
+    el.className = 'lcard'; el.dataset.mid = m.id;
     el.innerHTML = `<div class="thumb ring-host" data-files="${esc(JSON.stringify(m.versions.map(x => x.file.name)))}">${img ? this.media(img) : ''}
         <span class="tagb">${esc(v.baseModel)}</span>${m.versions.some(x => x.installed) ? '<span class="tagb r">✓ installiert</span>' : ''}
-        <button class="mark-b ${this.isMarked(m.id) ? 'on' : ''}" data-mark="${m.id}" title="Merken (unter „🔖 Gemerkt“)">🔖</button></div>
+        <button class="mark-b ${this.isMarked(m.id) ? 'on' : ''}" data-mark="${m.id}" title="Merken (unter „🔖 Gemerkt“)">🔖</button>${this.buzzTag(m)}</div>
       <div class="meta"><div class="title" title="${esc(m.name)}">${esc(m.name)}</div>
       <div class="sub"><span>⬇ ${fmtNum(m.stats.downloadCount)}</span><span>👍 ${fmtNum(m.stats.thumbsUpCount)}</span>${m.creator ? `<span class="cr-link" data-cr="${esc(m.creator)}" title="Nur LoRAs von ${esc(m.creator)} zeigen">${esc(m.creator)}</span><button class="fav-c ${this.isFav(m.creator) ? 'on' : ''}" data-fav-c="${esc(m.creator)}" title="Ersteller merken">${this.isFav(m.creator) ? '★' : '☆'}</button>` : ''}</div></div>`;
     const crl = $('.cr-link', el); if (crl) crl.onclick = e => { e.stopPropagation(); this.showCreator(m.creator); };
@@ -1853,7 +1958,7 @@ const BR = {
   detail(m, vIndex = 0) {
     const v = m.versions[vIndex];
     this.shown = { m, v };  // was gerade im Detailfenster steht (Download-Rückmeldungen nur dorthin)
-    const opts = m.versions.map((x, i) => `<option value="${i}" ${i === vIndex ? 'selected' : ''}>${esc(x.name)} (${esc(x.baseModel)})${x.installed ? ' ✓' : ''}</option>`).join('');
+    const opts = m.versions.map((x, i) => `<option value="${i}" ${i === vIndex ? 'selected' : ''}>${esc(this.verName(m, x))}</option>`).join('');
     const base = (CONFIG?.civitai_base_url || 'https://civitai.red');
     const body = modal(`
       <div class="detail">
@@ -1899,6 +2004,8 @@ const BR = {
     const big = $('#ld-big', body);
     if (big) big.oncontextmenu = e => prevMenu(e, v.images.find(im => im.full === big.getAttribute('src')) || v.images[0]);
     this.renderActions(m, v);
+    if (!this.prices[m.id]) this.loadPrices([m]);
+    if (this.offer(m, v)) this.loadBuzz();
     DL.paint();
   },
   async setPreview(v, im) {
@@ -1914,6 +2021,8 @@ const BR = {
     const el = $('#ld-actions'); if (!el) return;
     if (this.shown?.m !== m || this.shown?.v !== v || $('#modal')?.classList.contains('hidden')) return;
     const local = { name: v.file.name, title: m.name, trainedWords: v.trainedWords, preview: v.images[0]?.url };
+    const o = v.installed || (v.files || [v.file]).some(f => DL.active(f.name)) ? null : this.offer(m, v);
+    if (o && !o.owned) return this.renderBuy(el, m, v, o);
     if (this.video) {
       const files = v.files || [v.file];
       const mb = files.reduce((a, f) => a + f.sizeKB, 0) / 1024;

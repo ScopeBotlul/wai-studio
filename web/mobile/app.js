@@ -690,7 +690,7 @@ async function follow() {
   following = false;
   if (!S.job) { busy(false); drawResults(); }
 }
-function resume() { follow(); refresh(); if (tab === 'more') Jobs.poll(); Gal.live(); Browser.poll(); }
+function resume() { follow(); refresh(); if (tab === 'more') Jobs.poll(); Gal.live(); Browser.poll(); Browser.buzz = null; Browser.buzz = null; Browser.buzz = null; if (Browser.buying && Browser.v?.id === Browser.buying) Browser.recheck().catch(() => {}); }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (Off.on) return Off.wake?.();
@@ -1057,6 +1057,53 @@ $('#v-use').onclick = async () => {
 // ============================================================ LoRAs: Civitai durchsuchen, herunterladen, löschen
 const Browser = {
   net: true, src: 'net', items: [], next: '', loaded: false, loading: false, req: 0, dls: [], seen: new Set(), m: null, v: null,
+  // ---------- Buzz: Preise und Guthaben. Gekauft wird auf Civitai selbst (Programmen ist das dort gesperrt).
+  prices: {}, buzz: null, buying: null,
+  BOLT: '<svg class="bolt" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2 4 13.6h6.6L9.8 22 20 10h-7.3z"/></svg>',
+  num: n => Number(n).toLocaleString('de-DE'),
+  /* { until, price, was, blue, owned } oder null = kostenlos. Der Preis kommt mit loadPrices() nach. */
+  offer(id, vid, paid) {
+    const p = this.prices[id], o = p && vid in p ? p[vid] : paid;
+    return o && !(o.until && Date.parse(o.until) < Date.now()) ? o : null;
+  },
+  tag(m) {
+    const o = m.installed ? null : this.offer(m.id, m.vid, m.paid);
+    return !o ? '' : o.owned ? '<em>✓ freigeschaltet</em>' : `<em class="bz">${this.BOLT}${o.price ? this.num(o.price) : 'Buzz'}</em>`;
+  },
+  async loadPrices(ids, fresh = false) {
+    if (!(INFO.feat >= 2)) return;
+    for (let i = 0; i < ids.length; i += 100) {
+      const part = ids.slice(i, i + 100);
+      try { Object.assign(this.prices, await api(`/api/browser/prices?ids=${part}${fresh ? '&fresh=true' : ''}`)); } catch (e) { if (fresh) throw e; return; }  // dann ohne Preis
+      if (this.src !== 'own') part.forEach(id => { const m = this.items.find(x => x.id === id), b = $(`#b-grid button[data-id="${id}"]`); if (m && b) b.outerHTML = this.card(m); });
+      if (this.m && part.includes(this.m.id)) this.act();
+    }
+  },
+  buy(box, m, v, o) {
+    const b = this.buzz, best = b?.login ? Math.max(b[b.pays], o.blue ? b.blue : 0) : 0;
+    const own = !b ? '' : !b.login ? 'Den Preis siehst du, wenn du am PC bei Civitai angemeldet bist.' : !o.price ? ''
+      : `Du hast ${this.num(b[b.pays])} ${b.pays === 'green' ? 'grüne' : 'gelbe'}${o.blue ? ` und ${this.num(b.blue)} blaue` : ''} Buzz${best >= o.price ? ', das reicht.' : `, es fehlen ${this.num(o.price - best)}.`}`;
+    box.innerHTML = `<div class="buy"><div><b>${this.BOLT}${o.price ? `${this.num(o.price)} Buzz` : 'Kostet Buzz'}</b>${o.was > o.price ? `<s>${this.num(o.was)}</s>` : ''}</div>
+      <p class="hint">${o.until ? `Ab ${new Date(o.until).toLocaleString('de-DE', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} Uhr kostenlos.` : 'Dauerhaft kostenpflichtig.'}${own ? '<br>' + own : ''}</p>
+      <a class="btn primary big" id="b-buy" target="_blank" rel="noopener" href="${esc(m.url)}?modelVersionId=${v.id}">Auf Civitai freischalten</a>
+      <button class="btn big" id="b-chk">Schon freigeschaltet?</button></div>`;
+    $('#b-buy').onclick = () => { this.buying = v.id; };
+    $('#b-chk').onclick = async e => {
+      e.target.disabled = true; e.target.textContent = 'Prüfe …';
+      try { if (!await this.recheck()) toast('Auf Civitai noch nicht freigeschaltet.'); } catch (x) { fail(x); this.act(); }
+    };
+    if (!b) api('/api/browser/buzz').then(r => { this.buzz = r; if (this.v === v) this.act(); }).catch(() => { /* ohne Guthaben */ });
+  },
+  /* Inzwischen auf Civitai gekauft? */
+  async recheck() {
+    const { m, v } = this;
+    await this.loadPrices([m.id], true);
+    const o = this.offer(m.id, v.id, v.paid);
+    if (o && !o.owned) return false;
+    this.buying = this.buzz = null;
+    toast(`„${m.name}“ ist freigeschaltet`);
+    return true;
+  },
   /* Normal / 18+: eigene Wahl für dieses Gerät, bis dahin die vom PC. null: WAI Studio am PC kennt den Umschalter noch nicht */
   mode: () => INFO.nsfw == null ? null : S.nsfw ?? INFO.nsfw,
   enter() {
@@ -1071,6 +1118,7 @@ const Browser = {
     $('#b-nsfw').hidden = v === 'own' || this.adult == null;
     $$('#b-nsfw button').forEach(b => { const on = (b.dataset.v === '1') === this.adult; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     ['#b-sort', '#b-period', '#b-who'].forEach(s => { $(s).hidden = v === 'own'; });
+    $('#b-pay').hidden = v === 'own' || !(INFO.feat >= 2);
     if (tab === 'lora') this.load(true); else this.loaded = false;
   },
   async load(reset) {
@@ -1089,12 +1137,12 @@ const Browser = {
       if (this.src === 'marks') {
         if (!this.items.length) end.textContent = 'Lade Merkliste …';
         const r = await api('/api/browser/marks?nsfw=' + !!this.adult);
-        if (req === this.req) { this.items = r.items; this.marked(); }
+        if (req === this.req) { this.items = r.items; this.marked(); this.loadPrices(r.items.filter(m => m.paid !== null).map(m => m.id)); }
         return;
       }
       if (reset) { $('#b-grid').innerHTML = ''; end.textContent = 'Suche auf Civitai …'; }
       $('#b-period').disabled = !!q && $('#b-sort').value === 'Relevance';  // Civitai sucht dann immer im ganzen Zeitraum
-      const r = await api('/api/browser?' + new URLSearchParams({ q, sort: $('#b-sort').value, period: $('#b-period').value, cat: $('#b-cat').value, creator: $('#b-who').value, cursor: this.next, nsfw: !!this.adult }));
+      const r = await api('/api/browser?' + new URLSearchParams({ q, sort: $('#b-sort').value, period: $('#b-period').value, cat: $('#b-cat').value, creator: $('#b-who').value, cursor: this.next, nsfw: !!this.adult, pay: $('#b-pay').hidden ? '' : $('#b-pay').value }));
       if (req !== this.req) return;
       this.loaded = true; this.next = r.next || '';
       this.empty = r.items.length ? 0 : this.empty + 1;
@@ -1102,6 +1150,7 @@ const Browser = {
       const have = new Set(this.items.map(m => m.id)), add = r.items.filter(m => !have.has(m.id));
       this.items.push(...add);
       $('#b-grid').insertAdjacentHTML('beforeend', add.map(m => this.card(m)).join(''));
+      this.loadPrices(add.filter(m => m.paid).map(m => m.id));
       this.creators(r.creators);
       end.textContent = this.next ? 'Lade weitere …' : this.items.length ? `${this.items.length} LoRAs` : 'Nichts gefunden.';
     } catch (e) { if (req === this.req) { end.textContent = ''; this.next = ''; this.loaded = this.items.length > 0; fail(e); } }
@@ -1131,7 +1180,7 @@ const Browser = {
   },
   mk: on => `<i class="star mk${on ? ' on' : ''}" role="button" aria-label="Merken" aria-pressed="${!!on}">🔖</i>`,
   markBtn() { const b = $('#b-mk'); b.textContent = this.m.marked ? '🔖 Gemerkt' : '🔖 Merken'; b.classList.toggle('on', this.m.marked); b.setAttribute('aria-pressed', !!this.m.marked); },
-  card: m => `<button data-id="${m.id}" class="${m.img?.n ? 'n' : ''}"><div class="th">${img(m.img?.url, 'im')}${m.img ? '' : '<p>Kein Bild</p>'}${m.installed ? '<em>✓ installiert</em>' : ''}${Browser.mk(m.marked)}</div><span>${esc(m.name)}</span><small>⬇&nbsp;${count(m.downs)} 👍&nbsp;${count(m.likes)}</small></button>`,
+  card: m => `<button data-id="${m.id}" class="${m.img?.n ? 'n' : ''}"><div class="th">${img(m.img?.url, 'im')}${m.img ? '' : '<p>Kein Bild</p>'}${m.installed ? '<em>✓ installiert</em>' : Browser.tag(m)}${Browser.mk(m.marked)}</div><span>${esc(m.name)}</span><small>⬇&nbsp;${count(m.downs)} 👍&nbsp;${count(m.likes)}</small></button>`,
   /* Lieblings-Ersteller vom PC zur Auswahl; dazu der, dessen LoRAs gerade gezeigt werden */
   creators(list) {
     const s = $('#b-who'), v = s.value;
@@ -1148,8 +1197,9 @@ const Browser = {
     try {
       const [m] = await Promise.all([api(`/api/browser/model?id=${id}&nsfw=${!!this.adult}`), Picker.list || Picker.fetch()]);
       if ($('#b-sheet').hidden || $('#b-title').textContent !== it.name) return;
-      this.m = m; this.v = m.versions[0];
+      this.m = m; this.v = m.versions.find(v => v.id === it.vid) || m.versions[0];  // die Version, die auf der Karte steht
       this.detail();
+      if (!this.prices[m.id] && m.versions.some(v => v.paid !== null)) this.loadPrices([m.id]);
     } catch (e) { this.close(); fail(e); }
   },
   detail() {
@@ -1186,6 +1236,7 @@ const Browser = {
       $('#b-use').onclick = () => { if (!S.loras.some(x => x.name === l.name)) addLora(l); this.close(); show('gen'); scrollTo(0, 0); };
       if ($('#b-del')) $('#b-del').onclick = () => this.del(l);
     } else if (v.installed) box.innerHTML = '<p class="hint">✓ Installiert</p>';
+    else if (this.offer(this.m.id, v.id, v.paid) && !this.offer(this.m.id, v.id, v.paid).owned) this.buy(box, this.m, v, this.offer(this.m.id, v.id, v.paid));
     else {
       box.innerHTML = `<button class="btn primary big" id="b-get">Herunterladen (${v.mb} MB)</button>`;
       $('#b-get').onclick = async e => {
@@ -1243,7 +1294,7 @@ $('#b-q').oninput = () => { clearTimeout(Browser.t); if (Browser.src === 'own') 
 $('#b-q').onkeydown = e => { if (e.key === 'Enter') { e.target.blur(); if (Browser.src === 'net' && Browser.lastQ !== e.target.value.trim()) Browser.load(true); } };
 $('#b-q').onchange = e => { if (Browser.src === 'net' && Browser.lastQ !== e.target.value.trim()) Browser.load(true); };
 $('#b-cat').onchange = () => { if (Browser.src === 'own') Browser.own(); else Browser.load(true); };
-['#b-sort', '#b-period', '#b-who'].forEach(s => { $(s).onchange = () => Browser.load(true); });
+['#b-sort', '#b-period', '#b-who', '#b-pay'].forEach(s => { $(s).onchange = () => Browser.load(true); });
 $('#b-x').onclick = () => Browser.close();
 $('#b-grid').onclick = e => {
   const b = e.target.closest('button');

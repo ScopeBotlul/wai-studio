@@ -370,9 +370,27 @@ def civitai_logout():
 
 @app.get("/api/civitai/loras")
 def civitai_loras(query: str = "", sort: str = "Most Downloaded", period: str = "AllTime",
-                  cursor: str | None = None, tag: str = "", username: str = "", video: str = "", nsfw: bool | None = None):
+                  cursor: str | None = None, tag: str = "", username: str = "", video: str = "", nsfw: bool | None = None,
+                  pay: str = ""):
     try:
-        return civitai.search_loras(query, sort, period, cursor, tag=tag, username=username, video=video, nsfw=nsfw)
+        return civitai.search_loras(query, sort, period, cursor, tag=tag, username=username, video=video, nsfw=nsfw, pay=pay)
+    except civitai.CivitaiError as e:
+        _err(e, 502)
+
+
+@app.get("/api/civitai/prices")
+def civitai_prices(ids: str = "", fresh: bool = False):
+    """Buzz-Preise der Versionen zu Modellnummern (mit Komma getrennt, höchstens 100)."""
+    try:
+        return civitai.prices([int(i) for i in ids.split(",") if i.isdecimal()], fresh)
+    except civitai.CivitaiError as e:
+        _err(e, 502)
+
+
+@app.get("/api/civitai/buzz")
+def civitai_buzz():
+    try:
+        return civitai.buzz()
     except civitai.CivitaiError as e:
         _err(e, 502)
 

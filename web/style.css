@@ -236,6 +236,20 @@ table.pk td, table.pk th { padding: 6px; border-bottom: 1px solid var(--line); t
 @keyframes ringrot { to { transform: rotate(360deg); } }
 .lcard .thumb .mkprev { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; white-space: nowrap; }
 .tagb.upd { top: auto; bottom: 6px; background: var(--accent2); }
+/* Buzz: Preis auf der Karte, Guthaben neben der Suche, Freischalten in der Detailansicht */
+.bolt { width: 1em; height: 1em; fill: currentColor; vertical-align: -.13em; margin-right: 3px; }
+.tagb.buzz { top: auto; bottom: 6px; background: #ffc93c; color: #241a00; font-weight: 700; font-size: 11px; }
+.tagb.buzz.own { background: var(--ok); color: #fff; }
+#br-buzz { display: inline-flex; gap: 10px; text-decoration: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#br-buzz.hidden { display: none; }
+.bz-yellow .bolt, .buy .bolt { color: #ffc93c; } .bz-green .bolt { color: #3ecf8e; } .bz-blue .bolt { color: #4aa8ff; }
+:root[data-base=light] .bz-yellow .bolt, :root[data-base=light] .buy .bolt { color: #d99a00; }
+.buy { flex: 1 1 100%; display: grid; gap: 8px; border: 1px solid var(--line); background: var(--panel2); border-radius: var(--r); padding: 12px 14px; }
+.buy .row { margin: 0; }
+.buy .btn { text-decoration: none; }
+.buy-p { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; font-size: 13px; color: var(--muted); }
+.buy-p b { font-size: 18px; color: var(--text); }
+.buy-p .bolt { align-self: center; font-size: 18px; margin: 0; }
 .upd-txt { color: var(--accent2) !important; }
 
 /* ---------- Tag-Autovervollständigung */
