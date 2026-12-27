@@ -54,7 +54,7 @@ def look(c, chat: int, who: int, until: int | None = None) -> dict:
     me["rolle"], mt, lived = s.get("rolle", ""), s.get("treffen"), None
     if mt:  # Treffen im Alltag: Die Figur weiß, was sie aus dem Messenger weiß
         from . import meet
-        figs[who]["card"] = figs[who]["card"] | {"karte": meet.card(c, figs[who], me, mt, len(figs) > 1)}
+        figs[who]["card"] = figs[who]["card"] | {"karte": meet.card(c, figs[who], me, mt, len(figs) > 1), "bau": None}
         lived = meet.fresh(c, who, clock.now(c))
     cut, old = told(c, chat, until)
     ms = mind._fit([m for m in mind.rows(c, chat, cut, until and until - 1) if m["kind"] in ("text", "hinweis")])
@@ -92,7 +92,7 @@ def _text(x: dict, m: dict) -> str | None:
 
 def card(fig: dict, tok: dict) -> str:
     k = fig["card"]
-    parts = [k["karte"]] + [f"{head}: {k[key]}" for key, head in (("redet", "So redet {n}"), ("will", "Was {n} will")) if k.get(key)]
+    parts = [people.sheet(k)] + [f"{head}: {k[key]}" for key, head in (("redet", "So redet {n}"), ("will", "Was {n} will")) if k.get(key)]
     parts += [f"Für den eigenen Ton hat sich {{n}} vorgenommen: {t}" for t in fig.get("ton", ())]
     return people.fill("\n".join(parts), tok | {"n": people.short(fig["name"])})
 

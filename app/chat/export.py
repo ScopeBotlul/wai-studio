@@ -25,7 +25,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from ..engine import ENGINE, is_chat
-from . import clock, db, group, guard, jobs, llm, meet, mind, people, photo, scene, studio, world
+from . import clock, db, group, guard, jobs, llm, meet, mind, people, photo, scene, shape, studio, world
 
 FORMAT = 1
 KINDS = {"alltag": "Alltag", "rollenspiel": "Rollenspiel"}
@@ -579,7 +579,7 @@ class _Reader:
         if ref:
             if not _template(ref, x["kind"], self.kind):
                 raise ValueError(BROKEN)
-            x |= {"card": {"vorlage": ref}, "origin": {"vorlage": ref.partition("/")[0]}}
+            x |= {"card": {"vorlage": ref} | ({"stil": s} if (s := shape.style(card.get("stil"))) else {}), "origin": {"vorlage": ref.partition("/")[0]}}
         elif card.get("eigene") == 1 and x["kind"] == "figur":  # einmal durch das Formular: So hat die Karte sicher nur bekannte Felder
             age = guard.age(x["born"], self.today) if self.kind == "alltag" else card.get("alter")
             f = maker.tidy(self.kind, maker._of_card(self.kind, name, age, card, self.me, self.traits.get(x["id"])))

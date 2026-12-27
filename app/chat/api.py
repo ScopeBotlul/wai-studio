@@ -6,7 +6,7 @@ import sqlite3
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from . import chats, export, group, insight, lab, maker, meet, packages, people, photo, reflect, roles
+from . import chats, export, group, insight, lab, maker, meet, packages, people, photo, reflect, roles, shape
 
 shared = APIRouter(prefix="/api/chat")
 pc = APIRouter(prefix="/api/chat")
@@ -267,6 +267,13 @@ def face_choose(wid: str, pid: int, body: dict = Body(...)):
     return {"ok": True}
 
 
+@pc.post("/faces/{wid}/{pid}/style")
+def face_style(wid: str, pid: int, body: dict = Body(...)):
+    """style: „foto“ oder „anime“. Gilt für alle künftigen Bilder dieser Figur."""
+    _call(photo.set_style, wid, pid, body.get("style"))
+    return {"ok": True}
+
+
 @pc.delete("/faces/{wid}/{pid}")
 def face_stop(wid: str, pid: int):
     _call(photo.unpropose, wid, pid)
@@ -434,7 +441,7 @@ async def world_import(request: Request, adult: bool = False):
 @pc.post("/figures/{kind}/draft")
 def figure_draft(kind: str, body: dict = Body(...)):
     """Aus einer Beschreibung (idea) ein ausgefülltes Formular machen. Fertig ist es unter /figures/work/{id}."""
-    return {"id": _call(maker.draft, kind, body.get("idea", ""))}
+    return {"id": _call(maker.draft, kind, body.get("idea", ""), body.get("style"))}
 
 
 @pc.post("/figures/{kind}/file")
@@ -447,6 +454,12 @@ def figure_file(kind: str, body: dict = Body(...)):
 def figure_export(kind: str, body: dict = Body(...)):
     """Das Formular als Datei in den Downloads-Ordner."""
     return _call(export.save_figure, kind, body.get("form"))
+
+
+@pc.get("/figures/looks")
+def figure_looks():
+    """Die Auswahl für das Aussehen: Haare, Augen, Körperbau und so weiter."""
+    return shape.options()
 
 
 @pc.get("/figures/work/{key}")

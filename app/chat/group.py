@@ -82,7 +82,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     others = [f for i, f in figs.items() if i != who]
     a, card, tok = people.asset("alltag"), fig["card"], mind.own_tokens(fig, me) | {"gruppe": f" „{ch['title']}“" if ch["title"] else "", "leute": listing([me["name"], *(f["name"] for f in others)])}
     g = a["gruppe"]
-    parts = [g["kopf"], "WER DU BIST\n" + card["karte"] + "\n\nDu und {me}: " + (card.get("stufen") or a["stufen"])[rel["stage"]],
+    parts = [g["kopf"], "WER DU BIST\n" + people.sheet(card) + "\n\nDu und {me}: " + (card.get("stufen") or a["stufen"])[rel["stage"]],
              "WER NOCH DABEI IST\n" + "\n".join(f"- {f['name']}, {_bond(c, who, f)}: {people.fill(f['card']['kurz'], f['tok'])}" for f in others),
              "SO SCHREIBST DU\n" + "\n".join("- " + r for r in mind.rules(fig) + g["regeln"]), mind._examples(card, rel["stage"], a["beispielkopf"]), facts_text, g["format"]]
     system = people.fill("\n\n".join(p for p in parts if p), tok)

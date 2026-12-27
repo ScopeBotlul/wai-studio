@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..config import MODELS_DIR, load_config
 from ..engine import IP_ADAPTERS, Engine, _safetensors_pread
-from . import clock, db, guard, llm, packages, people, world
+from . import clock, db, guard, llm, packages, people, shape, world
 
 SIZE = {"foto": (832, 1152), "portrait": (832, 1152), "sache": (1024, 1024), "szene": (1152, 896)}
 LIKE = 0.5         # so stark zählt das Profilbild als Vorlage
@@ -86,13 +86,15 @@ def scene_words(text: str) -> str:
     return ", ".join(p for p in words(text).split(", ") if p and not _OURS.search(p) and not _OTHERS.search(p))
 
 
-def person(fig: dict, day: bool = False) -> str:
+def person(fig: dict, day: bool = False, photo: bool = True) -> str:
     """Wer zu sehen ist: erwachsen und Alter fest, dazu das Aussehen aus der Karte. day: ohne Kleidung, die kommt aus ihrem Tag."""
     card = fig["card"]
     sex = SEX.get(card.get("geschlecht"), "person")
     age = max(22, int(fig["tok"].get("alter") or 30))  # auch wer 18 ist, soll auf Bildern nicht jünger wirken
     look = re.sub(r"\b(?:very )?(?:young|youthful|childlike|girlish|boyish|petite)\b|\b\S+ years? old\b|\b(?:adult|elderly) (?:woman|man|person)\b", "", people.fill(card.get("aussehen") or "", fig["tok"]), flags=re.I)
-    parts = [p for p in words(look, 300).split(", ") if p and allowed(p) and not re.search(r"\blooks? like\b|\bresembl|lookalike|celebrit|famous", p, re.I) and not (day and _CLOTHES.search(p))]
+    bau = card.get("bau") or {}
+    parts = shape.words(bau, photo, day) + [p for p in words(look, 300).split(", ") if p and allowed(p) and not re.search(r"\blooks? like\b|\bresembl|lookalike|celebrit|famous", p, re.I) and not (day and _CLOTHES.search(p))
+                                             and not ("haarfarbe" in bau and re.search(r"\bhair$", p, re.I) or "augen" in bau and re.search(r"\beyes$", p, re.I))]  # Die Auswahl gilt, nicht der Text daneben
     return ", ".join([f"adult {sex}", f"{age} years old", *([] if age < 60 else [f"elderly {sex}"]), *(parts or ["friendly face", "brown hair"])])
 
 
@@ -175,37 +177,38 @@ def negative(photo: bool, person_in: bool = True, prompt: str = "") -> str:
     return NEVER + POOR["foto" if photo else "wai"] + ("" if person_in else ", person, people, face, hands") + (DAY if photo and re.search(r"\bnight\b", prompt) else "")
 
 
-def _who(fig: dict, photo: bool) -> str:
+def _who(fig: dict, photo: bool, day: bool | None = None) -> str:
     """Für das gezeichnete Modell gehören die üblichen Kennworte davor, damit genau eine erwachsene Figur zu sehen ist."""
-    sex = fig["card"].get("geschlecht")
-    return person(fig, True) if photo else ", ".join(([] if sex not in SEX else ["1girl", "mature female"] if sex == "w" else ["1boy", "mature male"]) + ["solo", person(fig)])
+    sex, day = fig["card"].get("geschlecht"), photo if day is None else day
+    return person(fig, day) if photo else ", ".join(([] if sex not in SEX else ["1girl", "mature female"] if sex == "w" else ["1boy", "mature male"]) + ["solo", person(fig, day, False)])
 
 
-def photo_prompt(fig: dict, s: dict, scene: str, seed: int) -> str:
+def photo_prompt(fig: dict, s: dict, scene: str, seed: int, photo: bool = True) -> str:
     kind = random.Random(seed).choice(("selfie, looking at the camera", "selfie, looking at the camera", "candid photo"))
     if "night" in s["licht"]:
         kind += " at night, lit by street lights" if "street lights" in s["licht"] else " at night, dim warm room light"
-    who = ", ".join(p for p in person(fig, True).split(", ") if not re.search(r"\beyes?\b", p))  # Die Augenfarbe steckt im Profilbild; im Auftrag färbt sie die Kleidung mit
-    return ", ".join(p for p in (kind, who, scene, DRESSED, s["kleid"], s["ort"], s["licht"], STYLE["foto"]) if p)
+    who = ", ".join(p for p in _who(fig, photo, True).split(", ") if not photo or not re.search(r"\beyes?\b", p))  # Die Augenfarbe steckt im Profilbild; im Auftrag färbt sie die Kleidung mit
+    return ", ".join(p for p in (kind, who, scene, DRESSED, s["kleid"], s["ort"], s["licht"], STYLE["foto" if photo else "wai"]) if p)
 
 
-def thing_prompt(s: dict, scene: str) -> str:
+def thing_prompt(s: dict, scene: str, photo: bool = True) -> str:
     place = ", ".join(p for p in s["ort"].split(", ") if not re.search(r"person|shoulder|wrapped|sitting", p))
-    return ", ".join(p for p in (f"close-up snapshot of {scene}", place, s["licht"], "casual smartphone photo, realistic") if p)
+    return ", ".join(p for p in (f"close-up snapshot of {scene}" if photo else f"no humans, still life, close-up, {scene}", place, s["licht"], "casual smartphone photo, realistic" if photo else STYLE["wai"]) if p)
 
 
-def portrait_prompt(fig: dict, photo: bool, n: int, s: dict | None = None) -> str:
+def portrait_prompt(fig: dict, photo: bool, n: int, s: dict | None = None, wide: bool = False) -> str:
+    """wide: bis zu den Knien statt nur der Kopf, damit man auch den Körperbau sieht."""
     back = ("plain light wall, soft daylight", "blurred park in the background, soft daylight", "blurred room in the background, warm light", "grey wall, window light")[n % 4]
-    wear = (s or {}).get("kleid") or DRESSED
-    return ", ".join((_who(fig, photo), "head and shoulders portrait", FACES[n % 4], DRESSED, *([wear] if photo else []), back, STYLE["foto" if photo else "wai"]))
+    view = "head and shoulders portrait" if not wide else "three-quarter length portrait, standing, relaxed pose" if photo else "cowboy shot, standing, relaxed pose"
+    return ", ".join((_who(fig, photo, bool(s)), view, FACES[n % 4], DRESSED, *([s["kleid"]] if s else []), back, STYLE["foto" if photo else "wai"]))
 
 
 def plain_prompt(fig: dict, photo: bool, s: dict | None = None) -> str:
-    return ", ".join((_who(fig, photo), "head and shoulders portrait", PLAIN, DRESSED, *([s["kleid"]] if s else []), STYLE["foto" if photo else "wai"]))
+    return ", ".join((_who(fig, photo, bool(s)), "head and shoulders portrait", PLAIN, DRESSED, *([s["kleid"]] if s else []), STYLE["foto" if photo else "wai"]))
 
 
-def tale_prompt(fig: dict, photo: bool, scene: str, place: str, shine: str) -> str:
-    return ", ".join(p for p in (_who(fig, photo), scene, DRESSED, place, shine, STYLE["foto" if photo else "wai"]) if p)
+def tale_prompt(fig: dict, photo: bool, scene: str, place: str, shine: str, day: bool = False) -> str:
+    return ", ".join(p for p in (_who(fig, photo, day), scene, DRESSED, place, shine, STYLE["foto" if photo else "wai"]) if p)
 
 
 # ------------------------------------------------------------------ Malen
@@ -331,7 +334,7 @@ class Studio(Engine):
     # -------------------------------------------- Gesichter
     def boxes(self, img) -> list:
         """Gesichter im Bild, falls die Gesichtserkennung der Bildseite schon da ist."""
-        if not (MODELS_DIR / "adetailer" / "face_yolov8n.pt").is_file():
+        if not finds_faces():
             return []
         try:
             return self.detect_faces(img)
@@ -364,6 +367,11 @@ class Studio(Engine):
     def close(self):
         self._faces = []
         self._free()
+
+
+def finds_faces() -> bool:
+    """Ist die Gesichtserkennung der Bildseite da? Ohne sie wäre das runde Bild einer stehenden Figur falsch zugeschnitten."""
+    return (MODELS_DIR / "adetailer" / "face_yolov8n.pt").is_file()
 
 
 def _blank():

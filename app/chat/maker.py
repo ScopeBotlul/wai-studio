@@ -14,9 +14,10 @@ import time
 from datetime import date
 
 from ..engine import ENGINE
-from . import chats, check, clock, db, group, guard, jobs, llm, packages, people, photo, roles, turn, world
+from . import chats, check, clock, db, group, guard, jobs, llm, packages, people, photo, roles, shape, turn, world
 
 KINDS = ("alltag", "rollenspiel")
+STYLE = {"alltag": "foto", "rollenspiel": "anime"}  # solange niemand etwas anderes wählt
 # Feld → (Name für Meldungen, höchstens Zeichen, Pflicht)
 FORM = {
     "alltag": {"kurz": ("Kurzbeschreibung", 60, True), "karte": ("Wer ist das?", 1400, True), "beruf": ("Beruf", 60, True), "wohnort": ("Wohnort", 40, True), "kennen": ("Woher kennt ihr euch?", 400, True), "aussehen": ("Aussehen", 400, False)},
@@ -87,6 +88,9 @@ def tidy(kind: str, form: dict) -> dict:
     out["geschlecht"] = form.get("geschlecht") if form.get("geschlecht") in ("w", "m", "d") else "d"
     for key, (what, most, need) in FORM[kind].items():
         out[key] = _line(form, key, what, most, need, key in ("kurz", "beruf", "wohnort", "genre", "aussehen"))
+    out["stil"] = shape.style(form.get("stil")) or STYLE[kind]
+    out["aussehen"], known = shape.sort(out["aussehen"])  # Was es in der Auswahl gibt, steht nur dort: Sonst sagten Text und Auswahl Verschiedenes
+    out["bau"] = shape.tidy(known | (form["bau"] if isinstance(form.get("bau"), dict) else {}), out["geschlecht"])
     if kind == "rollenspiel":
         return out | {"redselig": _percent(form.get("redselig"))}
     m = form.get("merkmale") if isinstance(form.get("merkmale"), dict) else {}
@@ -199,7 +203,7 @@ def _leaks(f: dict) -> list[str]:
 
 def _card(f: dict, me: str) -> dict:
     keep = {k: _named(f[k], me) for k in FORM[f["art"]] if f.get(k)}
-    c = {"eigene": 1, "geschlecht": f["geschlecht"]} | keep
+    c = {"eigene": 1, "geschlecht": f["geschlecht"], "stil": f["stil"]} | ({"bau": f["bau"]} if f["bau"] else {}) | keep
     if f["art"] == "rollenspiel":  # In Geschichten altert niemand
         return c | {"alter": f["alter"], "redselig": f["redselig"] / 100}
     c["karte"] = _aged(c["karte"], f["alter"])
@@ -217,6 +221,10 @@ def _of_card(kind: str, name: str, age: int, card: dict, me: str, traits: dict |
     tok = {"me": me, "mes": people.genitive(me), "alter": age}
     show = lambda t: people.fill(str(t or ""), tok)  # noqa: E731
     f = {"art": kind, "name": name, "alter": age, "geschlecht": card.get("geschlecht", "d")} | {k: show(card.get(k)) for k in FORM[kind]}
+    f |= {"stil": shape.style(card.get("stil")) or STYLE[kind], "bau": dict(card.get("bau") or {})}
+    if not f["bau"]:  # von früher oder eine Beispielfigur: Die Auswahl entsteht aus dem Text
+        f["aussehen"], known = shape.sort(f["aussehen"])
+        f["bau"] = shape.tidy(known, f["geschlecht"])
     if kind == "rollenspiel":
         return f | {"redselig": round(100 * (card.get("redselig") or 0.5))}
     f |= {"kurz": show(re.sub(r"^\{alter\}, ", "", card["kurz"])), "kennen": show(card["anfang"]["text"]), **{k: card.get(k) for k in ("rhythmus", "stimme", "stufe")}, "merkmale": {k: (traits or {}).get(k, 50) for k in TRAITS}}
@@ -278,14 +286,14 @@ def _begin(task: str, **more) -> str:
     return key
 
 
-def draft(kind: str, idea: str) -> str:
+def draft(kind: str, idea: str, style: str | None = None) -> str:
     """Einen Entwurf in Auftrag geben. Rückgabe: Kennung zum Abholen."""
     w, idea = _world(kind), chats._clean(str(idea or ""))
     if len(idea) > 600:
         raise ValueError("Die Beschreibung ist zu lang (höchstens 600 Zeichen).")
     if (v := guard.scan(idea)).level == "nein":
         raise ValueError(_reject(v.kind))
-    return _begin("entwurf", kind=kind, idea=idea, world=w.id)
+    return _begin("entwurf", kind=kind, idea=idea, stil=shape.style(style) or STYLE[kind], world=w.id)
 
 
 def save(kind: str, form: dict, pid: int | None = None) -> str:
@@ -403,7 +411,7 @@ def _draft(srv, w: db.World, d: dict, cancelled) -> dict:
     f = (_draft_life if d["kind"] == "alltag" else _draft_role)(srv, me, head, rng, seed, step, sorted(set(taken)))
     step("Prüft die Figur …")
     f["alter"] = max(guard.ADULT, min(110, int(f["alter"])))
-    f["geschlecht"] = _SEX[f["geschlecht"]]
+    f |= {"geschlecht": _SEX[f["geschlecht"]], "stil": d["stil"]}
     try:
         f = tidy(d["kind"], f)
     except ValueError:  # fast immer der Name: Den kann der Nutzer selbst eintragen

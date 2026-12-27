@@ -79,7 +79,7 @@ def card(c, fig: dict, me: dict, mt: dict, crowd: bool) -> str:
     n, home, name = clock.now(c), mt["chat"], people.short(fig["name"])
     k, rel = fig["card"], people.relation(c, fig["id"], me["id"])
     tok = mind.own_tokens(fig, me) | {"seit": clock.since(rel["w_since"] or n, n)}
-    out = [f"So ist {name}. „Du“ ist hier {name}:\n" + k["karte"] + "\n" + (k.get("stufen") or people.asset("alltag")["stufen"])[rel["stage"]]]
+    out = [f"So ist {name}. „Du“ ist hier {name}:\n" + people.sheet(k) + "\n" + (k.get("stufen") or people.asset("alltag")["stufen"])[rel["stage"]]]
     if k.get("anfang") and (met := mind._met(c, fig["id"])):
         out.append(f"So haben sich {name} und {{me}} kennengelernt. " + people.fill(k["anfang"]["text"], tok | {"Wann": "Am " + clock.date_label(met)}))
     facts = [f for f in mind.facts_about(c, fig["id"], me["id"]) if not crowd or f["via"] in (f"gruppe:{home}", "vorlage")]

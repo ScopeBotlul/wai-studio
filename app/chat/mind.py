@@ -60,7 +60,7 @@ def own_tokens(fig: dict, me: dict) -> dict:
 
 def system(fig: dict, stage: str, me: dict, facts: str = "") -> str:
     a, card, lines, tok = people.asset("alltag"), fig["card"], rules(fig), own_tokens(fig, me)
-    parts = [a["kopf"], "WER DU BIST\n" + card["karte"] + "\n\nIhr beide: " + (card.get("stufen") or a["stufen"])[stage],
+    parts = [a["kopf"], "WER DU BIST\n" + people.sheet(card) + "\n\nIhr beide: " + (card.get("stufen") or a["stufen"])[stage],
              "SO SCHREIBST DU\n" + "\n".join("- " + r for r in lines), _examples(card, stage, a["beispielkopf"]), facts, a["format"]]
     return people.fill("\n\n".join(p for p in parts if p), tok)
 

@@ -37,8 +37,15 @@ const PHOTO = {
     const all = CHAT.msgs.map(m => m.picture?.url).filter(Boolean), list = all.includes(url) ? all : [url];
     FS.open(list.map(url => ({ url })), list.indexOf(url));
   },
-  lack(text) {
-    const el = modal(`<h2>Bilder im Chat</h2><p>${esc(text)}</p><p class="hint">Bilder entstehen nur auf diesem PC und bleiben in deinen Chats. Jedes wird geprüft, bevor du es siehst.</p><button class="btn primary" id="ph-load">Zum Update-Center</button>`);
+  /* Fehlt für diesen Bildstil etwas, geht vielleicht der andere */
+  async other(path, d, pid, wid, back) {
+    try { await post(path + '/style', { style: d.style === 'foto' ? 'anime' : 'foto' }); d = await api(path); } catch (e) { return toast(e.message, 'err'); }
+    if (d.lack) { await post(path + '/style', { style: d.style === 'foto' ? 'anime' : 'foto' }).catch(() => {}); return toast(d.lack, 'err'); }
+    this.face(pid, wid, back);
+  },
+  lack(text, other) {
+    const el = modal(`<h2>Bilder im Chat</h2><p>${esc(text)}</p><p class="hint">Bilder entstehen nur auf diesem PC und bleiben in deinen Chats. Jedes wird geprüft, bevor du es siehst.</p><button class="btn primary" id="ph-load">Zum Update-Center</button>${other ? ' <button class="btn" id="ph-other">Anderen Bildstil versuchen</button>' : ''}`);
+    if (other) $('#ph-other', el).onclick = other;
     $('#ph-load', el).onclick = () => { closeModal(); showTab('updates'); UPD.show('chat'); };
   },
 
@@ -91,7 +98,7 @@ const PHOTO = {
   async face(pid, wid = CHAT.key.split('.')[0], back = null) {
     const path = `/api/chat/faces/${wid}/${pid}`;
     let d; try { d = await api(path); } catch (e) { return toast(e.message, 'err'); }
-    if (d.lack && !d.picture) return this.lack(d.lack);
+    if (d.lack && !d.picture) return this.lack(d.lack, () => this.other(path, d, pid, wid, back));
     modal('<div id="ph-face"></div>');
     clearTimeout(this.timer); this.open = path; this.picked = null; this.back = back;
     this.faces(path, d);
@@ -108,7 +115,7 @@ const PHOTO = {
         : `<div class="ph-now">${d.picture ? `<img src="${esc(d.picture)}" alt="${esc(d.name)}">` : CHAT.avatar(d.name)}<div><p>${d.picture ? `So sieht ${esc(d.name)} aus. ${d.guest ? 'Das Bild kam mit einer eingelesenen Welt und ist keine Vorlage: Auf neuen Fotos sieht das Gesicht anders aus. Mit einem neuen Profilbild von hier passt beides wieder zusammen.' : 'Das Bild ist auch die Vorlage für alle späteren.'}` : `${esc(d.name)} hat noch kein Bild. Hier entstehen vier Vorschläge, passend zur Beschreibung der Figur. Eins davon suchst du aus.`}</p>
           <p class="hint">${esc(d.lack || 'Gemalt wird auf diesem PC, das dauert etwas. Antworten im Chat kommen erst danach.')}</p></div></div>
           <div class="mk-acts"><button class="btn ${d.picture ? '' : 'primary'}" data-p="more" ${d.lack ? 'disabled' : ''}>${d.picture ? '↻ Andere vorschlagen' : '🎨 Vier Vorschläge malen'}</button>${d.picture ? '<button class="btn" data-p="none">Wieder ohne Bild</button>' : ''}${back}</div>`)
-      + (d.oops ? `<p class="err ph-oops">${esc(d.oops)}</p>` : '');
+      + (d.work ? '' : `<div class="ph-style"><b>Bildstil</b>${MAKER.styles(d.style)}</div>`) + (d.oops ? `<p class="err ph-oops">${esc(d.oops)}</p>` : '');
     if (el._html !== h) { el._html = h; el.innerHTML = h; }
     const go = async (f, picked = null) => {
       if (this.busy) return;
@@ -122,6 +129,7 @@ const PHOTO = {
       b.ondblclick = () => FS.open(d.faces.map(f => ({ url: f.url })), d.faces.findIndex(f => f.id === +b.dataset.f));
     });
     on('more', () => go(() => post(path, {})));
+    $$('[data-stil]', el).forEach(b => b.onclick = () => b.dataset.stil !== d.style && go(async () => { await post(path + '/style', { style: b.dataset.stil }); toast('Gilt ab dem nächsten Bild. Mal am besten gleich neue Vorschläge, damit das Gesicht dazu passt.', 'ok'); }));
     on('stop', () => go(() => del(path)));
     on('back', () => this.back[1]());
     on('take', () => go(async () => { await post(path + '/choose', { id: this.picked }); toast(`${d.name} hat jetzt ein Bild.`, 'ok'); this.fresh(); if (this.back) this.back[1](); else closeModal(); }));

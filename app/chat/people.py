@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 
-from . import clock, db, guard
+from . import clock, db, guard, shape
 
 ASSETS = Path(__file__).parent / "assets"
 STAGES = ["fremd", "bekannt", "vertraut", "eng"]
@@ -65,6 +65,12 @@ def figure(c, pid: int) -> dict:
     return {"id": r["id"], "kind": r["kind"], "name": r["name"], "born": r["born"], "picture": r["picture"], "card": card, "archived": bool(r["archived"]),
             "tok": figure_tokens(r["born"], n), "traits": {t["key"]: t["value"] for t in c.execute("SELECT key, value FROM trait WHERE person = ?", (pid,))},
             "ton": [t["text"] for t in c.execute(f"SELECT text FROM state WHERE {TONE} ORDER BY id LIMIT 5", (pid,))]}
+
+
+def sheet(card: dict) -> str:
+    """Die Beschreibung für das Sprachmodell, dazu das ausgewählte Aussehen."""
+    looks = shape.said(card.get("bau") or {})
+    return card["karte"] + (f"\nAussehen: {looks}." if looks else "")
 
 
 def figure_tokens(born: str | None, n: float) -> dict:

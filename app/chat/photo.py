@@ -25,7 +25,7 @@ from PIL import Image
 
 from ..engine import ENGINE, is_chat
 from ..jobqueue import LOW, NORMAL
-from . import clock, db, guard, jobs, llm, look, packages, people, studio, world
+from . import clock, db, guard, jobs, llm, look, packages, people, shape, studio, world
 
 LIMIT = 45 * 60      # so lange darf ein Auftrag auf die Grafikkarte warten
 OPEN = 45 * 60       # so lange gilt eine Bitte, über die noch verhandelt wird
@@ -47,24 +47,45 @@ def real(w: db.World) -> bool:
     return w.kind != "rollenspiel"
 
 
-def lacks(w: db.World) -> str | None:
-    """Was für Bilder in dieser Welt fehlt, als Satz für den Nutzer."""
+def style(w: db.World, fig: dict | None) -> bool:
+    """Wird diese Figur als Foto gemalt (sonst gezeichnet)? Jede Figur kann ihren eigenen Stil haben, sonst gilt der ihrer Welt."""
+    own = shape.style(((fig or {}).get("card") or {}).get("stil"))
+    return own == "foto" if own else real(w)
+
+
+def set_style(wid: str, pid: int, name):
+    """Foto oder Anime, für alle künftigen Bilder dieser Figur."""
+    w, _ = _figure(wid, pid)
+    if shape.style(name) is None:
+        raise ValueError("Diesen Bildstil gibt es nicht.")
+    with w.write() as c:
+        c.execute("UPDATE person SET card = json_set(card, '$.stil', ?) WHERE id = ?", (name, pid))
+    _changed(w, {"who": pid})
+
+
+def lacks(w: db.World, *figs: dict) -> str | None:
+    """Was für Bilder dieser Figuren fehlt, als Satz für den Nutzer. Geht es bei einer, geht es."""
+    why = [_lack(k) for k in dict.fromkeys(style(w, f) for f in figs or (None,))]
+    return None if None in why else why[0]
+
+
+def _lack(photo: bool) -> str | None:
     global _models
     if packages.blocked():
         return packages.blocked()
-    model = not real(w) or packages.installed("foto")
-    if look.missing(real(w)):
+    model = not photo or packages.installed("foto")
+    if look.missing(photo):
         return "Für Bilder im Chat fehlt noch die Bildprüfung (Update-Center → Chat)." if model else "Für Fotos fehlen noch das Fotomodell und die Bildprüfung (Update-Center → Chat)."
-    if real(w):
+    if photo:
         return None if model else "Für Fotos fehlt noch das Fotomodell (Update-Center → Chat)."
     if time.monotonic() - _models[0] > 20:
         from ..models import list_checkpoints
         _models = time.monotonic(), any(m["arch"] == "SDXL" for m in list_checkpoints())
-    return None if _models[1] else "Für Bilder zur Szene fehlt noch ein Bild-Modell (Update-Center)."
+    return None if _models[1] else "Für gezeichnete Bilder fehlt noch ein Bild-Modell (Update-Center)."
 
 
-def _need(w: db.World):
-    if why := lacks(w):
+def _need(w: db.World, *figs: dict):
+    if why := lacks(w, *figs):
         raise ValueError(why)
 
 
@@ -449,14 +470,17 @@ def proof(w: db.World):
     from . import chats
     with w.read() as c:
         rows = c.execute(f"SELECT * FROM media WHERE {_NEW} ORDER BY kind != 'portrait', json_extract(info, '$.an') IS NULL, id DESC").fetchall()
-    if not rows or look.missing(real(w)):
+    if not rows or look.missing(False):
         return
-    fine = lambda img: look.check(img, real(w), None)["ok"]  # noqa: E731
+    fine = lambda img: look.check(img, photo, None)["ok"]  # noqa: E731
     late = None
     try:
         for r in rows:
             db.world(w.id)  # KeyError: inzwischen gelöscht
             info = json.loads(r["info"])
+            with w.read() as c:
+                card = c.execute("SELECT card FROM person WHERE id = ?", (r["person"],)).fetchone()
+            photo = style(w, {"card": json.loads(card[0])} if card else None)
             img, small = (p and _foreign(p) for p in (_path(w, r["file"]), _path(w, info.get("klein"))))
             try:
                 good = img is not None and fine(img)
@@ -538,8 +562,12 @@ def state(c, w: db.World, chat: int) -> dict:
     """Für chats.view: Geht es hier, was ist unterwegs, schickt sie von sich aus Fotos?"""
     mark, o = next(((m, o) for m, o in _orders(c).items() if o.get("chat") == chat), (None, None))
     names = {r["id"]: r["name"].split()[0] for r in c.execute("SELECT id, name FROM person WHERE id = ?", (o.get("who") or 0,))} if o else {}
-    return {"photo": {"lack": lacks(w), "auto": auto(c, chat), "wait": {"id": mark, "kind": o["art"], "msg": o["msg"], "text": _label(w, mark, o, names.get(o.get("who"), ""))} if o else None,
+    return {"photo": {"lack": lacks(w, *_cast(c, chat)), "auto": auto(c, chat), "wait": {"id": mark, "kind": o["art"], "msg": o["msg"], "text": _label(w, mark, o, names.get(o.get("who"), ""))} if o else None,
                       "oops": None if o else _said((w.id, "szene", chat))}}
+
+
+def _cast(c, chat: int) -> list[dict]:
+    return [people.figure(c, i) for i in people.members(c, chat)]
 
 
 def auto(c, chat: int) -> bool:
@@ -622,7 +650,7 @@ def wish(w: db.World, c, x: dict | None) -> dict | None:
         if new:
             x["extra"].append(people.fill(_NO, me["tok"]))
         return x
-    if lacks(w):
+    if lacks(w, x["fig"]):
         return x
     x |= {"foto": "wunsch" if new else "offen", "wunsch": r["text"]}
     # Sich selbst überlassen, verlangt sie jedes Mal etwas dafür. Deshalb schickt sie oft einfach eins, unter Fremden seltener, und lässt ihn nach dem zweiten Nachhaken nicht länger warten.
@@ -640,7 +668,7 @@ def offer(w: db.World, c, x: dict, why: dict, rng) -> dict:
     """Von sich aus (turn.own): zu einer eigenen Nachricht höchstens einmal am Tag ein Foto, wenn der PC frei ist."""
     key, hour = why["key"].split(":")[0], clock.local(x["now"]).hour
     if (x["group"] or not real(w) or x["stage"] == "fremd" or x["rel"].get("conflict") or key in ("nachtrag", "streit", "still", "geburtstag", "nach", "vor") or not 8 <= hour < 22
-            or not auto(c, x["chat"]) or _book(c).get("selbst") == clock.day(x["now"]) or _orders(c) or rng.random() > 0.4 or world.away(c, x["fig"], x["now"]) or lacks(w) or not _idle()):
+            or not auto(c, x["chat"]) or _book(c).get("selbst") == clock.day(x["now"]) or _orders(c) or rng.random() > 0.4 or world.away(c, x["fig"], x["now"]) or lacks(w, x["fig"]) or not _idle()):
         return x
     x["extra"].append(_SELF)
     return x | {"foto": "selbst", "wunsch": ""}
@@ -782,7 +810,9 @@ def draw(k: str, mid: int):
     """„Bild zur Szene“ und „neu malen“."""
     from . import chats
     w, chat, m = _tale(k, mid)
-    _need(w)
+    with w.read() as c:
+        figs = _cast(c, chat)
+    _need(w, *figs)
     if not packages.ready():
         raise ValueError("Das Sprachmodell ist noch nicht installiert (Update-Center → Chat).")
     with w.write() as c:
@@ -878,13 +908,13 @@ def faces(wid: str, pid: int) -> dict:
         work = _label(w, mark, _orders(c)[mark], fig["name"]) if mark else None
         now = _shown(fig["picture"])
         guest = now and _model_of(w, c, fig, False) is None
-    return {"name": fig["name"], "picture": url(wid, now) if now else None, "guest": bool(guest), "faces": [{"id": r["id"], "url": url(wid, r["id"])} for r in rows if r["id"] != now], "work": work, "oops": None if mark else _said((wid, "portrait", pid)), "lack": lacks(w)}
+    return {"name": fig["name"], "picture": url(wid, now) if now else None, "guest": bool(guest), "faces": [{"id": r["id"], "url": url(wid, r["id"])} for r in rows if r["id"] != now], "work": work, "oops": None if mark else _said((wid, "portrait", pid)), "lack": lacks(w, fig), "style": "foto" if style(w, fig) else "anime"}
 
 
 def propose(wid: str, pid: int):
     """Vier Profilbilder aus ihrem festen Aussehen malen."""
     w, fig = _figure(wid, pid)
-    _need(w)
+    _need(w, fig)
     with w.write() as c:
         if any(o["art"] == "portrait" and o["who"] == pid for o in _orders(c).values()):
             return
@@ -977,7 +1007,7 @@ def _best(s, prompt: str, size: tuple, seed: int, halt, people_: int = 1):
 def _paint_photo(w, mark, o, s, halt, fig, ref) -> bool:
     seed, thing = secrets.randbelow(2 ** 31 - 10), o["motiv"] == "sache"
     s.model_like(None if thing else ref)
-    prompt = studio.thing_prompt(o, o["szene"]) if thing else studio.photo_prompt(fig, o, o["szene"], seed)
+    prompt = studio.thing_prompt(o, o["szene"], s.photo) if thing else studio.photo_prompt(fig, o, o["szene"], seed, s.photo)
     best, was = _best(s, prompt, studio.SIZE["sache" if thing else "foto"], seed, halt, 0 if thing else 1), o["was"]
     if best is None:  # zuletzt ein schlichtes Porträt
         if thing:
@@ -1012,11 +1042,11 @@ def _paint_scene(w, mark, o, s, halt, fig, ref) -> bool:
     seed = secrets.randbelow(2 ** 31 - 10)
     s.model_like(ref)
     shine = o["licht"]
-    if s.photo:  # Treffen im Alltag: Tageszeit und Kleidung kommen aus der Welt
+    if real(w):  # Treffen im Alltag: Tageszeit und Kleidung kommen aus der Welt
         with w.read() as c:
             n = clock.now(c)
             shine = {"tag": "daylight", "dämmerung": "dusk", "nacht": "night, warm lamp light"}[studio.light(n)] + ", " + studio.setting(c, fig, people.me(c), n)["kleid"]
-    prompt = studio.tale_prompt(fig, s.photo, o["tun"], o["ort"], shine)
+    prompt = studio.tale_prompt(fig, s.photo, o["tun"], o["ort"], shine, real(w))
     best = _best(s, prompt, studio.SIZE["szene"], seed, halt)
     if best is None:
         return False
@@ -1034,14 +1064,16 @@ def _paint_scene(w, mark, o, s, halt, fig, ref) -> bool:
 def _paint_faces(w, mark, o, s, halt, fig, _ref) -> bool:
     s.model_like(None)
     seed, good, wear = secrets.randbelow(2 ** 31 - 100), [], None
-    if s.photo:
+    if real(w):
         with w.read() as c:
             wear = studio.setting(c, fig, people.me(c), clock.now(c))
+    full = studio.finds_faces() and shape.body(fig["card"].get("bau") or {})  # jedes zweite bis zu den Knien
     for n in range(TRIES):
         _steps[mark] = f"{min(len(good) + 1, FACES)} von {FACES}"
-        img = s.paint(studio.portrait_prompt(fig, s.photo, n, wear), studio.negative(s.photo), studio.SIZE["portrait"], seed + n, halt)
-        if look.check(img, s.photo, 1)["ok"]:
-            good.append(img)
+        prompt = studio.portrait_prompt(fig, s.photo, n, wear, full and n % 2 == 1)
+        img = s.paint(prompt, studio.negative(s.photo), studio.SIZE["portrait"], seed + n, halt)
+        if (r := look.check(img, s.photo, 1))["ok"]:
+            good.append(_refined(s, (r["note"], img, seed + n), prompt, halt)[1] if full and n % 2 else img)
         if len(good) == FACES:
             break
     if not good:
@@ -1115,7 +1147,7 @@ def _job(job: dict, cancelled):
             seen.append(True)
         return bool(seen)
     try:
-        if lacks(w):  # inzwischen gelöscht
+        if packages.blocked():
             raise look.Missing
         o = _texts(w, mark, o, halt)
         if o is None:
@@ -1124,7 +1156,9 @@ def _job(job: dict, cancelled):
             with w.read() as c:
                 fig = people.figure(c, o["who"])
                 ref = _model_of(w, c, fig) if o["art"] != "portrait" else None
-            with _card(real(w), halt) as s:
+            if lacks(w, fig):  # Welche Figur auf das Szenenbild kommt, steht erst jetzt fest
+                raise look.Missing
+            with _card(style(w, fig), halt) as s:
                 done = _PAINT[o["art"]](w, mark, o, s, halt, fig, ref)
             if done:
                 _steps.pop(mark, None)
