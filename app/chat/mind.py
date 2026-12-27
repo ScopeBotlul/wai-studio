@@ -48,6 +48,7 @@ def rules(fig: dict) -> list[str]:
             t = r["text"]
         if t:
             out.append(t)
+    out[-1:-1] = [f"Für deinen Ton hast du dir vorgenommen, ohne es je zu erwähnen: {t}" for t in fig.get("ton", ())]  # vor der Grenze, die bleibt das Letzte
     return out
 
 

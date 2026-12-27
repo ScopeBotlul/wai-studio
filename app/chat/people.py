@@ -14,6 +14,7 @@ from . import clock, db, guard
 
 ASSETS = Path(__file__).parent / "assets"
 STAGES = ["fremd", "bekannt", "vertraut", "eng"]
+TONE = f"person = ? AND kind = 'lage' AND cause = 'ton' AND {db.live('state')}"  # Hinweise zum Ton, die sich der Nutzer gewünscht hat (reflect.py)
 PRONOUNS = {"er": ("er", "ihn", "ihm", "sein"), "sie": ("sie", "sie", "ihr", "ihr")}
 
 
@@ -62,7 +63,8 @@ def figure(c, pid: int) -> dict:
     card["kurz"] = fill(card.get("kurz", ""), (me(c) or {}).get("tok", {}))  # Steht in Listen und Kopfzeilen: „Toms Nachbarin“. Eine gelöschte Figur hat keine mehr
     n = clock.now(c)
     return {"id": r["id"], "kind": r["kind"], "name": r["name"], "born": r["born"], "picture": r["picture"], "card": card, "archived": bool(r["archived"]),
-            "tok": figure_tokens(r["born"], n), "traits": {t["key"]: t["value"] for t in c.execute("SELECT key, value FROM trait WHERE person = ?", (pid,))}}
+            "tok": figure_tokens(r["born"], n), "traits": {t["key"]: t["value"] for t in c.execute("SELECT key, value FROM trait WHERE person = ?", (pid,))},
+            "ton": [t["text"] for t in c.execute(f"SELECT text FROM state WHERE {TONE} ORDER BY id LIMIT 5", (pid,))]}
 
 
 def figure_tokens(born: str | None, n: float) -> dict:
