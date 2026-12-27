@@ -552,7 +552,7 @@ def after(srv, w: db.World, x: dict, msgs: list[str], cancelled=lambda: False):
     if how not in ("wunsch", "offen", "selbst") or not msgs:
         return
     told = how == "selbst" and re.search(rf"\b{_PIC}\b", " ".join(msgs), re.I)  # von sich aus: Ohne ein Wort davon vermisst es niemand
-    said = bool(told)
+    said, plain = bool(told), False
     for seed in (1, 2):
         try:
             if cancelled():
@@ -567,13 +567,18 @@ def after(srv, w: db.World, x: dict, msgs: list[str], cancelled=lambda: False):
         if how != "selbst" and not _comes(x, d, msgs):
             return
         said, was = said or how != "selbst", re.sub(r"\s+", " ", d["beschreibung"]).strip(" .\"„“")[:130]
-        if d.get("echte_person") is not False or not _looks(srv, w, x["fig"]) or not _proper(srv, x["wunsch"], d["szene"], was):
+        if d.get("echte_person") is not False or not _looks(srv, w, x["fig"]):
+            continue
+        plain = True
+        if not _proper(srv, x["wunsch"], d["szene"], was):
             continue
         scene = studio.scene_words(d["szene"])
         if d.get("motiv") == "sache" and not scene:
             continue
         got = {"motiv": "sache" if d.get("motiv") == "sache" else "person", "szene": scene, "was": was}
         break
+    if got is None and plain and said and _proper(srv, x["wunsch"]):  # Nur ihr eigener Einfall taugte nicht, die Bitte war in Ordnung: dann ein schlichtes Bild von ihr
+        got = {"motiv": "person", "szene": "", "was": PLAIN}
     if got is None:
         if said:
             gone(w, x["chat"], x["who"])

@@ -184,7 +184,7 @@ def _who(fig: dict, photo: bool) -> str:
 def photo_prompt(fig: dict, s: dict, scene: str, seed: int) -> str:
     kind = random.Random(seed).choice(("selfie, looking at the camera", "selfie, looking at the camera", "candid photo"))
     if "night" in s["licht"]:
-        kind += " at night, lit by street lights" if "street lights" in s["licht"] else " at night in a dim room lit by one warm lamp"
+        kind += " at night, lit by street lights" if "street lights" in s["licht"] else " at night, dim warm room light"
     who = ", ".join(p for p in person(fig, True).split(", ") if not re.search(r"\beyes?\b", p))  # Die Augenfarbe steckt im Profilbild; im Auftrag färbt sie die Kleidung mit
     return ", ".join(p for p in (kind, who, scene, DRESSED, s["kleid"], s["ort"], s["licht"], STYLE["foto"]) if p)
 
