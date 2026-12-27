@@ -92,6 +92,8 @@ def worn(msgs: list[str], recent: list[str], his: list[str]) -> list[str]:
     return [w for w in topics("\n".join(msgs)) if len(w) >= 6 and not near(w, _TOO_PLAIN) and not near(w, now) and sum(near(w, o) for o in old) >= 2]
 
 
+TELL = re.compile(r"\berzähl\w*\b.{0,25}\b(?:von dir|über dich|von euch)\b|\bstell dich (?:mal |doch |bitte |kurz )*vor\b", re.I)
+_BACK = re.compile(r"^\W*(?:(?:und|ja|ok|hm|na|puh|okay|äh)\W+)*was (?:genau )?(?:(?:willst|möchtest|magst) du|soll ich|interessiert dich)(?: (?:denn|genau|so|alles|da|dir|über mich|von mir|konkret))*(?: (?:wissen|hören|erzählen|sagen))?\W*$", re.I)
 _SORRY = re.compile(r"\b(?:tut mir|bedau[e]?re)\b.{0,20}\bleid\b|\bmein beileid\b", re.I)
 
 
@@ -151,7 +153,7 @@ def never_told(last: str, told: str) -> str | None:
 
 
 # Nur unschön, nicht falsch: Bleibt sonst nichts übrig, ist so eine Antwort besser als keine
-STYLE = {"wiederholt die Nachricht des Nutzers", "wiederholt sich selbst", "aus den Beispielen abgeschrieben", "Wendung schon benutzt", "reitet auf einem Thema herum", "sagt ungefragt, was sie gerade tut", "Schablone", "Schablone schon benutzt", "falsche Uhrzeit nachgefragt"}
+STYLE = {"wiederholt die Nachricht des Nutzers", "wiederholt sich selbst", "aus den Beispielen abgeschrieben", "Wendung schon benutzt", "reitet auf einem Thema herum", "sagt ungefragt, was sie gerade tut", "Schablone", "Schablone schon benutzt", "falsche Uhrzeit nachgefragt", "fragt zurück, statt zu erzählen"}
 
 
 _ASKING = re.compile(r"^\W*(?:(?:und|ja|na|hey|ok|oder|sag mal|mara|lena|nora)\W+)*(?:was|wie|wo|wer|wann|warum|wieso|woher|wohin|womit|welche\w*|hast|bist|kommst|gehst|willst|magst|kannst|machst|darf|soll|sollen wir|wollen wir|können wir|treffen wir)\b", re.I | re.M)
@@ -238,6 +240,8 @@ def hard(msgs: list[str], *, last: str, context: str, state: str, recent: list[s
         return "reitet auf einem Thema herum"
     if last and not _WHERE.search(last) and any(_unasked(m, last, doing) for m in msgs):
         return "sagt ungefragt, was sie gerade tut"
+    if TELL.search(last) and _BACK.match(msgs[0]):
+        return "fragt zurück, statt zu erzählen"
     if _BROKEN.search(t):
         return "Zeichenmüll oder kaputte Wendung"
     if _NEVER.search(t):

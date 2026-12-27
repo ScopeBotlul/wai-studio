@@ -423,6 +423,8 @@ def tail(x: dict, hint: str) -> str:
             t += " " + x["knows"][slot].rstrip(".") + "."
         elif slot in check.unknown(query, x["knows"], x["said"]):
             t += " " + people.fill(check.unknown_text(slot), me["tok"])
+    if check.TELL.search(query):
+        t += f" {me['name']} will etwas über dich hören: Such dir selbst etwas Bestimmtes aus deinem Leben aus, statt zurückzufragen, was genau."
     if x["own"]:
         t += f" Du schreibst {'jetzt von dir aus in die Gruppe' if x['group'] else me['name'] + ' jetzt von dir aus'}. Anlass: {x['own']} Fang direkt damit an, ohne Begrüßungsfloskel, und erklär nicht, warum du schreibst."
     if x["cue"]:
