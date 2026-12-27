@@ -1,0 +1,505 @@
+"""Datenbank des Chats: je Welt eine SQLite-Datei. Nur dieses Modul öffnet Verbindungen.
+
+Lesen:      with world.read() as c: …
+Schreiben:  with world.write() as c: …   (eine Transaktion, ganz oder gar nicht)
+Allein:     with world.exclusive(): …    (wartet, bis alle Verbindungen zu sind: Wiederherstellen, Löschen)
+
+Zeiten sind Sekunden seit 1970 (UTC). *_at mit w_ davor ist Weltzeit (clock.py), ohne ist echte Zeit."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+from ..config import ROOT
+
+DIR = ROOT / "data" / "chat"
+KEEP = 7            # so viele tägliche Sicherungen bleiben
+VERSION = 1
+
+SCHEMA = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE person (
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('ich', 'figur', 'neben')), name TEXT NOT NULL,
+  born TEXT, card TEXT NOT NULL DEFAULT '{}', origin TEXT NOT NULL DEFAULT '{}', picture TEXT, archived INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL);
+CREATE TABLE trait (
+  person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE, key TEXT NOT NULL, value INTEGER NOT NULL CHECK (value BETWEEN 0 AND 100),
+  lo INTEGER, hi INTEGER, locked INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (person, key)) WITHOUT ROWID;
+CREATE TABLE relation (
+  a INTEGER NOT NULL REFERENCES person ON DELETE CASCADE, b INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,
+  stage TEXT NOT NULL DEFAULT 'fremd' CHECK (stage IN ('fremd', 'bekannt', 'vertraut', 'eng')), trust INTEGER NOT NULL DEFAULT 30,
+  romance INTEGER NOT NULL DEFAULT 0, label TEXT NOT NULL DEFAULT '', conflict TEXT, w_since INTEGER, w_changed INTEGER, PRIMARY KEY (a, b)) WITHOUT ROWID;
+CREATE TABLE relation_log (
+  id INTEGER PRIMARY KEY, a INTEGER NOT NULL REFERENCES person ON DELETE CASCADE, b INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,
+  w_at INTEGER NOT NULL, what TEXT NOT NULL, cause TEXT NOT NULL DEFAULT '');
+CREATE TABLE knowledge (
+  id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES person ON DELETE CASCADE, about INTEGER REFERENCES person ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('fakt', 'glaube', 'eigen', 'geheimnis', 'faden')), slot TEXT NOT NULL DEFAULT '', text TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'bestätigt', via TEXT NOT NULL DEFAULT 'selbst', quote TEXT NOT NULL DEFAULT '', hidden INTEGER NOT NULL DEFAULT 0,
+  revealed INTEGER NOT NULL DEFAULT 0, w_at INTEGER NOT NULL, w_used INTEGER, w_until INTEGER);
+CREATE INDEX knowledge_owner ON knowledge (owner, about, kind);
+CREATE TABLE state (
+  id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('gefühl', 'körper', 'lage')),
+  text TEXT NOT NULL, strength INTEGER NOT NULL DEFAULT 2 CHECK (strength BETWEEN 1 AND 3), cause TEXT NOT NULL DEFAULT '', w_at INTEGER NOT NULL, w_until INTEGER);
+CREATE INDEX state_person ON state (person, w_until);
+CREATE TABLE plan (
+  id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE, chat INTEGER REFERENCES chat ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('alltag', 'treffen', 'vorhaben')), title TEXT NOT NULL, place TEXT NOT NULL DEFAULT '',
+  w_start INTEGER NOT NULL, w_end INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'angenommen'
+    CHECK (status IN ('vorgeschlagen', 'angenommen', 'abgelehnt', 'fällig', 'erledigt')), day TEXT);
+CREATE INDEX plan_time ON plan (person, w_start);
+CREATE TABLE event (
+  id INTEGER PRIMARY KEY, w_at INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'alltag', text TEXT NOT NULL, place TEXT NOT NULL DEFAULT '');
+CREATE TABLE perception (
+  event INTEGER NOT NULL REFERENCES event ON DELETE CASCADE, person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,
+  source TEXT NOT NULL CHECK (source IN ('selbst', 'gelesen', 'erzählt', 'foto')), via INTEGER REFERENCES person ON DELETE SET NULL,
+  text TEXT NOT NULL, told INTEGER NOT NULL DEFAULT 0, w_at INTEGER NOT NULL, PRIMARY KEY (event, person)) WITHOUT ROWID;
+CREATE TABLE chat (
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('einzel', 'gruppe')), title TEXT NOT NULL DEFAULT '', rev INTEGER NOT NULL DEFAULT 0,
+  settings TEXT NOT NULL DEFAULT '{}', contact TEXT NOT NULL DEFAULT 'offen' CHECK (contact IN ('offen', 'pause')), pc_only INTEGER NOT NULL DEFAULT 0,
+  muted INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, digested INTEGER NOT NULL DEFAULT 0, turn TEXT, created INTEGER NOT NULL);
+CREATE TABLE chat_member (
+  chat INTEGER NOT NULL REFERENCES chat ON DELETE CASCADE, person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,
+  seen INTEGER NOT NULL DEFAULT 0, joined INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat, person)) WITHOUT ROWID;
+CREATE TABLE message (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, chat INTEGER NOT NULL REFERENCES chat ON DELETE CASCADE,
+  sender INTEGER REFERENCES person, kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'bild', 'video', 'gelesen', 'zeit', 'hinweis', 'szene')),
+  text TEXT NOT NULL DEFAULT '', reply_to INTEGER REFERENCES message ON DELETE SET NULL, media INTEGER REFERENCES media ON DELETE SET NULL,
+  turn TEXT, extra TEXT NOT NULL DEFAULT '{}', uuid TEXT UNIQUE, w_at INTEGER NOT NULL, at REAL NOT NULL, visible REAL NOT NULL, pushed INTEGER NOT NULL DEFAULT 0,
+  deleted REAL);
+CREATE INDEX message_chat ON message (chat, id);
+CREATE INDEX message_visible ON message (visible) WHERE pushed = 0;
+CREATE TABLE variant (
+  message INTEGER NOT NULL REFERENCES message ON DELETE CASCADE, n INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (message, n)) WITHOUT ROWID;
+CREATE TABLE summary (
+  id INTEGER PRIMARY KEY, chat INTEGER NOT NULL REFERENCES chat ON DELETE CASCADE, person INTEGER REFERENCES person ON DELETE CASCADE,
+  first INTEGER NOT NULL, last INTEGER NOT NULL, text TEXT NOT NULL, stale INTEGER NOT NULL DEFAULT 0,
+  replaced INTEGER REFERENCES summary ON DELETE SET NULL, w_at INTEGER NOT NULL);
+CREATE INDEX summary_chat ON summary (chat, last);
+CREATE TABLE impulse (
+  id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE, chat INTEGER NOT NULL REFERENCES chat ON DELETE CASCADE,
+  reason TEXT NOT NULL, w_from INTEGER NOT NULL, w_to INTEGER NOT NULL, rev INTEGER, prepared TEXT, series INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'offen' CHECK (state IN ('offen', 'eingereiht', 'erledigt', 'verfallen')), w_done INTEGER);
+CREATE INDEX impulse_open ON impulse (state, w_from);
+CREATE TABLE media (
+  id INTEGER PRIMARY KEY, file TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'bild', person INTEGER REFERENCES person ON DELETE SET NULL, about TEXT NOT NULL DEFAULT '',
+  info TEXT NOT NULL DEFAULT '{}', w_at INTEGER NOT NULL, at REAL NOT NULL);
+CREATE TABLE source (
+  tbl TEXT NOT NULL, row INTEGER NOT NULL, message INTEGER NOT NULL REFERENCES message ON DELETE CASCADE, PRIMARY KEY (tbl, row, message)) WITHOUT ROWID;
+CREATE INDEX source_message ON source (message);
+CREATE TABLE log (id INTEGER PRIMARY KEY, at REAL NOT NULL, w_at INTEGER NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
+CREATE VIRTUAL TABLE message_fts USING fts5(text, content='message', content_rowid='id', tokenize='trigram');
+CREATE TRIGGER message_ai AFTER INSERT ON message BEGIN INSERT INTO message_fts(rowid, text) VALUES (new.id, new.text); END;
+CREATE TRIGGER message_ad AFTER DELETE ON message BEGIN INSERT INTO message_fts(message_fts, rowid, text) VALUES ('delete', old.id, old.text); END;
+CREATE TRIGGER message_au AFTER UPDATE OF text ON message BEGIN
+  INSERT INTO message_fts(message_fts, rowid, text) VALUES ('delete', old.id, old.text);
+  INSERT INTO message_fts(rowid, text) VALUES (new.id, new.text); END;
+"""
+DERIVED = ("knowledge", "state", "plan", "relation_log", "summary")  # aus Nachrichten entstanden, Herkunft in „source“
+MIGRATIONS: dict = {}  # Version -> Funktion(Verbindung), hebt von Version-1 auf Version
+
+
+# ------------------------------------------------------------------ Zugang
+class _Gate:
+    """Viele Leser und Schreiber gleichzeitig, aber „allein“ erst, wenn alle fertig sind."""
+
+    def __init__(self):
+        self._c = threading.Condition()
+        self._users: dict[int, int] = {}
+        self._owner: int | None = None
+
+    @contextmanager
+    def shared(self):
+        me = threading.get_ident()
+        with self._c:
+            if self._owner != me and me not in self._users:  # wer schon drin ist, darf weiter (sonst Stillstand)
+                if not self._c.wait_for(lambda: self._owner is None, 60):
+                    raise RuntimeError("Die Chat-Daten sind gerade gesperrt.")
+            self._users[me] = self._users.get(me, 0) + 1
+        try:
+            yield
+        finally:
+            with self._c:
+                self._users[me] -= 1
+                if not self._users[me]:
+                    del self._users[me]
+                self._c.notify_all()
+
+    @contextmanager
+    def alone(self, timeout: float):
+        me = threading.get_ident()
+        with self._c:
+            if not self._c.wait_for(lambda: self._owner is None, timeout):
+                raise RuntimeError("Die Chat-Daten sind gerade gesperrt.")
+            self._owner = me
+            if not self._c.wait_for(lambda: not [u for u in self._users if u != me], timeout):
+                self._owner = None
+                self._c.notify_all()
+                raise RuntimeError("Der Chat ist gerade beschäftigt. Bitte gleich noch einmal versuchen.")
+        try:
+            yield
+        finally:
+            with self._c:
+                self._owner = None
+                self._c.notify_all()
+
+
+class Row(sqlite3.Row):
+    def get(self, key, default=None):
+        return self[key] if key in self.keys() else default
+
+
+class World:
+    def __init__(self, wid: str, folder: Path):
+        self.id, self.dir = wid, folder
+        self.file, self.media = folder / "world.db", folder / "media"
+        self._gate, self._wlock, self._mine = _Gate(), threading.RLock(), threading.local()
+
+    def _connect(self) -> sqlite3.Connection:
+        c = sqlite3.connect(self.file, timeout=10, isolation_level=None)
+        c.row_factory = Row
+        # gelten je Verbindung und sind bei jeder neuen aus: hier setzen, sonst nirgends
+        for p in ("foreign_keys=ON", "secure_delete=ON", "synchronous=FULL", "temp_store=MEMORY", "trusted_schema=OFF"):
+            c.execute("PRAGMA " + p)
+        return c
+
+    @contextmanager
+    def read(self):
+        """Ein Stand für alle Abfragen darin. Innerhalb von write() dieselbe Verbindung."""
+        w = getattr(self._mine, "c", None)
+        if w is not None:
+            yield w
+            return
+        with self._gate.shared():
+            c = self._connect()
+            try:
+                c.execute("BEGIN")
+                yield c
+            finally:
+                c.close()
+
+    @contextmanager
+    def write(self):
+        w = getattr(self._mine, "c", None)
+        if w is not None:  # verschachtelt: gehört zur äußeren Transaktion
+            yield w
+            return
+        with self._gate.shared(), self._wlock:
+            c = self._connect()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                self._mine.c = c
+                try:
+                    yield c
+                    c.execute("COMMIT")
+                except BaseException:
+                    if c.in_transaction:
+                        c.execute("ROLLBACK")
+                    raise
+            finally:
+                self._mine.c = None
+                c.close()
+
+    @contextmanager
+    def exclusive(self, timeout: float = 15):
+        with self._gate.alone(timeout):
+            yield
+
+    # -------------------------------------------- Kleinigkeiten
+    def get(self, key: str, default=None):
+        with self.read() as c:
+            return meta(c, key, default)
+
+    def set(self, key: str, value):
+        with self.write() as c:
+            set_meta(c, key, value)
+
+    # -------------------------------------------- Sicherung
+    @property
+    def backups(self) -> Path:
+        return DIR / "backup" / self.id
+
+    def list_backups(self) -> list[Path]:
+        return sorted(self.backups.glob("*.db"), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+
+    def backup(self, reason: str = "täglich") -> Path:
+        self.backups.mkdir(parents=True, exist_ok=True)
+        name = datetime.now().strftime("%Y-%m-%d_%H%M%S_") + re.sub(r"\W+", "-", reason)
+        target, n = self.backups / f"{name}.db", 1
+        while target.exists():
+            target, n = self.backups / f"{name}-{n}.db", n + 1
+        with self._gate.shared():
+            src, tmp = self._connect(), target.with_suffix(".tmp")
+            dst = sqlite3.connect(tmp)
+            try:
+                src.backup(dst)
+                dst.execute("PRAGMA journal_mode=DELETE")
+            finally:
+                dst.close()
+                src.close()
+        os.replace(tmp, target)
+        for old in self.list_backups()[KEEP:]:
+            old.unlink(missing_ok=True)
+        return target
+
+    def restore(self, file: Path):
+        """Stand einer Sicherung zurückholen. Der jetzige Stand wird vorher selbst gesichert."""
+        if file.resolve().parent != self.backups.resolve() or not file.is_file():
+            raise ValueError("Diese Sicherung gibt es nicht.")
+        if not _healthy(file):
+            raise ValueError("Diese Sicherung ist beschädigt.")
+        keep = file.with_suffix(".holen")
+        shutil.copyfile(file, keep)  # sonst könnte das Aufräumen gleich genau diese Sicherung treffen
+        try:
+            with self.exclusive():
+                self.backup("vor dem Zurückholen")
+                src, dst = sqlite3.connect(keep), self._connect()
+                try:
+                    src.backup(dst)
+                    dst.execute("PRAGMA journal_mode=WAL")
+                finally:
+                    dst.close()
+                    src.close()
+            self._migrate()
+        finally:
+            keep.unlink(missing_ok=True)
+
+    # -------------------------------------------- öffnen
+    def prepare(self, title: str = "", kind: str = "alltag"):
+        """Beim ersten Zugriff: anlegen, prüfen, notfalls aus der Sicherung holen, auf den neuesten Aufbau bringen."""
+        self.media.mkdir(parents=True, exist_ok=True)
+        if self.file.is_file() and not _healthy(self.file):
+            self._rescue()
+        c = self._connect()
+        try:
+            c.execute("PRAGMA journal_mode=WAL")
+            if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone():
+                c.execute("BEGIN IMMEDIATE")
+                for stmt in _statements(SCHEMA):
+                    c.execute(stmt)
+                now = time.time()
+                for k, v in {"title": title, "kind": kind, "seed": int.from_bytes(os.urandom(6), "big"), "created": now}.items():
+                    set_meta(c, k, v)
+                c.execute(f"PRAGMA user_version = {VERSION}")
+                c.execute("COMMIT")
+        finally:
+            c.close()
+        self._migrate()
+
+    def _migrate(self):
+        c = self._connect()
+        try:
+            have = c.execute("PRAGMA user_version").fetchone()[0]
+            if have > VERSION:
+                raise RuntimeError("Diese Chat-Daten stammen aus einer neueren Version von WAI Studio. Bitte zuerst das Programm aktualisieren.")
+            if have == VERSION:
+                return
+            self.backup(f"vor-Version-{VERSION}")
+            for v in range(have + 1, VERSION + 1):
+                c.execute("BEGIN IMMEDIATE")
+                try:
+                    MIGRATIONS[v](c)
+                    c.execute(f"PRAGMA user_version = {v}")
+                    c.execute("COMMIT")
+                except BaseException:
+                    c.execute("ROLLBACK")
+                    raise
+        finally:
+            c.close()
+
+    def _rescue(self):
+        """Datei beschädigt: beiseitelegen und die neueste heile Sicherung nehmen."""
+        stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        bad = self.dir / f"defekt_{stamp}"
+        bad.mkdir()
+        for p in self.dir.glob("world.db*"):
+            os.replace(p, bad / p.name)
+        good = next((b for b in self.list_backups() if _healthy(b)), None)
+        text = "Die Chat-Datei war beschädigt. "
+        if good:
+            shutil.copyfile(good, self.file)
+            text += f"Wiederhergestellt ist der Stand vom {datetime.fromtimestamp(good.stat().st_mtime):%d.%m.%Y, %H:%M}."
+        else:
+            text += "Eine Sicherung gab es nicht, deshalb beginnt der Chat neu."
+        (self.dir / "hinweis.txt").write_text(text + f" Die alte Datei liegt in {bad}.", encoding="utf-8")
+
+    # -------------------------------------------- endgültig löschen
+    def purge(self, before: float | None = None) -> int:
+        """Ausgeblendete Nachrichten endgültig entfernen, samt allem, was nur aus ihnen entstanden ist. Danach steht ihr
+        Text auch nicht mehr in freien Seiten, im Suchindex, im Journal oder in älteren Sicherungen."""
+        gone: list[str] = []
+        with self.write() as c:
+            ids = [r[0] for r in c.execute("SELECT id FROM message WHERE deleted IS NOT NULL AND deleted <= ?", (before or time.time(),))]
+            if not ids:
+                return self._finish_purge()
+            c.execute("CREATE TEMP TABLE weg (id INTEGER PRIMARY KEY)")
+            c.executemany("INSERT INTO weg VALUES (?)", [(i,) for i in ids])
+            rows = c.execute("SELECT tbl, row FROM source GROUP BY tbl, row HAVING SUM(message NOT IN (SELECT id FROM weg)) = 0").fetchall()
+            for tbl, row in rows:
+                if tbl in DERIVED:
+                    c.execute(f"DELETE FROM {tbl} WHERE id = ?", (row,))
+            # Zusammenfassungen über gelöschte Stellen neu schreiben lassen
+            c.execute("UPDATE summary SET stale = 1 WHERE EXISTS (SELECT 1 FROM weg WHERE weg.id BETWEEN first AND last)")
+            gone = [r[0] for r in c.execute("SELECT file FROM media WHERE id IN (SELECT media FROM message WHERE id IN (SELECT id FROM weg)) "
+                                            "AND id NOT IN (SELECT media FROM message WHERE media IS NOT NULL AND id NOT IN (SELECT id FROM weg))")]
+            c.execute("DELETE FROM media WHERE id IN (SELECT media FROM message WHERE id IN (SELECT id FROM weg)) "
+                      "AND id NOT IN (SELECT media FROM message WHERE media IS NOT NULL AND id NOT IN (SELECT id FROM weg))")
+            c.execute("DELETE FROM message WHERE id IN (SELECT id FROM weg)")
+            c.execute("DROP TABLE weg")
+            set_meta(c, "purge", {"since": time.time(), "files": gone})  # nach einem Absturz geht es hier weiter
+        self._finish_purge()
+        return len(ids)
+
+    def _finish_purge(self) -> int:
+        todo = self.get("purge")
+        if not todo:
+            return 0
+        for f in todo["files"]:
+            p = (self.media / f).resolve()
+            if self.media.resolve() in p.parents:
+                p.unlink(missing_ok=True)
+        with self.exclusive():
+            c = self._connect()
+            try:
+                c.execute("INSERT INTO message_fts(message_fts) VALUES ('rebuild')")
+                c.execute("VACUUM")
+                c.execute("DELETE FROM meta WHERE key = 'purge'")
+                if c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                    raise RuntimeError("Das Löschen ist noch nicht ganz fertig und wird gleich wiederholt.")
+            finally:
+                c.close()
+            for b in self.list_backups():  # ältere Sicherungen enthalten den Text noch
+                b.unlink(missing_ok=True)
+        self.backup("nach dem Löschen")
+        return 0
+
+
+def _statements(sql: str):
+    """Trigger enthalten selbst Strichpunkte, deshalb nicht einfach daran trennen."""
+    buf = ""
+    for line in sql.strip().splitlines():
+        buf += line + "\n"
+        if sqlite3.complete_statement(buf):
+            yield buf
+            buf = ""
+
+
+def _healthy(file: Path) -> bool:
+    try:
+        c = sqlite3.connect(f"file:{file.as_posix()}?mode=rw", uri=True, timeout=10)
+        try:
+            return c.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
+        finally:
+            c.close()
+    except sqlite3.DatabaseError:
+        return False
+
+
+def meta(c, key: str, default=None):
+    r = c.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return default if r is None else json.loads(r[0])
+
+
+def set_meta(c, key: str, value):
+    c.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+              (key, json.dumps(value, ensure_ascii=False)))
+
+
+def insert(c, table: str, **v) -> int:
+    v = {k: json.dumps(x, ensure_ascii=False) if isinstance(x, (dict, list)) else x for k, x in v.items()}
+    return c.execute(f"INSERT INTO {table} ({', '.join(v)}) VALUES ({', '.join('?' * len(v))})", tuple(v.values())).lastrowid
+
+
+def derived(c, table: str, messages: list[int], **v) -> int:
+    """Eintrag, der aus diesen Nachrichten entstanden ist (verschwindet mit ihnen)."""
+    row = insert(c, table, **v)
+    c.executemany("INSERT OR IGNORE INTO source VALUES (?, ?, ?)", [(table, row, m) for m in messages])
+    return row
+
+
+# ------------------------------------------------------------------ Welten
+_worlds: dict[str, World] = {}
+_lock = threading.RLock()
+
+
+def _index() -> dict:
+    try:
+        return json.loads((DIR / "welten.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_index(d: dict):
+    DIR.mkdir(parents=True, exist_ok=True)
+    tmp = DIR / "welten.json.tmp"
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, DIR / "welten.json")
+
+
+def world(wid: str) -> World:
+    """Welt nach Kennung (öffnet und prüft sie beim ersten Mal)."""
+    with _lock:
+        if wid in _worlds:
+            return _worlds[wid]
+        info = _index().get(wid)
+        if info is None:
+            raise KeyError(wid)
+        w = World(wid, DIR / "worlds" / wid)
+        w.prepare(info.get("title", ""), info.get("kind", "alltag"))
+        _worlds[wid] = w
+        return w
+
+
+def worlds(kind: str | None = None, archived: bool = False) -> list[tuple[str, dict]]:
+    return [(k, v) for k, v in _index().items() if (kind is None or v["kind"] == kind) and bool(v.get("archived")) == archived]
+
+
+def create(kind: str, title: str) -> World:
+    if kind not in ("alltag", "rollenspiel", "test"):
+        raise ValueError("Unbekannte Art von Welt")
+    with _lock:
+        d = _index()
+        wid = datetime.now().strftime("w%y%m%d%H%M%S") + os.urandom(2).hex()
+        d[wid] = {"kind": kind, "title": title, "created": time.time()}
+        _save_index(d)
+        return world(wid)
+
+
+def main(kind: str) -> World:
+    """Die eine Welt für alle Alltags-Figuren bzw. für das Rollenspiel (wird bei Bedarf angelegt)."""
+    with _lock:
+        have = worlds(kind)
+        return world(have[0][0]) if have else create(kind, {"alltag": "Alltag", "rollenspiel": "Rollenspiel"}[kind])
+
+
+def archive(wid: str, on: bool = True):
+    """„Von vorn beginnen“: Die alte Welt bleibt erhalten, ist aber nicht mehr aktiv."""
+    with _lock:
+        d = _index()
+        if on is False and any(v["kind"] == d[wid]["kind"] and not v.get("archived") for k, v in d.items() if k != wid):
+            raise ValueError("Erst die jetzige Welt ablegen, dann diese zurückholen.")
+        d[wid]["archived"] = on
+        _save_index(d)
+
+
+def delete(wid: str):
+    """Welt endgültig löschen, samt Bildern und Sicherungen."""
+    with _lock:
+        d = _index()
+        if wid not in d:
+            raise KeyError(wid)
+        w = _worlds.get(wid) or World(wid, DIR / "worlds" / wid)
+        with w.exclusive():
+            shutil.rmtree(w.dir)
+            shutil.rmtree(w.backups, ignore_errors=True)
+            _worlds.pop(wid, None)
+            d.pop(wid)
+            _save_index(d)

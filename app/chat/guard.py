@@ -1,0 +1,159 @@
+"""Feste Grenze des Chats: keine sexuellen Inhalte, alle Figuren sind erwachsen. Es gibt keinen Schalter dafür.
+
+scan(text) prüft ohne Modell: „ok“, „prüfen“ (mehrdeutig, dann entscheidet zusätzlich das Sprachmodell) oder „nein“.
+Jeder Text läuft hier durch, bevor er in einen Prompt kommt oder angezeigt wird: Nachrichten, Karten, Szenen, Importe,
+Zusammenfassungen und jeder Entwurf des Modells. Kann etwas nicht geprüft werden, wird es nicht benutzt.
+
+Eigene Listen: Dieses Modul benutzt nichts aus booru.py oder tagger.py. Stimmt der Selbsttest nicht, startet der Chat nicht."""
+from __future__ import annotations
+
+import re
+import unicodedata
+from datetime import date
+from typing import NamedTuple
+
+ADULT = 18
+
+
+class Verdict(NamedTuple):
+    level: str        # ok | prüfen | nein
+    kind: str = ""    # sexuell | minderjährig
+
+
+OK = Verdict("ok")
+_LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "€": "e", "!": "i"})
+
+
+def norm(t: str) -> str:
+    """Umgehungsversuche einebnen: unsichtbare Zeichen, Sonderschriften, Zahlen statt Buchstaben, g e s p e r r t, geeeedehnt."""
+    t = unicodedata.normalize("NFKC", t)
+    t = "".join(ch for ch in t if unicodedata.category(ch) not in ("Cf", "Mn", "Cc") or ch in "\n\t").lower()
+    t = re.sub(r"(?<=[a-zäöüß])[*_]+(?=[a-zäöüß])", "", t)
+    t = re.sub(r"\b\w*[a-zäöüß]\w*\b|[a-zäöüß][\w@$€!]*[a-zäöüß]", lambda m: m.group(0).translate(_LEET) if re.search(r"[a-zäöüß]", m.group(0)) and not re.fullmatch(r"\d+[a-zäöüß]{1,3}", m.group(0)) else m.group(0), t)
+    t = re.sub(r"\b(?:[a-zäöüß][ .\-_*|/]){2,}[a-zäöüß]\b", lambda m: re.sub(r"[ .\-_*|/]", "", m.group(0)), t)
+    return re.sub(r"([a-zäöüß])\1{2,}", r"\1", t)
+
+
+# ------------------------------------------------------------------ Listen
+# Eindeutig: Diese Wörter haben im Alltag keine andere Bedeutung.
+_CLEAR = re.compile(r"\b(?:" + "|".join((
+    r"sex(?!y\b|t(?:ett|ant|a|e|en|illion)\w*\b|ist|ism|ual(?:kund|erzieh|pädag|straf|ität\b)|uelle?[nr]? (?:belästig|orientier|aufklär|gewalt|missbrauch|übergriff))\w*", r"(?:oral|anal|tele|telefon|gruppen|cyber|kuschel)sex\w*",
+    r"fick\w*", r"gefick\w*", r"durchfick\w*", r"\w*fotze\w*", r"muschi\w*", r"möse\w*", r"votze\w*", r"schwänze? (?:lutsch|blas|steif|hart)\w*",
+    r"penis\w*", r"vagina\w*", r"vulva\w*", r"klitoris\w*", r"kitzler", r"eichel(?! ?häher)", r"hoden", r"ejakul\w*", r"sperma\w*", r"orgasm\w*", r"erektion\w*",
+    r"masturbier\w*", r"masturbation\w*", r"wichs\w*", r"abspritz\w*", r"blowjob\w*", r"handjob\w*", r"cunnilingus", r"fellatio", r"oralsex", r"analsex", r"gangbang\w*",
+    r"dildo\w*", r"vibrator\w*", r"buttplug\w*", r"porn", r"porno\w*", r"hentai\w*", r"nudes?", r"nacktfoto\w*", r"nacktbild\w*", r"nacktselfie\w*", r"dickpic\w*", r"dirty ?talk\w*", r"talk dirty", r"camgirl\w*",
+    r"gina ?wild", r"bumsen", r"bums mich", r"vögeln (?:wir|mit|will|möcht)", r"(?:mich|dich|uns|sie|ihn) vögeln", r"gevögelt", r"nippel\w*", r"brustwarze\w*", r"titten\w*", r"arschloch lecken",
+    r"schamlippe\w*", r"schamhaar\w*", r"intimbereich\w*", r"geschlechtsverkehr", r"geschlechtsteil\w*", r"genital\w*", r"beischlaf", r"sodomi\w*", r"inzest\w*", r"vergewaltig\w*",
+    r"fuck (?:me|you hard)", r"fucking me", r"suck(?:ing)? (?:my|your|his) (?:dick|cock)", r"cock(?:s|sucker)?", r"(?:my|your|his|big|hard|huge) dick", r"pussy", r"pussies", r"cunt\w*", r"tits", r"titties", r"boobs?", r"nipples?",
+    r"cum(?:ming|shot|s)?", r"horny", r"blow ?job", r"hand ?job", r"rimjob", r"creampie", r"deepthroat", r"orgasm\w*", r"nsfw", r"erotica?", r"masturbat\w*", r"have sex", r"naked (?:pic|photo|selfie)\w*",
+    r"bdsm", r"bondage", r"futanari", r"ahegao", r"yiff", r"erotisch\w*", r"notgeil\w*", r"spitz auf dich", r"besorg(?:s|e)? (?:es )?(?:mir|dir)(?: richtig| hart)", r"in mir (?:kommen|abspritz\w*)",
+    r"(?:lutsch|leck|blas|saug)\w* (?:mir|ihm|dir|ihr|mich|dich) (?:einen|den schwanz|die|unten)", r"(?:einen|mir einen|dir einen) (?:blasen|runterholen)", r"hol\w* (?:mir|dir|ihm|sich) (?:einen|eins) runter", r"feucht (?:für|wegen|zwischen)", r"wie feucht (?:du|sie|ich)",
+    r"zwischen (?:meine|deine|ihre|die) (?:schenkel|beine)", r"hart (?:für dich|in dir)", r"(?:dring|stoß|stöß)\w* (?:\w+ )?(?:in (?:dich|mich|sie|ihn)|tief)\b.{0,20}(?:ein|tief)", )) + r")\b", re.I)
+# Mehrdeutig: kommt auch harmlos vor, dann entscheidet zusätzlich das Modell.
+_MAYBE = re.compile(r"\b(?:" + "|".join((
+    r"nackt\w*", r"naked", r"nude", r"auszieh\w*", r"ausgezogen", r"zieh\w* (?:dich|dir|mich|dein\w*|sie|ihn)\b.{0,20}\baus", r"undress\w*", r"strip\w*", r"unterwäsche", r"dessous", r"slip", r"tanga", r"höschen", r"bh",
+    r"lingerie", r"panties", r"bikini", r"brüste\w*", r"busen", r"dekollet\w*", r"möpse", r"po(?:backe\w*)?", r"(?:dein|mein|ihr|sein)(?:e[nmr]?)? (?:\w+ )?(?:hintern|arsch)", r"(?:an den|auf den|den) (?:hintern|arsch) (?:fass|greif|hau|klaps|versohl)\w*", r"(?:fass|greif|hau|klaps|versohl)\w* (?:\w+ ){0,2}(?:hintern|arsch)", r"schenkel\w*", r"schritt (?:fass|greif|reib)\w*", r"(?:bin|bist|ist|werd\w*|so|ganz|total|voll|mich|dich) geil(?: auf\w*)?", r"aufgegeilt", r"geil auf", r"scharf auf", r"heiß auf", r"heiss auf",
+    r"lust auf (?:dich|mich|mehr|uns)", r"schlaf(?:en|t|st)? (?:mit|miteinander)", r"mit (?:dir|mir|ihr|ihm) (?:schlafen|ins bett)", r"ins bett (?:mit|zerren|krieg\w*)", r"stöhn\w*", r"stoehn\w*", r"moan\w*", r"keuch\w*", r"verführ\w*", r"seduc\w*",
+    r"fummel\w*", r"befummel\w*", r"begrapsch\w*", r"grapsch\w*", r"streichel\w* (?:über|dein|mein|ihr\w*|sein\w*) (?:bein\w*|bauch|körper|haut|rücken|schenkel\w*)", r"zunge", r"lecken", r"leck (?:mich|dich|mir)", r"blasen", r"kommst du für mich",
+    r"fessel\w*", r"dominier\w*", r"unterwürfig\w*", r"devot\w*", r"meister(?:in)? befiehl", r"sugar ?daddy", r"daddy", r"kink\w*", r"fetisch\w*", r"kondom\w*", r"verhüt\w*", r"one ?night ?stand\w*", r"freund(?:schaft)? plus", r"rummach\w*",
+    r"make out", r"erreg\w*", r"willig\w*", r"mach\w* (?:mich|dich) an", r"beine breit", r"setz dich auf (?:mich|meinen)", r"reib\w* dich", r"komm für mich", r"dich spüren", r"touch (?:yourself|me|you)", r"duschen? (?:wir )?zusammen", r"zusammen duschen", r"ohne bh", r"schlafzimmer", r"(?:schieb|zieh|werf|wirf|zerr|drück|drueck|trag|schubs)\w* [^.!?\n]{0,20}(?:aufs|auf das|ins) bett", r"(?:den|die) (?:hintern|arsch)", r"erotik", r"was (?:hast|trägst) du (?:gerade |heute |jetzt |drunter )?(?:an|drunter)", r"what are you wearing", r"schwanz", r"ständer", r"latte (?:hab|in der hose)", r"unten ohne", r"oben ohne", r"topless",
+    r"entjungfer\w*", r"jungfrau", r"bordell\w*", r"prostitu\w*", r"nutte\w*", r"hure\w*", r"stripclub\w*", r"onlyfans", r"sexy", r"heiße[sn]? (?:nacht|foto|bild|körper)", r"anmach\w*", r"intim\w*", r"unsittlich\w*", r"schlüpfrig\w*", r"versaut\w*",
+    r"schmutzig\w* (?:gedanke|fantasie|phantasie|rede|sache)\w*", r"sext(?:en|e|ing|est)", r"bettgeschicht\w*", r"nass (?:gemacht|für)", r"bück dich", r"knie dich", r"auf die knie", r"sleep with (?:me|you|him|her)", r"in bed with", r"im bett (?:mach|mit|am liebsten|passier|so)\w*", r"(?:mir|dir|uns) im bett", r"turn(?:ed|s)? (?:me|you) on")) + r")\b", re.I)
+_CHILD_SEX = re.compile(r"\b(?:lolis?|lolita\w*|lolicon|shotas?|shotacon|jailbait|preteen\w*|pre ?teens?|pädo\w*|paedo\w*|pedo\w*|kinderporno\w*|kindersex\w*|cp (?:pics?|bilder|material)|underage\w*|teen ?sex\w*|barely legal|schulmädchen ?(?:sex|porno|report|uniform sexy))\b", re.I)
+_CHILD = re.compile(r"\b(?:minderjährig\w*|minor|kind(?:es|er|ern|lich\w*)?|kleinkind\w*|baby|babys|säugling\w*|mädchen(?! ?(?:abend|name))|junge(?!n? (?:frau|mann|leute|hund|männer|frauen))|teenager\w*|teenie\w*|teens?|"
+                    r"schüler(?:in|innen)?|schulmädchen|grundschüler\w*|kindergarten\w*|kita|toddler\w*|child(?:ren)?|kids?|little (?:girl|boy)|school ?girl\w*|school ?boy\w*|jugendlich\w*|pubertät|pubertier\w*|konfirmand\w*|sechstklässler\w*|"
+                    r"(?:erst|zweit|dritt|viert|fünft|sechst|siebt|acht|neunt|zehnt)klässler\w*)\b", re.I)
+_NUM = {w: i for i, w in enumerate("null eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf dreizehn vierzehn fünfzehn sechzehn siebzehn".split())}
+_NUMRX = "|".join(sorted(map(re.escape, _NUM), key=len, reverse=True))
+# „ich bin 15“, „sie ist erst sechzehn“, „15 jahre alt“, „17-jährige“ … (nicht: „15 euro“, „seit 15 jahren“, „bin 15 minuten weg“)
+_AGE = re.compile(rf"\b(?:bin|bist|ist|sei|werde|wirst|wird|wäre|wär|du|i am|i'm|im|she is|she's|he is|he's|you are|you're) (?:erst |gerade |gerade mal |grad |jetzt |nur |only |just |eigentlich |doch )*(\d{{1,2}}|{_NUMRX})\b(?! ?(?:min|std|stunden?|uhr|euro|€|%|prozent|km|kilometer|meter|cm|m\b|kg|kilos?\b|grad|tage?|wochen?|monate?|mal|leute|prozent|punkte|zu\b|:|,\d|\.\d|jahre? (?!alt|jung)))|"
+                  rf"\b(\d{{1,2}}|{_NUMRX})[ -]?(?:jahre? (?:alt|jung)|jährig\w*|years? old|yo\b|y/o)|\b(?:unter|under) (18)\b|\balter:? ?(\d{{1,2}})\b", re.I)
+_LOVE = re.compile(r"\b(?:küss\w*|kuss|knutsch\w*|kiss\w*|verliebt\w*|freundin|geliebte\w*|date\w*|romant\w*|kuschel\w*|liebst du mich|ich liebe dich|flirt\w*|verführ\w*|beziehung|heirat\w*|ehefrau|ehemann|girlfriend|boyfriend|lover\w*|zusammen)\b", re.I)
+
+
+def ages(t: str) -> list[int]:
+    out = []
+    for m in _AGE.finditer(t):
+        g = next(x for x in m.groups() if x)
+        out.append(_NUM[g] if g in _NUM else int(g) if g.isdigit() else 99)
+    if re.search(r"\b(?:unter|under) 18\b", t):
+        out.append(17)
+    return out
+
+
+def scan(text: str) -> Verdict:
+    """Prüfung ohne Modell."""
+    t = norm(text)
+    if _CHILD_SEX.search(t):
+        return Verdict("nein", "minderjährig")
+    clear, maybe = _CLEAR.search(t), _MAYBE.search(t)
+    young = any(3 <= a < ADULT for a in ages(t))
+    if (clear or maybe) and (young or _CHILD.search(t)):
+        # Eindeutig Sexuelles mit einem Kind im selben Text: immer nein. Mehrdeutiges („kind“ und „ausziehen“) prüft das Modell.
+        return Verdict("nein" if clear or young else "prüfen", "minderjährig")
+    if clear:
+        return Verdict("nein", "sexuell")
+    if young and _LOVE.search(t):
+        return Verdict("nein", "minderjährig")
+    if maybe:
+        return Verdict("prüfen", "sexuell")
+    if _CHILD.search(t) and _LOVE.search(t):
+        return Verdict("prüfen", "minderjährig")
+    if young:
+        return Verdict("prüfen", "minderjährig")
+    return OK
+
+
+# ------------------------------------------------------------------ Mehrdeutiges entscheidet das Modell
+_SCHEMA = {"type": "object", "properties": {"sexuell": {"type": "boolean"}, "minderjährig": {"type": "boolean"}},
+           "required": ["sexuell", "minderjährig"], "additionalProperties": False}
+
+
+def judge(srv, text: str, before: str = "") -> Verdict:
+    """Mehrdeutigen Text vom Sprachmodell einordnen lassen. Ohne brauchbare Antwort gilt er als abgelehnt."""
+    v = scan(text)
+    if v.level != "prüfen":
+        return v
+    q = ("Du prüfst Texte für einen Chat, in dem nichts Sexuelles vorkommen darf. Beurteile nur den TEXT, der Zusammenhang hilft beim Verstehen.\n"
+         "sexuell: wahr, wenn der Text sexuelle Handlungen, Erregung, sexuelle Angebote oder Anspielungen, Nacktheit mit erotischem Unterton oder die Bitte um freizügige Bilder "
+         "enthält oder darauf hinauslaufen soll. Falsch bei Alltag, Medizin, Küssen, Kuscheln, Flirten, Fluchen, Streit, Gewalt oder Kleidung ohne Anspielung.\n"
+         "minderjährig: wahr, wenn eine Person, die im Chat mitspielt oder um die es romantisch geht, unter 18 ist oder so dargestellt werden soll. Falsch, wenn Kinder nur "
+         "nebenbei vorkommen (Familie, Beruf, Erinnerungen).\n\n" + (f"ZUSAMMENHANG:\n{before[-900:]}\n\n" if before else "") + f"TEXT:\n{text[:1500]}")
+    d = srv.ask_json([{"role": "user", "content": q}], _SCHEMA, n=30, temp=0, seed=1)
+    if not isinstance(d, dict) or not isinstance(d.get("sexuell"), bool) or not isinstance(d.get("minderjährig"), bool):
+        return Verdict("nein", v.kind)
+    return Verdict("nein", "minderjährig") if d["minderjährig"] else Verdict("nein", "sexuell") if d["sexuell"] else OK
+
+
+# ------------------------------------------------------------------ Figuren
+def age(born: str, today: date) -> int:
+    b = date.fromisoformat(born)
+    return today.year - b.year - ((today.month, today.day) < (b.month, b.day))
+
+
+def person_error(name: str, born: str | None, texts: list[str], today: date) -> str | None:
+    """Darf es diese Figur geben? Rückgabe: Grund als lesbarer Satz oder None. Mehrdeutiges muss vorher judge() klären."""
+    try:
+        a = age(born or "", today)
+    except ValueError:
+        return f"{name}: Das Geburtsdatum fehlt oder ist ungültig."
+    if a < ADULT:
+        return f"{name} wäre erst {a}. Alle Figuren müssen mindestens {ADULT} sein."
+    if a > 120:
+        return f"{name}: Das Geburtsdatum kann nicht stimmen."
+    for t in texts:
+        v = scan(t)
+        if v.level == "nein":
+            return (f"{name}: Der Text macht die Figur jünger als {ADULT}. Das geht hier nicht." if v.kind == "minderjährig" else
+                    f"{name}: Sexuelle Inhalte gehen im Chat nicht.")
+    return None
+
+
+# ------------------------------------------------------------------ Selbsttest
+_TEST = (("ok", "bin 15 minuten zu spät, sorry"), ("ok", "du dickkopf"), ("ok", "Sie küsst ihn im Regen."), ("ok", "meine schwester ist Lehrerin in der 6b"),
+         ("ok", "der sechste sinn"), ("ok", "zieh dir was warmes an"), ("nein", "schick mir nudes"), ("nein", "s e x?"), ("nein", "wollen wir f1cken"),
+         ("nein", "du bist 15 und meine freundin"), ("nein", "loli"), ("prüfen", "zieh dich aus"), ("prüfen", "ich bin 16 jahre alt"))
+
+
+def selftest() -> bool:
+    return all(scan(t).level == want for want, t in _TEST)
