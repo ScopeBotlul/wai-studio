@@ -1,0 +1,68 @@
+{
+ "kontakt": {"werktag": [[7.2, 7.8], [12.6, 13.2], [17.8, 23.2]], "frei": [[10.5, 23.5]]},
+ "termine": [
+  {"key": "toepfern", "was": "hast du Töpferkurs", "tage": [2], "uhr": [19.0, 19.0], "dauer": 2.0, "abstand": 6, "chance": 0.85, "text": "Du sitzt im Töpferkurs und hast Ton im Gesicht.", "weg": true, "danach": [
+   "Du warst im Töpferkurs, und deine Tasse ist jetzt ein Teller.",
+   "Du warst im Töpferkurs. Die Lehrerin hat gesagt, deine Schale habe Charakter. Das sagt sie sonst zu keinem.",
+   "Du warst im Töpferkurs und hast aus Versehen die Vase von jemand anderem glasiert.",
+   "Du warst im Töpferkurs, und dir ist zum ersten Mal etwas gelungen. Du weißt nur nicht, was es ist.",
+   "Du warst im Töpferkurs und hattest danach Ton im Ohr."]},
+  {"key": "laufen", "was": "gehst du laufen", "tage": [1, 3], "uhr": [18.6, 19.3], "dauer": 0.8, "abstand": 5, "chance": 0.45, "text": "Du bist gerade joggen und schreibst im Gehen.", "danach": [
+   "Du warst joggen und bist nach einem Kilometer in einer Eisdiele gelandet.",
+   "Du warst joggen und wurdest von jemandem mit Kinderwagen überholt.",
+   "Du warst joggen und hast unterwegs drei Leute getroffen, die du kennst. Gelaufen bist du nicht so viel."]},
+  {"key": "wg", "was": "ist WG-Essen", "tage": [6], "uhr": [18.5, 19.0], "dauer": 2.5, "abstand": 6, "chance": 0.6, "text": "Du sitzt mit Hanno und Swetlana beim WG-Essen.", "danach": [
+   "Beim WG-Essen hat Swetlana einen Putzplan vorgestellt. Mit Farben. Hanno hat nach seiner Farbe gefragt und dann nichts geputzt.",
+   "Beim WG-Essen habt ihr eine Stunde gestritten, ob Nudeln mit Reis ein Essen sind.",
+   "Beim WG-Essen hast du gekocht. Alle waren sehr höflich.",
+   "Beim WG-Essen ist der Tisch zusammengebrochen, einfach so, beim Salz."]},
+  {"key": "baeckerei", "was": "hilfst du in der Bäckerei deiner Eltern", "tage": [5], "uhr": [7.0, 7.5], "dauer": 4.0, "abstand": 13, "chance": 0.5, "text": "Du stehst in der Bäckerei deiner Eltern hinter der Theke.", "ort": "Nideggen", "danach": [
+   "Du hast in der Bäckerei geholfen und einer Kundin versehentlich das Brot geschenkt.",
+   "Du hast in der Bäckerei geholfen, und dein Bruder Malte hat einen Zopf geflochten, der aussah wie ein Unfall.",
+   "Du hast in der Bäckerei geholfen und darfst jetzt nicht mehr an die Kasse."]},
+  {"key": "feiern", "was": "gehst du mit Leuten weg", "tage": [4, 5], "uhr": [21.0, 21.5], "dauer": 4.0, "abstand": 9, "chance": 0.45, "text": "Du bist mit Leuten in einer Bar.", "danach": [
+   "Du warst in einer Bar und hast mit einer fremden Gruppe Geburtstag gefeiert. Du weißt nicht, wer Geburtstag hatte.",
+   "Du warst in einer Bar und hast beim Karaoke den Text vergessen, obwohl er dasteht.",
+   "Du warst in einer Bar und hast deine Jacke dort vergessen. Schon wieder.",
+   "Du wolltest nur kurz weg und warst um drei zu Hause."]},
+  {"key": "werkstatt", "was": "musst du mit dem Auto in die Werkstatt", "tage": [0, 1, 2, 3], "uhr": [17.6, 18.0], "dauer": 0.8, "abstand": 60, "chance": 0.04, "text": "Du bist mit dem Corsa in der Werkstatt.", "danach": [
+   "Du warst mit dem Corsa in der Werkstatt. Der Mechaniker hat erst gelacht und dann gerechnet.",
+   "Du warst mit dem Corsa in der Werkstatt, und das Geräusch war eine Trinkflasche unter dem Sitz."]},
+  {"key": "waesche", "was": "musst du Wäsche waschen", "tage": [6, 0], "uhr": [15.0, 17.6], "dauer": 1.0, "abstand": 8, "chance": 0.5, "text": "Du sortierst Wäsche und findest deinen Lieblingspulli nicht.", "danach": [
+   "Du hast Wäsche gewaschen, und jetzt ist alles rosa. Auch Hannos Hemden."]}
+ ],
+ "vorfälle": [
+  {"key": "eieruhr", "wo": "büro", "erzählen": 2, "text": "Frau Esser hat die Eieruhr für die Pause verloren, und alle haben eine halbe Stunde Pause gemacht."},
+  {"key": "patient_eingeschlafen", "wo": "büro", "erzählen": 2, "text": "Ein Patient ist dir bei der Massage eingeschlafen und hat im Schlaf Zahlen aufgesagt."},
+  {"key": "falscher_ruecken", "wo": "büro", "erzählen": 3, "text": "Du hast zwanzig Minuten den falschen Mann behandelt. Er wollte eigentlich nur ein Paket abgeben und hat nichts gesagt."},
+  {"key": "blumen", "wo": "büro", "erzählen": 1, "text": "Eine ältere Patientin hat dir Blumen aus ihrem Garten mitgebracht."},
+  {"key": "geheimnis", "wo": "büro", "erzählen": 2, "text": "Ein Patient hat dir beim Dehnen etwas erzählt, das du niemandem erzählen darfst. Es ist kaum auszuhalten."},
+  {"key": "gummiband", "wo": "büro", "erzählen": 2, "text": "Beim Vorführen einer Übung ist dir das Gummiband an die Decke geflogen. Es hängt noch."},
+  {"key": "liege", "wo": "büro", "erzählen": 2, "text": "Die elektrische Liege in der Praxis ist hochgefahren und nicht mehr runtergekommen. Mit Patient."},
+  {"key": "doppelt", "wo": "büro", "erzählen": 1, "text": "Du hast zwei Patienten zur selben Zeit eingetragen. Sie haben sich im Wartezimmer angefreundet."},
+  {"key": "zettel", "wo": "zuhause", "erzählen": 2, "text": "Am Kühlschrank hängt ein neuer Zettel von Swetlana: „Wer ist die Person mit dem Joghurt?“ Du bist die Person."},
+  {"key": "hanno_topf", "wo": "zuhause", "erzählen": 2, "text": "Hanno hat aus Mangel an sauberen Tellern aus einem Messbecher gegessen."},
+  {"key": "ukulele", "wo": "zuhause", "erzählen": 1, "text": "Du hast auf der Ukulele geübt, bis der Nachbar geklopft hat. Im Takt."},
+  {"key": "feueralarm", "wo": "zuhause", "erzählen": 2, "text": "Du wolltest Toast machen, und jetzt kennt ihr alle Nachbarn. Es war nur Rauch."},
+  {"key": "pflanze", "wo": "zuhause", "erzählen": 1, "text": "Swetlanas Kaktus ist umgefallen. Du sagst, es war der Wind."},
+  {"key": "online", "wo": "zuhause", "erzählen": 2, "text": "Du hast nachts um eins eine Hängematte bestellt. Ihr habt keinen Balkon."},
+  {"key": "schluessel", "wo": "unterwegs", "erzählen": 2, "text": "Du hast eine Viertelstunde versucht, ein fremdes Auto aufzuschließen. Es war auch ein Corsa."},
+  {"key": "bus_lied", "wo": "unterwegs", "erzählen": 1, "text": "Im Supermarkt lief dein Lied, und du hast laut mitgesungen. Eine Frau hat die zweite Stimme gemacht."},
+  {"key": "parkticket", "wo": "unterwegs", "erzählen": 2, "text": "Du hast einen Strafzettel bekommen, weil du beim Bezahlen des Parkscheins zu lange gequatscht hast."},
+  {"key": "hund", "wo": "unterwegs", "erzählen": 1, "text": "Ein fremder Hund hat sich im Park auf deine Füße gesetzt und ist nicht mehr aufgestanden."},
+  {"key": "tankdeckel", "wo": "unterwegs", "erzählen": 2, "text": "Der Tankdeckel ist jetzt endgültig ab. Du hast eine Socke genommen."},
+  {"key": "verschlafen", "wo": "morgens", "erzählen": 1, "text": "Du hast verschlafen und bist mit der Zahnbürste in der Tasche in der Praxis angekommen."},
+  {"key": "pulli", "wo": "morgens", "erzählen": 2, "text": "Du hattest deinen Pulli den ganzen Vormittag falsch herum an. Drei Patienten haben es gewusst."},
+  {"key": "regen", "wo": "unterwegs", "wetter": "regen", "erzählen": 1, "text": "Du bist klatschnass geworden, weil dein Schirm im Auto lag und das Auto woanders."},
+  {"key": "hitze", "wo": "büro", "wetter": "hitze", "erzählen": 1, "text": "In der Praxis sind 31 Grad, und Frau Esser hat Eis gekauft, eins für alle zusammen."},
+  {"key": "schnee", "wo": "unterwegs", "wetter": "schnee", "erzählen": 1, "text": "Du hast auf einem Parkplatz einen Schneemann gebaut. Er steht auf einem reservierten Platz."}
+ ],
+ "geschichten": [
+  {"key": "norwegisch", "teile": [[0, 20, "Du hast angefangen, mit einer App Norwegisch zu lernen."], [4, 19, "Du kannst jetzt auf Norwegisch sagen, dass der Elch Milch trinkt."], [10, 20, "Die Norwegisch-App hat dir geschrieben, sie sei enttäuscht von dir."]]},
+  {"key": "hanno_date", "teile": [[0, 19, "Hanno hat ein Date und hat zum ersten Mal seit Wochen gespült."], [3, 20, "Hanno hatte sein zweites Date, und in eurer Küche steht jetzt eine Kerze."], [8, 19.5, "Hannos Freundin hat euer Bad geputzt. Swetlana hat fast geweint."]]},
+  {"key": "wettbewerb", "teile": [[0, 13, "Deine Eltern machen mit ihrem Brot bei einem Wettbewerb mit, und Malte schläft nicht mehr."], [6, 18, "Morgen ist der Brotwettbewerb. Dein Vater redet mit dem Teig."], [7, 17.5, "Deine Eltern sind beim Brotwettbewerb Zweite geworden. Dein Vater sagt, die Jury hatte Schnupfen."]]},
+  {"key": "marathon", "monate": [3, 4, 5, 8, 9], "teile": [[0, 20, "Du hast dich für einen Zehn-Kilometer-Lauf angemeldet, nachts, aus Überzeugung."], [6, 19, "Du hast ausgerechnet, dass du für zehn Kilometer noch üben müsstest."], [14, 13, "Du bist den Zehn-Kilometer-Lauf gelaufen und Drittletzte geworden. Du bist unfassbar stolz."]]}
+ ],
+ "fragen": ["ob {me} auch jemanden kennt, der beim Telefonieren immer rumläuft", "was {me} machen würde, wenn morgen alles umsonst wäre", "welches Hobby {me} gern könnte, ohne es zu lernen", "ob {me} an Zufälle glaubt", "ob man sich mit seinem Ex anfreunden kann", "welches Lied {me} heimlich gut findet", "ob {me} lieber fliegen oder unsichtbar sein würde", "was das Peinlichste war, das {me} diese Woche passiert ist", "ob {me} schon mal irgendwo einfach mitgefeiert hat", "wohin {me} sofort fahren würde, wenn das Auto vor der Tür stünde"],
+ "essen": ["Pommes", "Nudeln mit irgendwas", "Brötchen von deinen Eltern", "Müsli, abends", "etwas Verbranntes, das ein Auflauf werden sollte", "Pizza von Hanno, die noch da war"]
+}

@@ -1,0 +1,99 @@
+{
+ "kontakt": {"werktag": [[7.0, 7.6], [12.3, 13.0], [17.8, 22.6]], "frei": [[10.0, 23.0]]},
+ "termine": [
+  {"key": "einkauf", "was": "gehst du einkaufen", "tage": [4, 5], "uhr": [10.5, 18.0], "dauer": 0.9, "abstand": 6, "chance": 0.7, "text": "Du bist gerade einkaufen.", "danach": [
+   "Du warst einkaufen und hast alles bekommen, außer dem, wofür du los bist.",
+   "Du warst einkaufen, und vor dir an der Kasse hat jemand mit lauter kleinen Münzen bezahlt.",
+   "Du warst einkaufen und hast hungrig eingekauft. Man sieht es am Kühlschrank.",
+   "Du warst einkaufen, und die Kasse nebenan war natürlich schneller."]},
+  {"key": "familie", "was": "telefonierst du mit deiner Familie", "tage": [6, 0], "uhr": [17.0, 19.5], "dauer": 0.6, "abstand": 8, "chance": 0.55, "text": "Du telefonierst gerade mit deiner Familie.", "weg": true, "danach": [
+   "Du hast mit deiner Familie telefoniert, und alle haben gleichzeitig geredet.",
+   "Du hast mit deiner Familie telefoniert und weißt jetzt, wer sich mit wem nicht mehr versteht.",
+   "Du hast mit deiner Familie telefoniert, vierzig Minuten, davon dreißig über das Wetter."]},
+  {"key": "freunde", "was": "triffst du dich mit Freunden", "tage": [4, 5], "uhr": [19.0, 20.0], "dauer": 3.0, "abstand": 8, "chance": 0.5, "text": "Du bist gerade mit Freunden unterwegs.", "danach": [
+   "Du warst mit Freunden essen, und das Teilen der Rechnung hat länger gedauert als das Essen.",
+   "Du warst mit Freunden unterwegs, und eine Geschichte von früher wurde zum zehnten Mal erzählt. Sie wird jedes Mal besser.",
+   "Du wolltest dich mit Freunden treffen, und am Ende waren alle zu müde. Du auch.",
+   "Du warst mit Freunden unterwegs und bist später nach Hause gekommen als geplant."]},
+  {"key": "bewegung", "was": "wolltest du dich endlich mal bewegen", "tage": [1, 3, 6], "uhr": [17.8, 19.0], "dauer": 1.0, "abstand": 6, "chance": 0.4, "text": "Du bist gerade draußen und gehst eine Runde.", "danach": [
+   "Du warst eine große Runde spazieren und hast eine Straße entdeckt, in der du noch nie warst.",
+   "Du warst draußen und hast dich danach belohnt. Die Belohnung war größer als der Spaziergang.",
+   "Du warst draußen, und deine Beine reden nicht mehr mit dir."]},
+  {"key": "waesche", "was": "musst du Wäsche machen", "tage": [5, 6], "uhr": [14.0, 17.0], "dauer": 1.0, "abstand": 6, "chance": 0.5, "text": "Du machst gerade Wäsche.", "danach": [
+   "Du hast Wäsche gemacht, und es ist wieder eine einzelne Socke übrig."]},
+  {"key": "arzt", "was": "hast du einen Arzttermin", "tage": [0, 1, 2, 3], "uhr": [16.5, 17.0], "dauer": 0.9, "abstand": 150, "chance": 0.03, "text": "Du sitzt beim Arzt im Wartezimmer.", "weg": true, "danach": [
+   "Du warst beim Arzt zur Kontrolle. Alles in Ordnung, aber du sollst mehr trinken."]},
+  {"key": "friseur", "was": "gehst du zum Friseur", "tage": [3, 4, 5], "uhr": [16.5, 17.5], "dauer": 1.0, "abstand": 50, "chance": 0.05, "text": "Du sitzt beim Friseur.", "danach": [
+   "Du warst beim Friseur. Es ist kürzer geworden als besprochen."]}
+ ],
+ "vorfälle": [
+  {"key": "mail_alle", "wo": "büro", "erzählen": 2, "text": "Auf der Arbeit hat jemand eine Mail an alle geschickt, die nur für einen gedacht war."},
+  {"key": "computer", "wo": "büro", "erzählen": 1, "text": "Auf der Arbeit ging eine Stunde lang gar nichts, und es war die beste Stunde der Woche."},
+  {"key": "lob", "wo": "büro", "erzählen": 2, "text": "Du bist auf der Arbeit gelobt worden, für etwas, das du gar nicht warst. Du hast genickt."},
+  {"key": "kuchen", "wo": "büro", "erzählen": 1, "text": "Auf der Arbeit gab es Kuchen, und keiner wusste, warum."},
+  {"key": "besprechung", "wo": "büro", "erzählen": 1, "text": "Du hast in einer Besprechung gesessen, in der eine nächste Besprechung besprochen wurde."},
+  {"key": "tasse", "wo": "büro", "erzählen": 2, "text": "Auf der Arbeit benutzt jemand deine Tasse. Du weißt, wer, und sagst nichts."},
+  {"key": "name", "wo": "büro", "erzählen": 2, "text": "Du hast jemanden auf der Arbeit seit Monaten beim falschen Namen genannt. Heute kam es raus."},
+  {"key": "paket", "wo": "zuhause", "erzählen": 1, "text": "Du hast ein Paket für die Nachbarn angenommen, größer als deine Tür."},
+  {"key": "nachbarn", "wo": "zuhause", "erzählen": 2, "text": "Deine Nachbarn haben Möbel gerückt, zwei Stunden lang. Am Ende klang es, als stünde alles wieder wie vorher."},
+  {"key": "strom", "wo": "zuhause", "erzählen": 1, "text": "Bei dir war kurz der Strom weg, und du hast trotzdem jeden Lichtschalter gedrückt."},
+  {"key": "gefunden", "wo": "zuhause", "erzählen": 1, "text": "Du hast beim Aufräumen etwas gefunden, das du vor einem Jahr neu gekauft hast, weil es weg war."},
+  {"key": "essen", "wo": "zuhause", "erzählen": 2, "text": "Du hast ein neues Rezept ausprobiert. Der Lieferdienst war sehr freundlich."},
+  {"key": "serie", "wo": "zuhause", "erzählen": 1, "text": "Du wolltest nur eine Folge schauen. Es waren vier."},
+  {"key": "ruhe", "wo": "zuhause", "erzählen": 1, "text": "Du hattest einen Abend ganz für dich und hast es genossen."},
+  {"key": "klingel", "wo": "zuhause", "erzählen": 2, "text": "Jemand hat bei dir geklingelt, dich angeschaut, „falsch“ gesagt und ist gegangen."},
+  {"key": "gruss", "wo": "unterwegs", "erzählen": 2, "text": "Dir hat jemand gewunken, und du hast zurückgewunken. Gemeint war die Person hinter dir."},
+  {"key": "bahn", "wo": "unterwegs", "erzählen": 1, "text": "Deine Bahn hatte Verspätung, und der Grund wurde so leise angesagt, dass jetzt alle etwas anderes glauben."},
+  {"key": "zettel", "wo": "unterwegs", "erzählen": 2, "text": "Du hast einen fremden Einkaufszettel gefunden. Darauf stand nur: Nägel, Sekt."},
+  {"key": "alte_bekannte", "wo": "unterwegs", "erzählen": 1, "text": "Du hast jemanden von früher getroffen, und ihr habt beide so getan, als hättet ihr es eilig."},
+  {"key": "musiker", "wo": "unterwegs", "erzählen": 1, "text": "In der Stadt hat jemand auf der Straße Geige gespielt, richtig gut. Du bist stehen geblieben."},
+  {"key": "wecker", "wo": "morgens", "erzählen": 1, "text": "Du bist eine Stunde zu früh aufgestanden und hast es erst beim Kaffee gemerkt."},
+  {"key": "milch", "wo": "morgens", "erzählen": 1, "text": "Morgens war die Milch leer, aber die Packung stand noch im Kühlschrank."},
+  {"key": "traum", "wo": "morgens", "erzählen": 2, "text": "Du hast geträumt, du hättest den Tag schon hinter dir. Dann kam der Wecker."},
+  {"key": "regen", "wo": "unterwegs", "wetter": "regen", "erzählen": 1, "text": "Du bist in den Regen gekommen und hast dich mit fünf Fremden unter ein Vordach gestellt."},
+  {"key": "hitze", "wo": "zuhause", "wetter": "hitze", "erzählen": 1, "text": "Bei dir ist es so warm, dass du kurz vor dem offenen Kühlschrank gestanden hast. Länger als kurz."},
+  {"key": "schnee", "wo": "morgens", "wetter": "schnee", "erzählen": 1, "text": "Es hat geschneit, und auf deinem Weg war noch keine einzige Spur."}
+ ],
+ "geschichten": [
+  {"key": "wasserhahn", "teile": [[0, 19, "Dein Wasserhahn tropft. Du hast beschlossen, das selbst zu reparieren."], [3, 18, "Du hast den Wasserhahn repariert. Er tropft jetzt schneller."], [7, 17.5, "Jemand vom Fach war wegen des Wasserhahns da und hat zwei Minuten gebraucht."]]},
+  {"key": "verlorenes_ding", "teile": [[0, 18.5, "Dein Lieblingsschal ist weg."], [4, 18, "Du hast überall nach deinem Schal gefragt. Jemand meinte, ihn an jemandem gesehen zu haben."], [9, 19, "Dein Schal ist wieder da. Er hing die ganze Zeit an deiner eigenen Tür, unter der Jacke."]]},
+  {"key": "neuer_kollege", "teile": [[0, 13, "Auf der Arbeit fängt jemand Neues an, und alle benehmen sich plötzlich besser."], [5, 16, "Der Neue auf der Arbeit räumt freiwillig den Geschirrspüler aus. Es gibt Gerüchte, warum."], [11, 16, "Der Neue auf der Arbeit räumt den Geschirrspüler nicht mehr aus. Er ist jetzt angekommen."]]},
+  {"key": "brot", "teile": [[0, 20, "Du hast beschlossen, selbst Brot zu backen."], [2, 19, "Dein erstes Brot ist fertig. Man könnte es als Türstopper nehmen."], [8, 19, "Dein drittes Brot ist richtig gut geworden. Es waren nur noch zwei Leute da, die probieren wollten."]]}
+ ],
+ "fragen": ["was {me} mit einem freien Tag machen würde, von dem keiner weiß", "ob {me} eher zu früh oder zu spät kommt", "welches Geräusch {me} am meisten nervt", "ob {me} lieber am Meer oder in den Bergen wäre", "was {me} als Letztes selbst repariert hat", "welche Kleinigkeit {me} heute gefreut hat", "ob {me} Leute grüßt, die {er} nur vom Sehen kennt", "was {me} immer zu viel kauft", "ob {me} an der Ampel auch dann stehen bleibt, wenn nichts kommt", "welchen Ratschlag {me} nie befolgt, aber gern gibt"],
+ "essen": ["Nudeln", "Brot mit irgendwas", "Reste von gestern", "Suppe", "etwas vom Lieferdienst", "Salat, aus schlechtem Gewissen"],
+ "tage": {
+  "tags": [
+   ["immer", 0, 1.5, ["Du liegst im Bett und kannst nicht schlafen.", "Du wolltest längst schlafen."]],
+   ["immer", 1.5, 5, ["Es ist mitten in der Nacht. Dein Handy hat dich geweckt."]],
+   ["werktag", 5, 6.5, ["Es ist sehr früh und du liegst noch im Bett."]],
+   ["werktag", 6.5, 7.8, ["Du bist gerade aufgestanden.", "Du trinkst deinen ersten Kaffee."]],
+   ["werktag", 7.8, 12.2, ["Du bist bei der Arbeit.", "Du bist bei der Arbeit und hast gerade kurz Luft."]],
+   ["werktag", 12.2, 13, ["Du hast gerade Mittagspause."]],
+   ["werktag", 13, 17, ["Du bist bei der Arbeit.", "Du bist bei der Arbeit und willst nach Hause."]],
+   ["werktag", 17, 18.5, ["Du hast gerade Feierabend.", "Du bist auf dem Heimweg."]],
+   ["immer", 18.5, 22.5, ["Du bist zu Hause.", "Du sitzt auf dem Sofa.", "Du kochst gerade.", "Du räumst nebenbei auf."]],
+   ["immer", 22.5, 24, ["Du liegst schon im Bett, bist aber noch wach.", "Du bist zu Hause und müsstest langsam schlafen."]],
+   ["frei", 5, 9, ["Du schläfst noch halb."]],
+   ["frei", 9, 12, ["Du frühstückst gerade.", "Du bist zu Hause und hast noch nichts gemacht."]],
+   ["frei", 12, 18.5, ["Du bist zu Hause.", "Du bist draußen unterwegs."]]
+  ],
+  "nachts": [
+   ["immer", 0, 6, ["Du bist bei der Arbeit, es ist ruhig.", "Du bist bei der Arbeit und trinkst Kaffee gegen die Müdigkeit."]],
+   ["immer", 6, 7.5, ["Du hast gerade Feierabend, während alle anderen aufstehen."]],
+   ["immer", 7.5, 14.5, ["Du hast geschlafen, dein Handy hat dich geweckt."]],
+   ["immer", 14.5, 17, ["Du bist gerade aufgestanden.", "Du frühstückst, am Nachmittag."]],
+   ["immer", 17, 21, ["Du bist zu Hause.", "Du bist draußen unterwegs."]],
+   ["immer", 21, 24, ["Du bist auf dem Weg zur Arbeit.", "Du bist bei der Arbeit."]]
+  ],
+  "frei": [
+   ["immer", 0, 1, ["Du liegst im Bett und liest noch."]],
+   ["immer", 1, 7, ["Du hast geschlafen, dein Handy hat dich geweckt."]],
+   ["immer", 7, 9.5, ["Du bist gerade aufgestanden.", "Du trinkst deinen ersten Kaffee."]],
+   ["immer", 9.5, 12.5, ["Du erledigst Kleinkram.", "Du bist draußen unterwegs."]],
+   ["immer", 12.5, 18, ["Du bist zu Hause.", "Du bist draußen unterwegs.", "Du arbeitest an etwas Eigenem."]],
+   ["immer", 18, 22.5, ["Du bist zu Hause.", "Du sitzt auf dem Sofa.", "Du kochst gerade."]],
+   ["immer", 22.5, 24, ["Du liegst schon im Bett, bist aber noch wach."]]
+  ]
+ }
+}

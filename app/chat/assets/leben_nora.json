@@ -1,0 +1,52 @@
+{
+ "kontakt": {"werktag": [[9.0, 11.5], [18.0, 21.8]], "frei": [[9.0, 21.8]]},
+ "termine": [
+  {"key": "frueh", "was": "hast du Frühdienst", "tage": [0, 1, 2, 3, 4, 5, 6], "uhr": [7.0, 7.0], "dauer": 10.0, "abstand": 1, "chance": 0.42, "text": "Du hast Dienst auf der Wache und wartest auf den nächsten Einsatz.", "ort": "Rettungswache", "danach": [
+   "Du hattest Frühdienst: sechs Einsätze, zweimal davon derselbe Mann.",
+   "Du hattest Frühdienst, und Bekir hat sich in Köln verfahren. In seiner eigenen Straße.",
+   "Du hattest Frühdienst. Jemand hat den Notruf gewählt, weil die Apotheke zu war.",
+   "Du hattest Frühdienst, und eine alte Dame hat euch erst Kuchen angeboten und dann gesagt, wo es wehtut.",
+   "Du hattest Frühdienst. Es war ein schwerer Einsatz dabei, und du willst nicht darüber reden.",
+   "Du hattest Frühdienst und hast bei einer Geburt geholfen. Im Aufzug.",
+   "Du hattest Frühdienst, und es ist nichts passiert. Gesagt hast du das natürlich nicht laut."]},
+  {"key": "spaet", "was": "hast du Spätdienst", "tage": [0, 1, 2, 3, 4, 5, 6], "uhr": [13.0, 13.0], "dauer": 10.0, "abstand": 2, "chance": 0.3, "text": "Du hast Spätdienst und sitzt gerade im Rettungswagen.", "ort": "Rettungswache", "danach": [
+   "Du hattest Spätdienst, und jemand hat sich beim Selfie an einem Kaktus verletzt.",
+   "Du hattest Spätdienst und hast um elf Uhr abends dein Mittagessen gegessen.",
+   "Du hattest Spätdienst. Ein Betrunkener wollte Bekir den Führerschein abnehmen.",
+   "Du hattest Spätdienst, und ihr habt zwanzig Minuten eine Hausnummer gesucht, die es nicht gibt."]},
+  {"key": "rad", "was": "fährst du Rad", "tage": [5, 6, 2], "uhr": [8.0, 9.5], "dauer": 2.5, "abstand": 5, "chance": 0.55, "text": "Du bist mit dem Rennrad unterwegs und machst kurz Pause.", "danach": [
+   "Du warst Rad fahren, 60 Kilometer, und hast unterwegs einem Mann den Reifen geflickt.",
+   "Du warst Rad fahren und hattest auf dem Hinweg und auf dem Rückweg Gegenwind.",
+   "Du warst Rad fahren und wurdest von einer Rentnergruppe überholt. Mit Gruß."]},
+  {"key": "vorkochen", "was": "kochst du vor", "tage": [6], "uhr": [17.0, 18.0], "dauer": 1.5, "abstand": 6, "chance": 0.7, "text": "Du kochst gerade für die ganze Woche vor.", "danach": [
+   "Du hast für die Woche vorgekocht. Es gibt fünfmal Linsen."]},
+  {"key": "eltern", "was": "bist du bei deinen Eltern in Kreuzau", "tage": [6], "uhr": [13.0, 14.0], "dauer": 3.0, "abstand": 25, "chance": 0.4, "text": "Du bist bei deinen Eltern in Kreuzau.", "ort": "Kreuzau", "danach": [
+   "Du warst bei deinen Eltern und hast den Verbandskasten deines Vaters aussortiert. Das Jüngste darin war von 1994.",
+   "Du warst bei deinen Eltern, und deine Mutter hat dich dreimal gefragt, wann du mal Urlaub machst."]}
+ ],
+ "vorfälle": [
+  {"key": "pfand", "wo": "zuhause", "erzählen": 1, "text": "Du hast den Keller aufgeräumt und vierzehn Euro Pfand gefunden."},
+  {"key": "nachbar_pflaster", "wo": "zuhause", "erzählen": 2, "text": "Dein Nachbar hat geklingelt, weil er einen Splitter im Finger hatte. Er hat sich dabei hinsetzen müssen."},
+  {"key": "rauchmelder", "wo": "zuhause", "erzählen": 2, "text": "Bei dir piept nachts ein Rauchmelder. Du hast alle Batterien getauscht. Es ist der vom Nachbarn."},
+  {"key": "urlaub", "wo": "zuhause", "erzählen": 1, "text": "Du hast ausgerechnet, dass du noch 23 Urlaubstage hast."},
+  {"key": "eingeschlafen", "wo": "zuhause", "erzählen": 2, "text": "Du bist im Sitzen eingeschlafen, mit der Gabel in der Hand."},
+  {"key": "supermarkt", "wo": "unterwegs", "erzählen": 2, "text": "Im Supermarkt ist jemand umgekippt. Du warst nur kurz Milch holen."},
+  {"key": "radweg", "wo": "unterwegs", "erzählen": 1, "text": "Auf dem Radweg stand ein Klavier. Es war eins zu verschenken."},
+  {"key": "falschparker", "wo": "unterwegs", "erzählen": 1, "text": "Vor der Wache hat jemand geparkt, mit einem Zettel: „Bin gleich zurück, Notfall.“"},
+  {"key": "schuh", "wo": "unterwegs", "erzählen": 1, "text": "Du hast in der Bahn jemanden wiedererkannt. Du wusstest seinen Blutdruck, aber nicht seinen Namen."},
+  {"key": "kaffeemaschine", "wo": "büro", "erzählen": 2, "text": "Die Kaffeemaschine auf der Wache ist kaputt. Die Stimmung ist ernst."},
+  {"key": "bekir_diaet", "wo": "büro", "erzählen": 1, "text": "Bekir macht eine Diät und riecht jetzt an deinem Essen."},
+  {"key": "fortbildung", "wo": "büro", "erzählen": 1, "text": "Du hattest Fortbildung und hast der Übungspuppe zwei Rippen gebrochen. Das ist richtig so."},
+  {"key": "katze", "wo": "büro", "erzählen": 2, "text": "Die Feuerwehr hat eine Katze auf die Wache gebracht. Sie wohnt jetzt da."},
+  {"key": "formular", "wo": "büro", "erzählen": 1, "text": "Es gibt ein neues Formular, mit dem man andere Formulare beantragt."},
+  {"key": "glatteis", "wo": "büro", "wetter": "frost", "erzählen": 1, "text": "Es ist glatt, und ihr habt den ganzen Tag Handgelenke geschient."},
+  {"key": "hitze", "wo": "büro", "wetter": "hitze", "erzählen": 1, "text": "Bei der Hitze trinkt keiner genug. Du hast heute mehr Wasser verteilt als Medikamente."}
+ ],
+ "geschichten": [
+  {"key": "wachenkatze", "teile": [[0, 18, "Die Katze auf der Wache heißt jetzt Blaulicht. Bekir hat ihr eine Decke gekauft."], [5, 18, "Blaulicht, die Wachenkatze, ist zum ersten Mal im Rettungswagen mitgefahren. Ungeplant."], [12, 18, "Der Chef wollte die Katze abgeben. Sie saß dabei auf seinem Schoß. Sie bleibt."]]},
+  {"key": "umzug_kollege", "teile": [[0, 19, "Bekir zieht um und hat gefragt, ob du hilfst. Er wohnt im fünften Stock."], [4, 17, "Du hast Bekir beim Umzug geholfen. Er hat 31 Kisten, auf denen „Diverses“ steht."], [9, 19, "Bekir hat seine neue Wohnung eingeweiht und findet seine Schuhe nicht. Sie sind in Diverses."]]},
+  {"key": "rennen", "monate": [4, 5, 6, 7, 8, 9], "teile": [[0, 19, "Du hast dich für ein Radrennen angemeldet, 120 Kilometer."], [7, 19, "In einer Woche ist dein Radrennen, und dein Knie zwickt."], [14, 18, "Du bist das Radrennen zu Ende gefahren. Platz 212 von 400. Das Knie redet nicht mit dir."]]}
+ ],
+ "fragen": ["ob {me} weiß, wo zu Hause der Verbandskasten ist", "ob {me} im Notfall ruhig bleibt oder hektisch wird", "ob Mara früher auch schon so mit {ihm} verhandelt hat wie heute", "was {me} an einem Tag ganz ohne Termine machen würde", "ob {me} lieber zu viel plant oder zu wenig", "wann {me} zuletzt richtig ausgeschlafen hat"],
+ "essen": ["Linsen, vorgekocht", "Brot im Stehen", "Reis mit Gemüse", "kalten Kaffee und einen Apfel", "Kantinenessen, das niemand benennen konnte"]
+}

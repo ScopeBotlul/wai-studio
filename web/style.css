@@ -1153,7 +1153,7 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .ch-item:hover, .ch-item.active { background: var(--panel2); }
 .ch-item:focus-visible { outline: 2px solid var(--accent); }
 .ch-av { width: 40px; height: 40px; border-radius: 50%; flex: none; display: grid; place-items: center; font-weight: 700; font-size: 17px; object-fit: cover;
-  background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--on-accent, #fff); }
+  background: linear-gradient(135deg, hsl(var(--av, 250) 52% 52%), hsl(calc(var(--av, 250) + 40) 52% 40%)); color: #fff; }
 .ch-t { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .ch-t small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-t small i { color: var(--ok); font-style: normal; }
@@ -1212,6 +1212,7 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .st-row .ch-b { max-width: min(84%, 680px); padding: 9px 14px; line-height: 1.55; color: color-mix(in srgb, var(--text) 74%, var(--muted)); }
 .st-row .ch-b p { margin: 0 0 8px; } .st-row .ch-b p:last-child { margin: 0; }
 .st-say { color: var(--text); }
+.st-any { background: var(--panel2); }
 .st-name { font-size: 12px; font-weight: 600; color: var(--accent2); margin-bottom: 3px; } .st-name small { color: var(--muted); font-weight: 400; }
 .st-row.me .st-name { text-align: right; }
 .st-old { opacity: .45; }

@@ -116,7 +116,12 @@ const CHAT = {
     $('#ch-find').onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); this.find(false); } };
     let wait; find.oninput = () => { clearTimeout(wait); wait = setTimeout(() => this.search(find.value), 200); };
   },
-  avatar(name, pic) { return pic ? `<img class="ch-av" src="${esc(pic)}" alt="">` : `<span class="ch-av">${esc((name || '?')[0].toUpperCase())}</span>`; },
+  /* Bild oder Anfangsbuchstabe. Jeder Name hat seine eigene Farbe, damit man in Gruppen sieht, wer spricht */
+  avatar(name, pic) {
+    if (pic) return `<img class="ch-av" src="${esc(pic)}" alt="">`;
+    const n = name || '?', h = [...n].reduce((s, c) => (s * 31 + c.codePointAt(0)) % 360, 7);
+    return `<span class="ch-av" style="--av:${h}">${esc([...n][0].toUpperCase())}</span>`;
+  },
   drawList() {
     const el = $('#ch-list'); if (!el) return;
     const item = c => `<button class="ch-item ${c.key === this.key ? 'active' : ''}" data-k="${esc(c.key)}">${this.avatar(c.title, c.picture)}

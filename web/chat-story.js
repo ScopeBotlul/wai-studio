@@ -65,8 +65,8 @@ const STORY = {
   },
   dots(v) {
     if (v.busy?.again) return '';
-    const p = this.person(v.busy?.who);
-    return `<div class="ch-row st-row">${CHAT.avatar(p?.name || '…', p?.picture)}<div class="ch-b ch-dots"><i></i><i></i><i></i></div></div>`;
+    const p = this.person(v.busy?.who) || (v.people.length === 1 ? v.people[0] : null);
+    return `<div class="ch-row st-row">${p ? CHAT.avatar(p.name, p.picture) : '<span class="ch-av st-any"></span>'}<div class="ch-b ch-dots"><i></i><i></i><i></i></div></div>`;
   },
   /* Gruppe: Wer als Nächstes dran ist, entscheidet ein Klick, sonst die Runde selbst */
   cast(v) {
