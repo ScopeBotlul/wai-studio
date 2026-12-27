@@ -105,7 +105,7 @@ const CHAT = {
         this.draw(true);
       }
       if (b.dataset.a === 'drop') { this.drop(b.dataset.uuid); this.draw(); }
-      if (b.dataset.a === 'first') this.act('first');
+      if (b.dataset.a === 'first') GROUP.on(this.view) ? GROUP.watch({ n: 2 }) : this.act('first');
       if (b.dataset.a === 'retry') this.act('retry');
       if (b.dataset.a === 'skip') this.act('skip');
       STORY.click(b, m);
@@ -119,18 +119,20 @@ const CHAT = {
   /* Bild oder Anfangsbuchstabe. Jeder Name hat seine eigene Farbe, damit man in Gruppen sieht, wer spricht */
   avatar(name, pic) {
     if (pic) return `<img class="ch-av" src="${esc(pic)}" alt="">`;
-    const n = name || '?', h = [...n].reduce((s, c) => (s * 31 + c.codePointAt(0)) % 360, 7);
-    return `<span class="ch-av" style="--av:${h}">${esc([...n][0].toUpperCase())}</span>`;
+    return `<span class="ch-av" style="--av:${this.hue(name)}">${esc([...(name || '?')][0].toUpperCase())}</span>`;
   },
+  hue: name => [...(name || '?')].reduce((s, c) => (s * 31 + c.codePointAt(0)) % 360, 7),
+  /* Zwei Gesichter für eine Gruppe */
+  pair(names) { return names.length < 2 ? this.avatar(names[0]) : `<span class="ch-two">${names.slice(0, 2).map(n => this.avatar(n)).join('')}</span>`; },
   drawList() {
     const el = $('#ch-list'); if (!el) return;
-    const item = c => `<button class="ch-item ${c.key === this.key ? 'active' : ''}" data-k="${esc(c.key)}">${this.avatar(c.title, c.picture)}
+    const item = c => `<button class="ch-item ${c.key === this.key ? 'active' : ''}" data-k="${esc(c.key)}" title="${esc(c.title)}">${c.names.length > 1 ? this.pair(c.names) : this.avatar(c.title, c.picture)}
       <span class="ch-t"><b>${esc(c.title)}</b><small>${c.typing ? '<i>schreibt …</i>' : c.last ? (c.last.me ? 'Du: ' : c.names.length > 1 && c.last.who ? esc(c.last.who) + ': ' : '') + esc(c.last.text) : esc(c.about)}</small></span>
       ${c.unread ? `<b class="badge">${c.unread}</b>` : ''}</button>`;
     const life = this.data.chats.filter(c => c.mode !== 'rollenspiel'), tales = this.data.chats.filter(c => c.mode === 'rollenspiel');
-    el.innerHTML = life.map(item).join('') + `<div class="ch-group"><span>Rollenspiel</span><button class="btn tiny" id="ch-new" title="Neue Geschichte beginnen">✚ Neu</button></div>` + tales.map(item).join('')
+    el.innerHTML = `<div class="ch-group"><span>Alltag</span><button class="btn tiny" id="ch-more" title="Mit jemand anderem schreiben oder eine Gruppe erstellen">✚ Neu</button></div>` + life.map(item).join('') + `<div class="ch-group"><span>Rollenspiel</span><button class="btn tiny" id="ch-new" title="Neue Geschichte beginnen">✚ Neu</button></div>` + tales.map(item).join('')
       + (tales.length ? '' : '<div class="hint ch-none">Erlebe Geschichten mit Figuren: Abenteuer, Krimi, Grusel, Komödie, Romantik.</div>') + '<div class="ch-foot hint">Alle Figuren sind erfunden. Alles bleibt auf diesem PC.</div>';
-    $('#ch-new', el).onclick = () => STORY.create();
+    $('#ch-new', el).onclick = () => STORY.create(); $('#ch-more', el).onclick = () => GROUP.create();
     $$('.ch-item', el).forEach(b => b.onclick = () => { if (b.dataset.k !== this.key) this.select(b.dataset.k); $('#ch-in').focus(); });
   },
   select(k) {
@@ -187,7 +189,7 @@ const CHAT = {
       this.list().then(() => { if (this.data) this.drawList(); });
     }
     const day = x => new Date(x.clock.now * 1000).toDateString();  // um Mitternacht wird aus „Heute“ „Gestern“
-    if (v.same && (old.typing !== v.typing || JSON.stringify(old.busy) !== JSON.stringify(v.busy) || JSON.stringify(old.status) !== JSON.stringify(v.status) || day(old) !== day(v))) { this.draw(this.atEnd()); this.list().then(() => { if (this.data) this.drawList(); }); }
+    if (v.same && (old.typing !== v.typing || old.writer !== v.writer || JSON.stringify(old.busy) !== JSON.stringify(v.busy) || JSON.stringify(old.status) !== JSON.stringify(v.status) || day(old) !== day(v))) { this.draw(this.atEnd()); this.list().then(() => { if (this.data) this.drawList(); }); }
     if (this.goEnd) { this.goEnd = false; this.toEnd(); }
     this.head(); this.bar(); this.seen();
     const fast = v.typing || v.busy || v.status || Date.now() < this.busyUntil;
@@ -213,7 +215,9 @@ const CHAT = {
   },
 
   // -------------------------------------------- zeichnen
-  title(v) { return v.title || (v.people?.length > 1 ? v.people.map(p => p.name.split(' ')[0]).join(', ') : v.person.name); },
+  title(v) { const p = v.people?.filter(p => !p.gone); return v.title || (p?.length > 1 ? p.map(p => p.name.split(' ')[0]).join(', ') : v.person.name); },
+  /* Wer hat das geschrieben? Nur in Gruppen steht mehr als eine Figur zur Wahl */
+  by(m) { return m.me ? 'Du' : this.view.people?.find(p => p.id === m.who)?.name || this.view.person.name; },
   day(t) {
     const d = new Date(t * 1000), n = new Date((this.view?.clock.now || Date.now() / 1000) * 1000), z = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const diff = Math.round((z(n) - z(d)) / 864e5);
@@ -223,24 +227,26 @@ const CHAT = {
     const v = this.view, log = $('#ch-log'); if (!v || !log) return;
     const time = t => new Date(t * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
     const text = t => esc(t).replace(/\n/g, '<br>');
-    const tale = v.mode === 'rollenspiel', final = this.msgs.filter(m => m.kind === 'text').pop();
-    let day = '', prev = null, h = v.more ? '<div class="ch-mid hint">Ältere Nachrichten werden geladen …</div>' : tale ? STORY.begin(v) : `<div class="ch-mid ch-begin">${this.avatar(v.person.name, v.person.picture)}<b>${esc(v.person.name)}</b><span class="hint">${esc(v.person.start)}</span></div>`;
+    const tale = v.mode === 'rollenspiel', group = GROUP.on(v), final = this.msgs.filter(m => m.kind === 'text').pop();
+    let day = '', prev = null, h = v.more ? '<div class="ch-mid hint">Ältere Nachrichten werden geladen …</div>' : tale ? STORY.begin(v) : group ? `<div class="ch-mid ch-begin"><b>${esc(this.title(v))}</b><span class="hint">Hier lesen alle mit: ${esc(GROUP.there(v).map(p => p.name).join(', '))} und du.</span></div>`
+      : `<div class="ch-mid ch-begin">${this.avatar(v.person.name, v.person.picture)}<b>${esc(v.person.name)}</b><span class="hint">${esc(v.person.start)}</span></div>`;
     for (const m of this.msgs) {
       if (tale) { h += STORY.row(m, v, m === final); continue; }
       const d = this.day(m.at);
       if (d !== day) { h += `<div class="ch-mid"><span>${esc(d)}</span></div>`; day = d; prev = null; }
       if (m.kind === 'zeit') { h += `<div class="ch-mid"><span>⏩ ${esc(m.text)}</span></div>`; prev = null; continue; }
+      if (m.kind === 'hinweis') { h += `<div class="ch-mid"><span>${esc(m.text)}</span></div>`; prev = null; continue; }
       if (m.kind === 'gelesen') { h += '<div class="ch-mid ch-read">gelesen</div>'; prev = null; continue; }
-      const joined = prev && prev.me === m.me && m.at - prev.at < 180; prev = m;
+      const joined = prev && prev.who === m.who && m.at - prev.at < 180, face = group && !m.me; prev = m;
       const acts = `<span class="ch-acts"><button data-a="reply" title="Antworten">↩</button><button data-a="copy" title="Kopieren">⧉</button><button data-a="del" title="Löschen">🗑</button></span>`;
-      h += `<div class="ch-row ${m.me ? 'me' : ''} ${joined ? 'joined' : ''}" data-id="${m.id}"><div class="ch-b">${m.reply ? `<div class="ch-q" data-a="goto" data-to="${m.reply.id}"><b>${m.reply.me ? 'Du' : esc(v.person.name)}</b> ${esc(m.reply.text)}</div>` : ''}${text(m.text)}<span class="ch-time">${time(m.at)}${m.me ? ` <i class="${m.id <= v.seen ? 'on' : ''}" title="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${TICK}${m.id <= v.seen ? TICK : ''}</i>` : ''}</span></div>${acts}</div>`;
+      h += `<div class="ch-row ${m.me ? 'me' : ''} ${joined ? 'joined' : ''}" data-id="${m.id}">${face ? joined ? '<span class="ch-av ch-gap"></span>' : this.avatar(this.by(m), GROUP.person(m.who)?.picture) : ''}<div class="ch-b">${face && !joined ? `<div class="ch-who" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}</div>` : ''}${m.reply ? `<div class="ch-q" data-a="goto" data-to="${m.reply.id}">${m.reply.id ? `<b>${esc(this.by(m.reply))}</b> ` : ''}${esc(m.reply.text)}</div>` : ''}${text(m.text)}<span class="ch-time">${time(m.at)}${m.me ? ` <i class="${m.id <= v.seen ? 'on' : ''}" title="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${TICK}${m.id <= v.seen ? TICK : ''}</i>` : ''}</span></div>${acts}</div>`;
     }
     for (const p of this.pending) h += `<div class="ch-row me"><div class="ch-b wait">${text(p.text)}<span class="ch-time">${p.error ? '' : 'wird gesendet …'}</span></div></div>`
       + (p.error ? `<div class="ch-mid err">${esc(p.error)} <button class="btn tiny" data-a="${p.refused ? 'edit' : 'again'}" data-uuid="${p.uuid}">${p.refused ? 'Bearbeiten' : 'Nochmal senden'}</button> <button class="btn tiny" data-a="drop" data-uuid="${p.uuid}">Verwerfen</button></div>` : '');
     if (tale) h += (v.typing || v.busy ? STORY.dots(v) : '') + STORY.tools(v, final);
-    else if (v.typing) h += '<div class="ch-row"><div class="ch-b ch-dots"><i></i><i></i><i></i></div></div>';
+    else if (v.typing) h += `<div class="ch-row">${group ? this.avatar(this.by({ who: v.writer }), GROUP.person(v.writer)?.picture) : ''}` + '<div class="ch-b ch-dots"><i></i><i></i><i></i></div></div>';
     if (v.status) h += `<div class="ch-mid ${v.status.state === 'fehler' ? 'err' : ''}">${esc(v.status.text)} ${v.status.again && v.status.state === 'fehler' ? '<button class="btn tiny" data-a="retry">Nochmal versuchen</button>' : ''} <button class="btn tiny" data-a="skip">${v.status.state === 'fehler' ? 'Ausblenden' : 'Nicht mehr warten'}</button></div>`;
-    if (!tale && !this.msgs.some(m => !['zeit', 'gelesen'].includes(m.kind)) && !this.pending.length && !v.typing && !v.status) h += `<div class="ch-mid"><button class="btn small" data-a="first">${esc(v.person.name)} zuerst schreiben lassen</button></div>`;
+    if (!tale && !this.msgs.some(m => !['zeit', 'gelesen', 'hinweis'].includes(m.kind)) && !this.pending.length && !v.typing && !v.busy && !v.status) h += `<div class="ch-mid"><button class="btn small" data-a="first">${group ? 'Die anderen anfangen lassen' : esc(v.person.name) + ' zuerst schreiben lassen'}</button></div>`;
     // Nur bei Änderungen neu zeichnen: Jedes Verschieben schließt offene Menüs und hebt Markierungen auf
     if (log._html !== h) { const top = log.scrollTop; log._html = h; log.innerHTML = h; if (!end) log.scrollTop = top; }
     if (end) log.scrollTop = log.scrollHeight;
@@ -248,21 +254,23 @@ const CHAT = {
   head() {
     const v = this.view, el = $('#ch-head'); if (!v) return;
     STORY.cast(v); $('#ch-in').placeholder = v.mode === 'rollenspiel' ? 'Was tust oder sagst du?' : 'Nachricht';
-    const tale = v.mode === 'rollenspiel', busy = tale && v.busy && STORY.person(v.busy.who)?.name.split(' ')[0], about = v.people?.length > 1 ? v.people.map(p => p.name).join(', ') : v.person.about;
-    const c = v.clock, html = `${this.avatar(this.title(v), v.people?.length > 1 ? null : v.person.picture)}<div class="ch-t"><b>${esc(this.title(v))}</b><small>${v.typing ? `<i>${busy ? esc(busy) + ' ' : ''}schreibt …</i>` : esc(about)}</small></div>
+    const tale = v.mode === 'rollenspiel', group = GROUP.on(v), there = v.people?.filter(p => !p.gone) || [], writes = tale ? v.busy?.who : group ? v.writer : 0, busy = writes && v.people.find(p => p.id === writes)?.name.split(' ')[0];
+    const about = group && !v.title ? 'Gruppe' : there.length > 1 ? there.map(p => p.name).join(', ') : v.person.about;
+    const c = v.clock, html = `${there.length > 1 ? this.pair(there.map(p => p.name)) : this.avatar(this.title(v), v.person.picture)}<div class="ch-t"><b>${esc(this.title(v))}</b><small>${v.typing ? `<i>${busy ? esc(busy) + ' ' : ''}schreibt …</i>` : esc(about)}</small></div>
       ${!tale && c.lead > 60 ? `<span class="chip act" title="Die Zeit im Chat ist der echten voraus. Gehst du weg, bleibt sie stehen, bis die echte Uhr sie eingeholt hat.">⏩ Hier ist es ${esc(c.label)}</span>` : ''}
-      <button class="btn small" data-h="find" title="Suchen">🔍</button>${tale ? '<button class="btn small" data-h="scene" title="Szene, eigene Rolle und Länge der Antworten">⚙ Szene</button>' : '<button class="btn small" data-h="jump" title="Zeit vorspulen">⏩ Zeit</button>'}<button class="btn small" data-h="more" title="Mehr">⋮</button>`;
+      <button class="btn small" data-h="find" title="Suchen">🔍</button>${tale ? '<button class="btn small" data-h="scene" title="Szene, eigene Rolle und Länge der Antworten">⚙ Szene</button>' : (group ? '<button class="btn small" data-h="watch" title="Zusehen, wie sie miteinander schreiben">👀 Zusehen</button>' : '') + '<button class="btn small" data-h="jump" title="Zeit vorspulen">⏩ Zeit</button>'}<button class="btn small" data-h="more" title="Mehr">⋮</button>`;
     if (el.dataset.html === html) return;
     el.dataset.html = html; el.innerHTML = html;
     $('[data-h=find]', el).onclick = () => this.find($('#ch-find').classList.contains('hidden'));
     if (tale) $('[data-h=scene]', el).onclick = () => STORY.settings(); else $('[data-h=jump]', el).onclick = e => this.jumpMenu(e);
+    if (group) $('[data-h=watch]', el).onclick = e => GROUP.watchMenu(e);
     $('[data-h=more]', el).onclick = e => this.menu(e);
   },
   bar() {
     const el = $('#ch-bar'), n = this.view?.undo;
     const h = this.lost ? '<span class="err">Keine Verbindung zu WAI Studio. Ich versuche es weiter …</span>'
       : n ? `<span>${n === 1 ? 'Nachricht' : n + ' Nachrichten'} gelöscht. Nach zehn Minuten ist das endgültig.</span><button class="btn tiny" data-b="undo">Rückgängig</button>`
-      : this.view?.paused ? `<span>Kontakt pausiert. ${esc(this.view.person.name)} schreibt dir erst wieder, wenn du schreibst.</span><button class="btn tiny" data-b="resume">Rückgängig</button>` : '';
+      : this.view?.paused ? `<span>${GROUP.on(this.view) ? 'Gruppe pausiert. Hier schreibt erst wieder jemand, wenn du schreibst.' : `Kontakt pausiert. ${esc(this.view.person.name)} schreibt dir erst wieder, wenn du schreibst.`}</span><button class="btn tiny" data-b="resume">Rückgängig</button>` : '';
     if (el.dataset.h !== h) {
       el.dataset.h = h; el.innerHTML = h; el.classList.toggle('hidden', !h);
       const u = $('[data-b=undo]', el); if (u) u.onclick = () => this.act('undo');
@@ -273,7 +281,7 @@ const CHAT = {
   // -------------------------------------------- schreiben
   setReply(m) {
     this.reply = m; const el = $('#ch-reply'); el.classList.toggle('hidden', !m);
-    if (m) { el.innerHTML = `<div class="ch-q"><b>${m.me ? 'Du' : esc(this.view.person.name)}</b> ${esc(m.text.slice(0, 160))}</div><button class="btn tiny" title="Doch nicht antworten">✕</button>`; $('button', el).onclick = () => this.setReply(null); }
+    if (m) { el.innerHTML = `<div class="ch-q"><b>${esc(this.by(m))}</b> ${esc(m.text.slice(0, 160))}</div><button class="btn tiny" title="Doch nicht antworten">✕</button>`; $('button', el).onclick = () => this.setReply(null); }
   },
   send() {
     const inp = $('#ch-in'), text = inp.value.trim(); if (!text || !this.key) return;
@@ -300,7 +308,7 @@ const CHAT = {
     if (this.view) this.view.tag = ''; this.poll(true);
   },
   async remove(m) {
-    const yes = await ask(`Diese Nachricht löschen?${m.me && this.view.mode !== 'rollenspiel' ? ` ${this.view.person.name} weiß dann auch nicht mehr, was darin stand.` : ''}`, { ok: 'Löschen', danger: true });
+    const yes = await ask(`Diese Nachricht löschen?${m.me && this.view.mode !== 'rollenspiel' ? GROUP.on(this.view) ? ' Die anderen wissen dann auch nicht mehr, was darin stand.' : ` ${this.view.person.name} weiß dann auch nicht mehr, was darin stand.` : ''}`, { ok: 'Löschen', danger: true });
     $('#ch-in').focus(); if (yes) this.act('remove', { ids: [m.id] });
   },
 
@@ -310,7 +318,7 @@ const CHAT = {
     const el = $('#ch-hits'); if (q.trim().length < 2) { el.innerHTML = ''; return; }
     let r; try { r = await api(`/api/chat/c/${this.key}/search?q=${encodeURIComponent(q)}`); } catch (e) { return toast(e.message, 'err'); }
     if ($('#ch-find input').value !== q) return;
-    el.innerHTML = r.map(m => `<button data-to="${m.id}"><small>${m.me ? 'Du' : esc(this.view.person.name)} · ${esc(m.when)}</small>${esc(m.text)}</button>`).join('') || '<div class="hint">Nichts gefunden.</div>';
+    el.innerHTML = r.map(m => `<button data-to="${m.id}"><small>${m.me ? 'Du' : esc(m.who || this.view.person.name)} · ${esc(m.when)}</small>${esc(m.text)}</button>`).join('') || '<div class="hint">Nichts gefunden.</div>';
     $$('button', el).forEach(b => b.onclick = () => this.jumpTo(+b.dataset.to));
   },
   async jumpTo(id) {
@@ -328,31 +336,41 @@ const CHAT = {
     const o = this.view.options || [];
     this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); $('#ch-in').focus(); } })) : [{ label: 'Weiter als einen Tag geht es nicht voraus', off: true }]);
   },
-  /* Wie oft und wann sie von sich aus schreibt */
-  options() {
-    const v = this.view, name = esc(v.person.name), opt = (l, on) => l.map(([k, t]) => `<option value="${k}"${k === on ? ' selected' : ''}>${t}</option>`).join('');
-    const el = modal(`<h2>${name}</h2>
-      <div class="srow"><span><b>Schreibt von sich aus</b><span class="hint">Am Anfang seltener, wenn ihr euch gut kennt, öfter. Antwortest du nicht, lässt sie dich in Ruhe.</span></span>
+  /* Wie oft und wann von sich aus geschrieben wird. who: Name der Figur oder „die Gruppe“ */
+  optionRows(v, who) {
+    const opt = (l, on) => l.map(([k, t]) => `<option value="${k}"${k === on ? ' selected' : ''}>${t}</option>`).join('');
+    return `<div class="srow"><span><b>Wie oft</b><span class="hint">Am Anfang seltener, wenn ihr euch gut kennt, öfter. Antwortest du nicht, wird es von selbst still.</span></span>
         <select id="ch-o-often">${opt([['aus', 'Nie'], ['selten', 'Selten, etwa zweimal die Woche'], ['normal', 'Normal, etwa einmal am Tag'], ['oft', 'Oft, mehrmals am Tag']], v.initiative)}</select></div>
-      <div class="srow"><span><b>Wann</b><span class="hint">Zum Schreiben braucht sie die Grafikkarte. Beim Spielen kommt nur, was vorher schon geschrieben war oder noch Platz findet. Gilt für alle Figuren.</span></span>
+      <div class="srow"><span><b>Wann</b><span class="hint">Schreiben braucht die Grafikkarte. Beim Spielen kommt nur, was vorher schon geschrieben war oder noch Platz findet. Gilt für alle Figuren.</span></span>
         <select id="ch-o-when">${opt([['frei', 'Nur, wenn der PC frei ist'], ['immer', 'Immer, auch beim Spielen']], v.when)}</select></div>
-      <label class="srow"><span><b>Kontakt pausieren</b><span class="hint">${name} schreibt erst wieder, wenn du schreibst. Das passiert auch, wenn du „lass mich in Ruhe“ schreibst.</span></span>
+      <label class="srow"><span><b>Pause</b><span class="hint">${who === 'die Gruppe' ? 'Hier schreibt erst wieder jemand' : esc(who) + ' schreibt erst wieder'}, wenn du schreibst. Das passiert auch, wenn du „lass mich in Ruhe“ schreibst.</span></span>
         <input type="checkbox" class="tgl" id="ch-o-pause"${v.paused ? ' checked' : ''}></label>
-      <p class="hint">WAI Studio muss dafür laufen, zum Beispiel neben der Uhr. Meldungen stellst du unter Einstellungen → Benachrichtigungen ein.</p>`);
+      <p class="hint">WAI Studio muss dafür laufen, zum Beispiel neben der Uhr. Meldungen stellst du unter Einstellungen → Benachrichtigungen ein.</p>`;
+  },
+  options() { this.bindOptions(modal(`<h2>${esc(this.view.person.name)} schreibt von sich aus</h2>${this.optionRows(this.view, this.view.person.name)}`)); },
+  bindOptions(el) {
     $('#ch-o-often', el).onchange = e => this.act('options', { initiative: e.target.value });
     $('#ch-o-pause', el).onchange = e => this.act('options', { pause: e.target.checked });
     $('#ch-o-when', el).onchange = async e => { try { await post('/api/chat/when', { when: e.target.value }); this.view.tag = ''; this.poll(true); } catch (x) { toast(x.message, 'err'); } };
   },
   menu(ev) {
     if (this.view.mode === 'rollenspiel') return this.pop(ev, STORY.menu());
+    if (GROUP.on(this.view)) return this.pop(ev, GROUP.menu());
     const w = this.data.chats.find(c => c.key === this.key)?.world;
-    this.pop(ev, [{ label: '⚙ Wann sie schreibt …', act: () => this.options() }, { label: '↺ Von vorn beginnen …', act: async () => {
+    this.pop(ev, [{ label: '⚙ Von sich aus schreiben …', act: () => this.options() }, { label: '↺ Von vorn beginnen …', act: async () => {
       if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
       this.leave(w, false);
     } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {
       if (!await ask('Alle Nachrichten, Erinnerungen und Sicherungen dieser Welt endgültig löschen? Das lässt sich nicht zurücknehmen.', { ok: 'Endgültig löschen', danger: true })) return;
       this.leave(w, true);
     } }]);
+  },
+  /* Geschichte oder Gruppe endgültig löschen */
+  async dropChat(k, later) {
+    try { if (!(await del(`/api/chat/c/${k}`)).done) toast(later); } catch (e) { return toast(e.message, 'err'); }
+    for (const x of ['draft', 'unsent']) localStorage.removeItem(`wai-chat-${x}-${k}`);
+    if (this.key === k) this.key = null;
+    this.open();
   },
   async leave(w, forever) {
     try { if (!(await post(`/api/chat/worlds/${w}/restart`, { forever })).done) toast('Ein anderes Programm hält noch Dateien des Chats fest. Sie werden gelöscht, sobald es geht.'); } catch (e) { return toast(e.message, 'err'); }

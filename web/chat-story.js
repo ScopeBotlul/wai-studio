@@ -121,9 +121,7 @@ const STORY = {
       { label: '✚ Neue Geschichte …', act: () => this.create() },
       { label: '🗑 Geschichte löschen …', danger: true, act: async () => {
         if (!await ask(`„${CHAT.title(v)}“ endgültig löschen, auch aus den Sicherungen? Das lässt sich nicht zurücknehmen.`, { ok: 'Endgültig löschen', danger: true })) return;
-        try { if (!(await del(`/api/chat/c/${k}`)).done) toast('Die Geschichte ist gelöscht. Ihre Sicherungen verschwinden, sobald sie niemand mehr festhält.'); } catch (e) { return toast(e.message, 'err'); }
-        for (const x of ['draft', 'unsent']) localStorage.removeItem(`wai-chat-${x}-${k}`);
-        CHAT.key = null; CHAT.open();
+        CHAT.dropChat(k, 'Die Geschichte ist gelöscht. Ihre Sicherungen verschwinden, sobald sie niemand mehr festhält.');
       } }];
   },
 };
