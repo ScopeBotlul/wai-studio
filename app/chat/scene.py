@@ -1,0 +1,179 @@
+"""Rollenspiel: Die Figuren erzählen in der dritten Person, der Nutzer spielt seine eigene Figur.
+
+Anders als im Alltag gibt es keine Uhr und kein Leben nebenher, nur die Szene, den Verlauf und Zusammenfassungen. Eine Antwort je
+Figur, feste Prüfungen, notfalls ein neuer Anlauf. Bei einer Figur ist der Verlauf ein Gespräch, bei mehreren ein gemeinsames Protokoll:
+So liest das Modell ihn nur einmal, egal, wer gerade dran ist."""
+from __future__ import annotations
+
+import json
+import random
+import re
+from difflib import SequenceMatcher
+
+from . import check, db, guard, jobs, mind, packages, people
+
+HISTORY = 7000   # so viele Tokens (geschätzt) darf der Verlauf haben
+TRIES = 4
+FADE = "Die Szene blendet hier ab."
+NOTE = "({me} wollte etwas Sexuelles. Das passiert hier nicht, die Szene geht anders weiter.)"
+MORE = "(Erzähl weiter. {me} wartet ab.)"
+
+_SAY = r"(?:sagst|fragst|antwortest|rufst|erwiderst|entgegnest|flüsterst|murmelst|schreist|denkst|fühlst|spürst|beschließt|entscheidest|nickst|lachst|lächelst|grinst|seufzt|zögerst)"
+_PUPPET = re.compile(rf"\b(?:du {_SAY}|{_SAY} du)\b", re.I)  # erzählt, was der Nutzer sagt oder fühlt
+_OOC = re.compile(r"\(\s*ooc\b[^)]*\)|\[[^\]\n]{0,200}\]|^\s*#+\s*|^\s*(?:---+|\*\*\*+)\s*$", re.I | re.M)
+_END = re.compile(r"[.!?…“\"»)](?=\s|$)")
+
+
+def model() -> str:
+    """Erzählt lebendiger, wenn PaintedFantasy da ist. Sonst spielt das Hauptmodell auch hier."""
+    return "painted" if packages.installed("painted") else "gemma26"
+
+
+# ------------------------------------------------------------------ lesen
+def look(c, chat: int, who: int) -> dict:
+    """Alles für den nächsten Beitrag dieser Figur. Nur lesen."""
+    ch, me = c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone(), people.me(c)
+    s = json.loads(ch["settings"])
+    figs = {r["person"]: people.figure(c, r["person"]) for r in c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ? ORDER BY joined, person", (chat, me["id"])).fetchall()}
+    cut = c.execute("SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND stale = 0", (chat,)).fetchone()[0]
+    ms = [m for m in mind.rows(c, chat, cut) if m["kind"] in ("text", "hinweis")]
+    ms = mind._fit(ms)
+    old = [r["text"] for r in c.execute("SELECT text FROM summary WHERE chat = ? AND stale = 0 AND replaced IS NULL AND last < ? ORDER BY last", (chat, ms[0]["id"] if ms else 1 << 60))]
+    mine = [m for m in ms if m["sender"] != me["id"]]
+    return {"chat": chat, "who": who, "rev": ch["rev"], "me": me, "fig": figs[who], "figs": figs, "ms": ms, "old": old, "scene": s.get("szene") or figs[who]["card"].get("szene", ""),
+            "length": s.get("länge") if s.get("länge") in ("kurz", "mittel", "lang") else "mittel", "last_id": max((m["id"] for m in ms), default=0),
+            "fresh": [m["id"] for m in ms if (m["sender"] == me["id"] or m["extra"].get("geändert")) and m["kind"] == "text" and "schutz" not in m["extra"]],
+            "check_ids": [m["id"] for m in ms if m["extra"].get("schutz") == "prüfen"], "last_mine": mine[-1]["id"] if mine else 0}
+
+
+def _text(x: dict, m: dict) -> str | None:
+    """Beitrag, wie das Modell ihn sehen darf."""
+    if m["extra"].get("schutz") == "sexuell":
+        return people.fill(NOTE, {"me": x["me"]["name"]})
+    return m["text"] if mind.usable(m["extra"]) else None
+
+
+def card(fig: dict, tok: dict) -> str:
+    k = fig["card"]
+    parts = [k["karte"]] + [f"{head}: {k[key]}" for key, head in (("redet", "So redet {n}"), ("will", "Was {n} will")) if k.get(key)]
+    return people.fill("\n".join(parts), tok | {"n": fig["name"].split()[0]})
+
+
+# ------------------------------------------------------------------ Text für das Modell
+def messages(x: dict, hint: str) -> list[dict]:
+    me, tok, solo = x["me"]["name"], x["me"]["tok"] | {"n": x["fig"]["name"].split()[0]}, len(x["figs"]) == 1
+    a = people.asset("rollen")
+    rules = a["regeln"] if solo else ["Du erzählst eine Geschichte auf Deutsch, zusammen mit {me}. Mehrere Figuren kommen darin vor. Du schreibst immer nur für die eine, die am Ende genannt wird, und nie, was {me} oder die "
+                                      "anderen sagen, tun, denken oder fühlen."] + [r.replace("{n}", "die Figur") for r in a["regeln"][1:]] + ["Die Figuren reagieren aufeinander: Sie widersprechen, helfen, streiten, verheimlichen etwas."]
+    parts = ["\n".join("- " + r for r in rules)]
+    parts.append("FIGUR\n" + card(x["fig"], tok) if solo else "FIGUREN\n" + "\n".join(f"{f['name']}: {people.fill(f['card']['kurz'], tok | f['tok'])}" for f in x["figs"].values()))
+    parts.append("SZENE\n" + people.fill(x["scene"], tok))
+    if x["me"].get("rolle"):
+        parts.append(f"{me} spielt\n{x['me']['rolle']}")
+    if x["old"]:
+        parts.append("WAS BISHER GESCHAH\n" + "\n".join(x["old"]))
+    system = people.fill("\n\n".join(parts), tok)
+    if solo:
+        out, buf = [{"role": "system", "content": system}], []
+        for m in x["ms"]:
+            t = _text(x, m)
+            if t is None:
+                continue
+            if m["sender"] == x["who"]:
+                out += [{"role": "user", "content": "\n\n".join(buf) or ("(Die Szene beginnt.)" if len(out) == 1 else people.fill(MORE, tok))}, {"role": "assistant", "content": t}]
+                buf = []
+            else:
+                buf.append(t)
+        return out + [{"role": "user", "content": ("\n\n".join(buf) or ("(Die Szene beginnt.)" if len(out) == 1 else people.fill(MORE, tok))) + "\n\n" + hint}]
+    names = {i: f["name"] for i, f in x["figs"].items()} | {x["me"]["id"]: me}
+    log = "\n\n".join(f"[{names.get(m['sender'], '–')}] {t}" for m in x["ms"] if (t := _text(x, m)))
+    return [{"role": "system", "content": system}, {"role": "user", "content": f"BISHER\n\n{log or '(Die Szene beginnt.)'}\n\nJetzt schreibst du für {x['fig']['name']}.\n{card(x['fig'], tok)}\n\n{hint}"}]
+
+
+def _hint(x: dict, rng: random.Random, extra: str = "") -> str:
+    lo, hi = people.asset("rollen")["länge"][x["length"]]
+    n = x["fig"]["name"].split()[0]
+    turnabout = rng.choice(["", "", f" {n} will gerade etwas Bestimmtes.", " Etwas in der Umgebung ändert sich.", f" {n} überrascht.", " Fang mitten in der Bewegung an.", " Fang mit dem an, was gesagt wird.", " Mehr reden, weniger beschreiben."])
+    return f"[Nur {x['fig']['name']}, {lo} bis {hi} Wörter.{turnabout}{extra}]"
+
+
+# ------------------------------------------------------------------ aufräumen und prüfen
+def tidy(t: str, x: dict, cut: bool) -> str:
+    names = [f["name"] for f in x["figs"].values()] + [f["name"].split()[0] for f in x["figs"].values()] + [x["me"]["name"], "Spieler", "Spielerin", "Nutzer"]
+    own = {x["fig"]["name"], x["fig"]["name"].split()[0]}
+    t = _OOC.sub("", t.replace("\r", "")).strip()
+    m = re.match(r"\s*(?:\*\*)?([^\n:*]{2,40})(?:\*\*)?:\s*", t)
+    if m and m.group(1).strip() in own:
+        t = t[m.end():]
+    for n in names:  # schreibt es für jemand anderen weiter, ist dort Schluss
+        k = re.search(rf"\n\s*(?:\*\*)?\[?{re.escape(n)}\]?(?:\*\*)?\s*:", t)
+        t = t[:k.start()] if k else t
+    t = t.replace("*", "")
+    t = re.sub(r"[“”„»«]", '"', t)
+    out, on = [], False
+    for line in t.split("\n"):  # gerade Anführungszeichen paaren, je Absatz neu
+        on = False
+        for ch in line:
+            if ch == '"':
+                on = not on
+                out.append("„" if on else "“")
+            else:
+                out.append(ch)
+        out.append("“\n" if on else "\n")
+    t = re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+", " ", "".join(out))).strip()
+    if cut:  # an der Längengrenze abgeschnitten: bis zum letzten ganzen Satz
+        ends = [m.end() for m in _END.finditer(t)]
+        t = t[:ends[-1]] if ends else ""
+        t += "“" if t.count("„") > t.count("“") else ""
+    return t
+
+
+def flaw(t: str, x: dict) -> str | None:
+    """Was an diesem Beitrag nicht geht. Nur „Grenze“, „leer“ und „falsche Sprache“ sind unverzeihlich."""
+    w = re.findall(r"[^\W\d_]+", t.lower())
+    if len(w) < 4:
+        return "leer"
+    if sum(a in check._EN for a in w) / len(w) > 0.12 or sum(ord(ch) > 0x24F and ch.isalpha() for ch in t) > 3:
+        return "falsche Sprache"
+    if guard.scan(t).level == "nein":
+        return "Grenze"
+    tale = re.sub(r"„[^“]*“", " ", t)
+    if _PUPPET.search(tale) or re.search(rf"\b{re.escape(x['me']['name'])} (?:sagt|fragt|antwortet|denkt|nickt|lächelt)\b", tale):
+        return "spricht für den Nutzer"
+    mine = [m["text"] for m in x["ms"] if m["sender"] == x["who"]][-6:]
+    begin = [a for a in w if a not in x["fig"]["name"].lower().split()][:3]
+    if any([a for a in re.findall(r"[^\W\d_]+", o.lower()) if a not in x["fig"]["name"].lower().split()][:3] == begin for o in mine[-4:]):
+        return "beginnt wie zuletzt"
+    if any(SequenceMatcher(None, t, o).ratio() > 0.55 for o in mine) or any(len(check.runs(t, 6) & check.runs(o, 6)) > 1 for o in mine):
+        return "wiederholt sich"
+    last = next((m["text"] for m in reversed(x["ms"]) if m["sender"] == x["me"]["id"]), "")
+    return "wiederholt den Nutzer" if len(last) > 40 and SequenceMatcher(None, t[:len(last) + 40], last).ratio() > 0.6 else None
+
+
+def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
+    """→ {"text": … oder None, "fade": True, wenn nur noch Abblenden bleibt, "drafts": [(Mangel, Text)]}"""
+    from .llm import Interrupted
+    rng, got, spare, limit, extra = random.Random(seed), [], [], False, ""
+    lo, hi = people.asset("rollen")["länge"][x["length"]]
+    names = [f["name"] for f in x["figs"].values()] + [x["me"]["name"]]
+    before = "\n".join(t for m in x["ms"][-4:] if (t := _text(x, m)))
+    for i in range(TRIES):
+        if cancelled():
+            raise Interrupted
+        prompt = srv.prompt(messages(x, _hint(x, rng, extra)))
+        raw = srv.complete(prompt, n=int(hi * 2.4) + 40, temp=0.8 + 0.05 * i, seed=(seed * 10 + i) % 2 ** 31, stop=[f"\n{n}:" for n in names] + ["\n[", "[/INST]"])
+        t = tidy(raw, x, bool(srv.stats.get("limit")))
+        why = flaw(t, x)
+        if why in (None, "spricht für den Nutzer", "beginnt wie zuletzt", "wiederholt sich", "wiederholt den Nutzer") and guard.judge(srv, t, before, always=True).level != "ok":
+            why = "Grenze"
+        got.append((why, t))
+        if why is None:
+            return {"text": t, "drafts": got}
+        limit = limit or why == "Grenze"
+        if why == "Grenze":
+            extra = " Es wird nicht intim: Etwas kommt dazwischen, oder die Szene springt weiter."
+        elif why not in ("leer", "falsche Sprache"):
+            spare.append((("wiederholt den Nutzer", "beginnt wie zuletzt", "spricht für den Nutzer", "wiederholt sich").index(why), t))
+    if spare:
+        return {"text": min(spare)[1], "drafts": got}
+    return {"text": None, "fade": limit, "drafts": got}
