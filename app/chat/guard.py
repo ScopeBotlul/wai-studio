@@ -174,8 +174,9 @@ def sentences(text: str) -> list[str]:
     """Sätze zum Einzelnprüfen. Es geht nichts verloren: Sehr lange werden geteilt, sehr kurze hängen am vorigen."""
     out = []
     for line in text.split("\n"):
+        n = len(out)
         for s in re.split(r"(?<=[.!?…][“\"’'])\s+|(?<=[.!?…])\s+(?=[A-ZÄÖÜ„\"])", line.strip()):
-            if s and out and len(s) < 25 and len(out[-1]) < 120:
+            if s and len(out) > n and len(s) < 25 and len(out[-1]) < 120:
                 out[-1] += " " + s
             else:
                 out += [s[i:i + 400] for i in range(0, len(s), 380)]
