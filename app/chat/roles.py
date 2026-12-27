@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import random
 
-from . import chats, clock, db, group, guard, people, scene
+from . import chats, clock, db, group, guard, meet, people, scene
 
 MOST = 5          # so viele Figuren höchstens in einer Geschichte
 LENGTHS = ("kurz", "mittel", "lang")
@@ -31,8 +31,11 @@ def _world() -> db.World:
 
 def _find(k: str) -> tuple[db.World, int]:
     w, chat = chats.find(k)
-    if w.kind != "rollenspiel":
-        raise ValueError("Das geht nur im Rollenspiel.")
+    with w.read() as c:
+        if not scene.is_tale(w, c, chat):
+            raise ValueError("Das geht nur im Rollenspiel.")
+        if (meet.of(c, chat) or {}).get("ende"):
+            raise ValueError("Dieses Treffen ist vorbei.")
     return w, chat
 
 
@@ -123,6 +126,8 @@ def story(k: str, text=None, length=None, role=None, title=None):
         new["länge"] = length
     title = None if title is None else _free_text(title, 60, "Der Titel")
     with w.write() as c:
+        if meet.of(c, chat) and new.keys() - {"länge"}:
+            raise ValueError("Bei einem Treffen lässt sich nur die Länge der Antworten ändern.")
         s = json.loads(c.execute("SELECT settings FROM chat WHERE id = ?", (chat,)).fetchone()[0]) | new
         c.execute("UPDATE chat SET settings = ?, title = COALESCE(?, title) WHERE id = ?", (json.dumps(s, ensure_ascii=False), title, chat))
     chats.changed(w.id, chat)
@@ -132,7 +137,7 @@ def drop(k: str) -> bool:
     """Geschichte oder Gruppe endgültig löschen. False: Der Rest (Sicherungen) verschwindet, sobald es geht."""
     w, chat = chats.find(k)
     with w.write() as c:
-        if w.kind != "rollenspiel" and not group.is_group(c, chat):
+        if w.kind != "rollenspiel" and (not group.is_group(c, chat) or scene.is_tale(w, c, chat)):
             raise ValueError("Das geht nur bei Geschichten und Gruppen.")
         t = chats._turn(c, chat)
         c.execute("UPDATE chat SET turn = NULL, rev = rev + 1, archived = 1 WHERE id = ?", (chat,))

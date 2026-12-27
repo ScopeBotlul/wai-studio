@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException
 
-from . import chats, group, packages, people, roles
+from . import chats, group, meet, packages, people, roles
 
 shared = APIRouter(prefix="/api/chat")
 pc = APIRouter(prefix="/api/chat")
@@ -128,6 +128,26 @@ def role_on(k: str, body: dict = Body(...)):
     who, n = body.get("who"), body.get("n", 1)
     _call(roles.go_on, k, who if isinstance(who, int) else None, n if isinstance(n, int) else 1)
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ Treffen
+@shared.post("/c/{k}/meet")
+def meet_decide(k: str, body: dict = Body(...)):
+    """Fällige Verabredung: how = szene, erzählt (mit text) oder ausfall."""
+    if chats.blocked or not packages.ready():
+        raise HTTPException(409, chats.blocked or "Das Sprachmodell ist noch nicht installiert (Update-Center → Chat).")
+    return {"key": _call(meet.decide, k, str(body.get("how", "")), body.get("text", ""))}
+
+
+@shared.post("/c/{k}/meet/end")
+def meet_end(k: str):
+    return {"key": _call(meet.end, k)}
+
+
+@shared.post("/c/{k}/meet/cancel")
+def meet_cancel(k: str):
+    """Szene verwerfen, die Verabredung bleibt offen."""
+    return {"key": _call(meet.cancel, k)}
 
 
 # ------------------------------------------------------------------ Gruppen und neue Bekannte im Alltag

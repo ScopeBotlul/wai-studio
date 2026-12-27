@@ -209,7 +209,15 @@ def advance(c, n: float) -> dict:
 
 
 # ------------------------------------------------------------------ was sie gerade tut, was war, was kommt
+def together(c, pid: int) -> str | None:
+    """Spielt der Nutzer gerade ein Treffen mit ihr? Dann der Satz, worum es geht."""
+    r = c.execute(f"SELECT title FROM plan WHERE person = ? AND kind = 'treffen' AND status = 'fällig' AND {db.live('plan')}", (pid,)).fetchone()
+    return r and r[0]
+
+
 def doing(c, fig: dict, me: dict, n: float) -> str:
+    if t := together(c, fig["id"]):
+        return f"Genau jetzt seid ihr zusammen unterwegs und schreibt euch nebenbei: {t}"
     m = c.execute(f"SELECT title FROM plan WHERE person = ? AND kind = 'treffen' AND status = 'angenommen' AND w_start <= ? AND w_end > ? AND {db.live('plan')}", (fig["id"], n, n)).fetchone()
     if m:
         return f"Genau jetzt wärt ihr verabredet: {m['title']}"
@@ -474,6 +482,11 @@ def reason(c, chat: int, fig: dict, me: dict, rel: dict, n: float, rng: random.R
         when = "Heute" if clock.local(r["w_at"]).date() == today else "Gestern"
         best.append(({1: 0.7, 2: 3, 3: 5}[r["tell"]], {"key": f"erlebnis:{r['event']}", "event": r["event"],
                                                       "text": f"{when} ist bei dir das passiert: {people.fill(r['text'], tok)} Das erzählst du {whom} in deinen eigenen Worten: kurz, aber so, dass man versteht, was daran komisch, ärgerlich oder schön war."}))
+    for r in c.execute(f"SELECT event.id, event.w_at, p.text FROM event JOIN perception p ON p.event = event.id AND p.person = ? JOIN source s ON s.tbl = 'event' AND s.row = event.id JOIN message m ON m.id = s.message "
+                       f"WHERE event.kind = 'treffen' AND m.chat = ? AND event.w_at > ? AND {db.live('event')}", (pid, chat, n - 20 * HOUR)).fetchall():
+        if not _done(c, chat, f"danach:{r['id']}", 30, n):
+            best.append((9, {"key": f"danach:{r['id']}", "text": f"Ihr habt euch {clock.ago(r['w_at'], n)} getroffen, jetzt bist du wieder für dich. So war es: {r['text']} Du schreibst {whom} noch eine Kleinigkeit dazu, "
+                             "die nur jemand schreiben kann, der dabei war. Kein Dankeschön und keine Zusammenfassung."}))
     chatted = c.execute("SELECT COUNT(*) FROM message WHERE chat = ? AND kind = 'text' AND deleted IS NULL", (chat,)).fetchone()[0]
     if chatted >= 30 and not c.execute("SELECT 1 FROM impulse WHERE chat = ? AND state = 'erledigt' AND reason LIKE '%\"frage:%' AND w_done > ?", (chat, n - 4 * DAY)).fetchone():
         left = [q for i, q in enumerate((life(fig) or {}).get("fragen", [])) if not _done(c, chat, f"frage:{i}", 400, n)]
@@ -490,7 +503,7 @@ def stale(c, chat: int, who: int, why: dict, n: float) -> bool:
     """Ist dieser Anlass inzwischen verbraucht? Zwischen dem Schreiben und dem Zustellen können Stunden liegen."""
     if why.get("event") and not c.execute("SELECT 1 FROM perception WHERE event = ? AND person = ? AND told = 0", (why["event"], who)).fetchone():
         return True
-    return why["key"].split(":")[0] in ("geburtstag", "fest", "vor", "nach", "treffen", "frage", "faden") and _done(c, chat, why["key"], 5, n)
+    return why["key"].split(":")[0] in ("geburtstag", "fest", "vor", "nach", "treffen", "danach", "frage", "faden") and _done(c, chat, why["key"], 5, n)
 
 
 def after_turn(c, chat: int, who: int, seed: random.Random, own: bool):
@@ -512,6 +525,8 @@ def after_jump(c, chat: int, seed: random.Random) -> bool:
     wrote = c.execute("SELECT 1 FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL", (chat, me["id"])).fetchone()
     if r["contact"] == "pause" or settings(c, chat)["initiative"] == "aus" or not wrote or unanswered(c, chat, who, me["id"])[0] >= 2 or seed.random() > 0.8 or away(c, people.figure(c, who), n):
         return False
+    if c.execute("SELECT 1 FROM plan WHERE chat = ? AND kind = 'treffen' AND status IN ('angenommen', 'fällig') AND w_start BETWEEN ? AND ?", (chat, n - 3 * HOUR, n + HOUR)).fetchone():
+        return False  # Ihr seht euch gleich
     c.execute("UPDATE impulse SET state = 'verfallen', w_to = 0 WHERE chat = ? AND state = 'offen' AND (series > 0 OR reason = 'sprung' OR w_from < ?)", (chat, n + SPACE))
     db.insert(c, "impulse", person=who, chat=chat, reason="sprung", w_from=n, w_to=n + 600)
     return True
@@ -524,6 +539,7 @@ def upkeep(c, chat: int, n: float, gap: float = 0) -> None:
     fig, rel = people.figure(c, who), people.relation(c, who, me["id"])
     r = c.execute("SELECT contact FROM chat WHERE id = ?", (chat,)).fetchone()
     late = c.execute("UPDATE impulse SET state = 'verfallen' WHERE chat = ? AND state = 'offen' AND w_to < ?", (chat, n)).rowcount
+    c.execute("UPDATE plan SET status = 'erledigt' WHERE chat = ? AND kind = 'treffen' AND status = 'angenommen' AND w_start < ?", (chat, n - 3 * DAY))  # Niemand hat gesagt, wie es war
     off = r["contact"] == "pause" or settings(c, chat)["initiative"] == "aus"
     if off:
         c.execute("UPDATE impulse SET state = 'verfallen' WHERE chat = ? AND state = 'offen'", (chat,))
@@ -558,9 +574,11 @@ def hold(c, imp, n: float) -> float | str | None:
         return "es kam eine neue Nachricht"
     if ch["turn"] and json.loads(ch["turn"])["state"] != "fehler" or c.execute("SELECT 1 FROM message WHERE chat = ? AND visible > ? AND at <= ?", (chat, now, now)).fetchone():
         return 20
-    if imp["reason"] in ("nachtrag", "sprung") and away(c, people.figure(c, who), n):
+    if together(c, who):
+        return 600
+    if imp["reason"] in ("nachtrag", "sprung", "danach") and away(c, people.figure(c, who), n):
         return "beschäftigt"
-    if imp["reason"] in ("nachtrag", "sprung"):
+    if imp["reason"] in ("nachtrag", "sprung", "danach"):
         return None
     last = c.execute("SELECT w_at FROM message WHERE chat = ? AND deleted IS NULL AND kind != 'zeit' ORDER BY id DESC LIMIT 1", (chat,)).fetchone()
     if last and 0 <= n - last["w_at"] < TALKING:

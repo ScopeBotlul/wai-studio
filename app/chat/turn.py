@@ -359,7 +359,7 @@ def deliver(w: db.World, imp: int, ready: dict, state: str) -> bool:
         if crowd:  # Darauf reagieren die anderen, wenn der PC noch frei ist
             from . import chats
             chats._plan(c, i["chat"], clock.real(), rest=random.Random(f"{imp}:wer").choice((1, 2, 2)), leise=1)
-        elif not i["series"] and i["reason"] != "sprung":
+        elif not i["series"] and i["reason"] not in ("sprung", "danach"):
             world.after_turn(c, i["chat"], i["person"], random.Random(f"{imp}:nachtrag"), own=True)
     return True
 

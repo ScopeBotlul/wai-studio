@@ -29,6 +29,11 @@ def model() -> str:
     return "painted" if packages.installed("painted") else "gemma26"
 
 
+def is_tale(w: db.World, c, chat: int) -> bool:
+    """Wird hier erzählt statt gechattet? Im Rollenspiel immer, im Alltag nur bei einem Treffen."""
+    return w.kind == "rollenspiel" or c.execute("SELECT archived FROM chat WHERE id = ?", (chat,)).fetchone()[0] == 2
+
+
 # ------------------------------------------------------------------ lesen
 def told(c, chat: int, until: int | None = None) -> tuple[int, list[str]]:
     """(bis wohin zusammengefasst ist, die Zusammenfassungen). Eine, aus deren Stelle etwas gelöscht wurde, gilt sofort nicht mehr:
@@ -45,11 +50,14 @@ def look(c, chat: int, who: int, until: int | None = None) -> dict:
     ch, me = c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone(), people.me(c)
     s = json.loads(ch["settings"])
     figs = {r["person"]: people.figure(c, r["person"]) for r in c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ? ORDER BY joined, person", (chat, me["id"])).fetchall()}
-    me["rolle"] = s.get("rolle", "")
+    me["rolle"], mt = s.get("rolle", ""), s.get("treffen")
+    if mt:  # Treffen im Alltag: Die Figur weiß, was sie aus dem Messenger weiß
+        from . import meet
+        figs[who]["card"] = figs[who]["card"] | {"karte": meet.card(c, figs[who], me, mt, len(figs) > 1)}
     cut, old = told(c, chat, until)
     ms = mind._fit([m for m in mind.rows(c, chat, cut, until and until - 1) if m["kind"] in ("text", "hinweis")])
     mine = [m for m in ms if m["sender"] != me["id"]]
-    return {"chat": chat, "who": who, "rev": ch["rev"], "me": me, "fig": figs[who], "figs": figs, "names": {i: f["name"] for i, f in figs.items()} | {me["id"]: me["name"]}, "ms": ms, "old": old, "scene": s.get("szene") or figs[who]["card"].get("szene", ""),
+    return {"chat": chat, "who": who, "rev": ch["rev"], "meet": bool(mt), "me": me, "fig": figs[who], "figs": figs, "names": {i: f["name"] for i, f in figs.items()} | {me["id"]: me["name"]}, "ms": ms, "old": old, "scene": s.get("szene") or figs[who]["card"].get("szene", ""),
             "length": s.get("länge") if s.get("länge") in ("kurz", "mittel", "lang") else "mittel", "last_id": max((m["id"] for m in ms), default=0),
             "fresh": [m["id"] for m in ms if (m["sender"] == me["id"] or m["extra"].get("geändert")) and m["kind"] == "text" and "schutz" not in m["extra"]],
             "check_ids": [m["id"] for m in ms if m["extra"].get("schutz") == "prüfen"], "last_mine": mine[-1]["id"] if mine else 0}
@@ -69,7 +77,7 @@ def speaker(c, chat: int, t: dict, extra=lambda f: 0) -> int:
         quiet = next((i for i, m in enumerate(ms) if m["sender"] == f["id"]), len(ms) + 1)
         call = last and re.search(rf"\b(?:{'|'.join(re.escape(n) for n in f['name'].split() if len(n) > 2)})\b", last["text"], re.I)
         talks = f["card"].get("redselig") or (f["card"].get("gruppe") or {}).get("redet") or 0.5
-        return float(talks) + extra(f) + 0.06 * quiet - (0.6 if quiet == 1 else 0) + (0 if not call else 2 if last["sender"] == me else 0.9) + rng.random() * 0.35
+        return float(talks) + extra(f) + 0.06 * quiet - (0.6 if quiet == 1 else 0) + (0 if not call else 5 if last["sender"] == me else 0.9) + rng.random() * 0.35
     return max(free, key=score)["id"]
 
 
@@ -91,7 +99,7 @@ def messages(x: dict, hint: str) -> list[dict]:
     me, tok, solo = x["me"]["name"], x["me"]["tok"] | {"n": x["fig"]["name"].split()[0]}, len(x["figs"]) == 1
     a = people.asset("rollen")
     rules = a["regeln"] if solo else ["Du erzählst eine Geschichte auf Deutsch, zusammen mit {me}. Mehrere Figuren kommen darin vor. Du schreibst immer nur für die eine, die am Ende genannt wird, und nie, was {me} oder die "
-                                      "anderen sagen, tun, denken oder fühlen."] + [r.replace("{n}", "die Figur") for r in a["regeln"][1:]] + ["Die Figuren reagieren aufeinander: Sie widersprechen, helfen, streiten, verheimlichen etwas."]
+                                      "anderen sagen, tun, denken oder fühlen."] + [(t := r.replace("{n}", "die Figur"))[0].upper() + t[1:] for r in a["regeln"][1:]] + ["Die Figuren reagieren aufeinander: Sie widersprechen, helfen, streiten, verheimlichen etwas."]
     parts = ["\n".join("- " + r for r in rules)]
     parts.append("FIGUR\n" + card(x["fig"], tok) if solo else "FIGUREN\n" + "\n".join(f"{f['name']}: {people.fill(f['card']['kurz'], tok | f['tok'])}" for f in x["figs"].values()))
     parts.append("SZENE\n" + people.fill(x["scene"], tok))
@@ -223,7 +231,7 @@ def run(job: dict, cancelled):
             return look(c, p["chat"], p["person"], t.get("neu")), t
     if (got := read()) is None:
         return
-    srv = jobs.load(model(), cancelled)
+    srv = jobs.load(turn.MODEL if got[0]["meet"] else model(), cancelled)
     if turn.clear_up(srv, w, got[0]) and (got := read()) is None:
         return
     x, t = got

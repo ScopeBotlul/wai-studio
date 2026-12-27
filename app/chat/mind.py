@@ -90,11 +90,38 @@ def names(c, chat: int) -> dict[int, str]:
     return {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM person WHERE id IN (SELECT person FROM chat_member WHERE chat = ?1 UNION SELECT sender FROM message WHERE chat = ?1)", (chat,)).fetchall()}
 
 
+def is_meeting(m: dict) -> bool:
+    return m["kind"] == "hinweis" and "treffen" in m["extra"]
+
+
+def _met_line(m: dict, who: int, me: str) -> str:
+    """Eintrag „Treffen“ für das Modell: Dazwischen haben sie sich gesehen, und so war es aus Sicht dieser Figur."""
+    mt = m["extra"]["treffen"]
+    if mt["art"] == "ausfall":
+        return f"({clock.label(mt['zeit'])}: Eure Verabredung ist ausgefallen: {mt['titel']})"
+    if who not in mt["wer"]:
+        return f"({clock.label(mt['zeit'])}: Die anderen haben sich getroffen, du warst nicht dabei: {mt['titel']})"
+    return f"({clock.label(mt['zeit'])}: Ihr habt euch getroffen. {m['extra'].get('wie', {}).get(str(who)) or mt['titel']} Jetzt schreibt ihr wieder am Handy.)"
+
+
+def meetings(c, who: int, chat: int | None = None, before: tuple[int, int] | None = None, limit: int = 5) -> list[str]:
+    """Woran sich diese Figur von früheren Treffen erinnert. chat: nur Treffen aus diesem Chat; before (Chat, Nachricht): Was dort ab hier steht, liest sie im Verlauf."""
+    rs = c.execute(f"SELECT event.w_at, p.text, m.id, m.chat FROM event JOIN perception p ON p.event = event.id AND p.person = ? JOIN source s ON s.tbl = 'event' AND s.row = event.id JOIN message m ON m.id = s.message "
+                   f"WHERE event.kind = 'treffen' AND {db.live('event')} ORDER BY event.w_at DESC LIMIT 30", (who,)).fetchall()
+    keep = [r for r in rs if (chat is None or r["chat"] == chat) and (before is None or r["chat"] != before[0] or r["id"] < before[1])][:limit]
+    return [f"{clock.date_label(r['w_at'])}: {r['text']}" for r in keep[::-1]]
+
+
 def to_turns(ms: list[dict], me: dict, fig_id: int, n: float | None = None, who: dict[int, str] | None = None) -> tuple[list, list[int]]:
     """Nachrichten → Züge ("ich", Text) | ("sie", [Texte]) | ("zeit", Marke); dazu die Nummern der verwendeten Nachrichten.
     who: In Gruppen steht vor allem, was nicht von ihr selbst ist, der Name."""
     out, used, last_t, last_turn = [], [], None, None
     for m in ms:
+        if is_meeting(m):
+            out.append(("zeit", _met_line(m, fig_id, me["name"])))
+            used.append(m["id"])
+            last_t, last_turn = m["w_at"], None
+            continue
         if m["kind"] not in ("text", "gelesen"):
             continue
         t = shown(m, me["name"]) if m["sender"] == me["id"] else m["text"]
@@ -197,6 +224,8 @@ def _facts_block(c, fig: dict, me: dict, stage: str, chat: int, first_id: int, n
         out.append("SO HABT IHR EUCH KENNENGELERNT\n" + people.fill(a["text"], me["tok"] | {"Wann": "Am " + clock.date_label(met)}))
     if pick:
         out.append("WAS DU ÜBER {me} WEISST\n" + "\n".join("- " + _dated(f) for f in pick))
+    if dates := meetings(c, fig["id"], before=(chat, first_id)):
+        out.append("SO WAREN EURE TREFFEN\n" + "\n".join("- " + t for t in dates))
     old = c.execute(f"SELECT text FROM summary WHERE chat = ? AND {db.SUMMARY} AND replaced IS NULL AND last < ? ORDER BY last", (chat, first_id)).fetchall()
     if old:
         out.append("WAS ZWISCHEN EUCH BISHER WAR\n" + "\n".join(r["text"] for r in old))
@@ -303,7 +332,11 @@ def plans(c, chat: int, who: int, n: float) -> list[dict]:
 
 
 def meeting(c, chat: int, who: int, query: str, n: float) -> str | None:
-    """Die nächste Verabredung, wenn sie bald ist oder die Nachricht danach klingt."""
+    """Die nächste Verabredung, wenn sie bald ist oder die Nachricht danach klingt. Oder eine, über die noch nichts feststeht."""
+    was = c.execute(f"SELECT title, w_start FROM plan WHERE person = ? AND chat = ? AND kind = 'treffen' AND status = 'angenommen' AND w_start < ? AND w_start > ? AND {db.live('plan')} ORDER BY w_start DESC LIMIT 1",
+                    (who, chat, n - 2 * 3600, n - 3 * 86400)).fetchone()
+    if was:
+        return f"Ihr wart verabredet ({clock.label(was['w_start'])}): {was['title'].rstrip('.')}. Ob es geklappt hat und wie es war, steht hier noch nicht: Behaupte nichts darüber."
     r = next(iter(plans(c, chat, who, n)), None)
     if not r or not (r["status"] == "angenommen" and r["w_start"] - n < 30 * 3600 or _WHEN.search(query) or check.topics(r["title"]) & check.topics(query)):
         return None
@@ -318,8 +351,9 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     rel = people.relation(c, who, me["id"])
     fig["tok"] = fig["tok"] | {"seit": clock.since(rel["w_since"] or n, n)}
     cut = c.execute(f"SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND {db.SUMMARY}", (chat,)).fetchone()[0]
-    ms = [m for m in _fit(rows(c, chat, cut)) if m["kind"] in ("text", "gelesen")]
+    ms = [m for m in _fit(rows(c, chat, cut)) if m["kind"] in ("text", "gelesen") or is_meeting(m)]
     turns, used = to_turns(ms, me, who, n)
+    ms = [m for m in ms if not is_meeting(m)]
     first = used[0] if used else cut + 1
     start = rel["stage"] == "fremd" and c.execute("SELECT COUNT(DISTINCT turn) FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL", (chat, who)).fetchone()[0] < NEW
     facts_text, facts, ids = _facts_block(c, fig, me, rel["stage"], chat, first, start)

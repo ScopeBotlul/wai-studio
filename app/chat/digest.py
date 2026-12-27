@@ -5,10 +5,11 @@ sieht es dabei nicht (sonst schreibt es sie ab). Eine letzte Frage vergleicht di
 Missverständnisse aus. Der Code prüft jedes Zitat und entscheidet, was daraus wird."""
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, timedelta
 
-from . import check, clock, db, group, guard, jobs, mind, people, turn
+from . import check, clock, db, group, guard, jobs, mind, people, scene, turn
 from .turn import MODEL
 
 CHUNK = 30            # so viele Nachrichten auf einmal, sonst übersieht das Modell zu viel
@@ -99,6 +100,8 @@ def _json(srv, q: str, schema: dict, n: int) -> dict | None:
 
 
 def _where(x: dict) -> str:
+    if x["home"] != x["chat"]:
+        return (f"einem Treffen von {group.listing(list(x['names'].values()))}, von allen gemeinsam als Geschichte aufgeschrieben. {x['me']['name']} schreibt darin in der Ich-Form, in den Zeilen der anderen ist „du“ {x['me']['name']}")
     return "einer Messenger-Gruppe mit " + group.listing(list(x["names"].values())) if x["via"] else f"einem Messenger-Chat zwischen {x['me']['name']} und {x['fig']['name']}"
 
 
@@ -308,12 +311,13 @@ def _load(w: db.World, chat: int) -> list[dict]:
         ctx = [m for m in mind.rows(c, chat, 0, ch["digested"]) if m["kind"] in ("text", "gelesen")][-6:] if ch["digested"] else []
         for i, m in enumerate(ms):
             m["nr"] = i + 1
-        wrote, view = {m["sender"] for m in ms if m["kind"] == "text"}, {"names": mind.names(c, chat), "via": f"gruppe:{chat}" if ch["kind"] == "gruppe" else "", "wrote": False}
-        return [_view(c, ch, me, r["person"], ctx, ms) | view | {"wrote": me["id"] in wrote, "spoke": r["person"] in wrote or not view["via"], "again": []}
+        home = (json.loads(ch["settings"]).get("treffen") or {}).get("chat", chat)  # Szene eines Treffens: Was dort ausgemacht wird, gehört in den Messenger
+        wrote, view = {m["sender"] for m in ms if m["kind"] == "text"}, {"names": mind.names(c, chat), "via": f"gruppe:{home}" if ch["kind"] == "gruppe" else "", "wrote": False, "home": home}
+        return [_view(c, ch, me, r["person"], ctx, ms, home) | view | {"wrote": me["id"] in wrote, "spoke": r["person"] in wrote or not view["via"], "again": []}
                 for r in c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ? AND joined < ? ORDER BY joined, person", (chat, me["id"], ms[-1]["id"])).fetchall()]
 
 
-def _view(c, ch, me: dict, who: int, ctx: list[dict], ms: list[dict]) -> dict:
+def _view(c, ch, me: dict, who: int, ctx: list[dict], ms: list[dict], home: int) -> dict:
     chat, fig = ch["id"], people.figure(c, who)
     facts = mind.facts_about(c, who, me["id"])
     known = sorted(facts + mind.own_claims(c, who), key=lambda f: f["id"])
@@ -321,7 +325,7 @@ def _view(c, ch, me: dict, who: int, ctx: list[dict], ms: list[dict]) -> dict:
                                                            c.execute("SELECT text FROM knowledge WHERE owner = ? AND about = ? AND kind = 'eigen' AND via = 'vorlage'", (who, who))]
     return {"conflict": people.relation(c, who, me["id"])["conflict"], "own": own, "chat": chat, "me": me, "fig": fig, "ms": ctx + ms, "new": ms, "digested": ch["digested"], "upto": ms[-1]["id"], "known": known, "open": mind.open_threads(c, who, me["id"]),
             "due": [f for f in facts if f["slot"] == "vorhaben"][-8:],
-            "plans": mind.plans(c, chat, who, clock.now(c))}
+            "plans": mind.plans(c, home, who, clock.now(c))}
 
 
 def _store(w: db.World, x: dict, d: dict, allowed: set[str], done: bool = True):
@@ -431,7 +435,7 @@ def _meetings(c, x: dict, items: list[dict], n: int):
                 gone.append(p)
         end = start or (clock.stamp(day, 23, 59) if day else n + 7 * 86400)
         status = "angenommen" if fixed else "vorgeschlagen"
-        pid = db.derived(c, "plan", m["ids"], person=who, chat=x["chat"], kind="treffen", title=f["satz"], place=f["ort"], w_start=end, w_end=end + (2 * 3600 if start else 0), status=status)
+        pid = db.derived(c, "plan", m["ids"], person=who, chat=x["home"], kind="treffen", title=f["satz"], place=f["ort"], w_start=end, w_end=end + (2 * 3600 if start else 0), status=status)
         for p in gone:
             drop(p, pid)
         old.append({"id": pid, "title": f["satz"], "status": status, "w_start": end})
@@ -476,7 +480,7 @@ def _relation(c, x: dict, d: dict, by_nr: dict, n: int, _clean):
         return
     days, active, count, need = NEXT[people.STAGES[i]]
     met = rel["w_since"] or n
-    k = c.execute("SELECT COUNT(*), COUNT(DISTINCT (w_at + 7200) / 86400) FROM message WHERE chat = ? AND kind = 'text' AND deleted IS NULL", (x["chat"],)).fetchone()
+    k = c.execute("SELECT COUNT(*), COUNT(DISTINCT (w_at + 7200) / 86400) FROM message WHERE chat = ? AND kind = 'text' AND deleted IS NULL", (x["home"],)).fetchone()
     if n - met >= days * 86400 and k[1] >= active and k[0] >= count and trust >= need:
         c.execute("UPDATE relation SET stage = ?, w_changed = ? WHERE a = ? AND b = ?", (people.STAGES[i], n, who, uid))
         db.insert(c, "relation_log", a=who, b=uid, w_at=n, what="Stufe " + people.STAGES[i], cause=f"{k[0]} Nachrichten an {k[1]} Tagen")
@@ -514,12 +518,13 @@ def _teller(c, w: db.World, chat: int) -> tuple:
     """→ (Person, für die zusammengefasst wird, oder None; Funktion Nachrichten → (Text, verwendete Nummern); Funktion zum Schreiben)"""
     me = people.me(c)
     figs = {r[0]: people.figure(c, r[0]) for r in c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ?", (chat, me["id"])).fetchall()}
-    if w.kind == "rollenspiel" or group.is_group(c, chat):  # eine Geschichte, für alle dieselbe
-        names, tell = mind.names(c, chat), w.kind == "rollenspiel"
+    tell = scene.is_tale(w, c, chat)
+    if tell or group.is_group(c, chat):  # eine Geschichte, für alle dieselbe
+        names = mind.names(c, chat)
 
         def tale(ms):
-            keep = [m for m in ms if m["kind"] == "text" and mind.usable(m["extra"])]
-            return "\n\n".join(f"{names.get(m['sender'], '–')}: {m['text']}" for m in keep), [m["id"] for m in keep]
+            keep = [m for m in ms if m["kind"] == "text" and mind.usable(m["extra"]) or mind.is_meeting(m)]
+            return "\n\n".join(f"(Treffen: {m['extra']['treffen']['titel']})" if mind.is_meeting(m) else f"{names.get(m['sender'], '–')}: {m['text']}" for m in keep), [m["id"] for m in keep]
         return None, tale, lambda srv, text, words: _tale(srv, me["name"], text, words) if tell else _crowd(srv, group.listing(list(names.values())), text, words)
     fig = next(iter(figs.values()))
 
@@ -596,16 +601,20 @@ def run(job: dict, cancelled):
     """Auftrag „notiz“: params welt, chat. Läuft im Hintergrund und weicht jeder Antwort und jedem Bild."""
     w, chat = db.world(job["params"]["welt"]), job["params"]["chat"]
     if w.kind == "rollenspiel":  # hier gibt es keine Notizen, nur die Geschichte bisher
-        from . import scene
         with w.write() as c:
             c.execute("UPDATE chat SET digested = (SELECT COALESCE(MAX(id), 0) FROM message WHERE chat = ?) WHERE id = ?", (chat, chat))
         if needs_compress(w, chat):
             _compress(jobs.load(scene.model(), cancelled), w, chat)
         return
+    work(w, chat, lambda: jobs.load(MODEL, cancelled))
+
+
+def work(w: db.World, chat: int, load):
+    """Alles auswerten, was noch niemand ausgewertet hat. load: holt das Modell erst, wenn es wirklich etwas zu tun gibt."""
     xs = _load(w, chat)
     if not xs and not needs_compress(w, chat):
         return
-    srv = jobs.load(MODEL, cancelled)
+    srv = load()
     while xs:
         x = xs[0]
         # Was der Schutz noch nicht entschieden hat, zuerst: Es darf sonst in keinen Prompt
@@ -628,7 +637,7 @@ def run(job: dict, cancelled):
 
 
 def _most(c, w: db.World, chat: int) -> int:
-    return COMPRESS_GROUP if w.kind == "alltag" and group.is_group(c, chat) else COMPRESS
+    return COMPRESS_GROUP if group.is_group(c, chat) and not scene.is_tale(w, c, chat) else COMPRESS
 
 
 def needs_compress(w: db.World, chat: int) -> bool:

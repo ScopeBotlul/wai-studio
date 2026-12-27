@@ -52,11 +52,12 @@ const STORY = {
   row(m, v, last) {
     if (m.kind === 'hinweis') return `<div class="ch-mid"><span>${esc(m.text)}</span></div>`;
     const p = this.person(m.who), again = v.busy?.again === m.id;
-    const acts = `<span class="ch-acts"><button data-a="copy" title="Kopieren">⧉</button><button data-a="change" title="Ändern">✎</button>${last ? '' : `<button data-a="rewind" title="${m.me ? 'Ab hier neu: alles danach verwerfen und neu antworten lassen' : 'Ab hier neu: alles danach verwerfen'}">↶</button>`}<button data-a="del" title="Löschen">🗑</button></span>`;
+    const acts = v.meet?.ended ? '' : `<span class="ch-acts"><button data-a="copy" title="Kopieren">⧉</button><button data-a="change" title="Ändern">✎</button>${last ? '' : `<button data-a="rewind" title="${m.me ? 'Ab hier neu: alles danach verwerfen und neu antworten lassen' : 'Ab hier neu: alles danach verwerfen'}">↶</button>`}<button data-a="del" title="Löschen">🗑</button></span>`;
     return `<div class="ch-row st-row ${m.me ? 'me' : ''} ${again ? 'st-old' : ''}" data-id="${m.id}">${m.me ? '' : CHAT.avatar(p?.name, p?.picture)}<div class="ch-b"><div class="st-name">${m.me ? 'Du' : esc(p?.name || 'Figur')}${m.edited ? ' <small>geändert</small>' : ''}</div>${this.text(m.text)}</div>${acts}</div>`;
   },
   /* Unter dem letzten Beitrag: Fassungen, neu schreiben, weiter */
   tools(v, last) {
+    if (v.meet?.ended) return '';
     if (v.typing || v.busy || v.status || CHAT.pending.length) return '';
     if (!last) return '<div class="ch-mid"><button class="btn small" data-a="on">Geschichte beginnen lassen</button></div>';
     const x = v.versions?.id === last.id ? v.versions : null;
@@ -70,7 +71,7 @@ const STORY = {
   },
   /* Gruppe: Wer als Nächstes dran ist, entscheidet ein Klick, sonst die Runde selbst */
   cast(v) {
-    const el = $('#ch-cast'), on = v.mode === 'rollenspiel' && v.group, off = v.busy || v.typing ? 'disabled' : '';
+    const el = $('#ch-cast'), on = v.mode === 'rollenspiel' && v.group && !v.meet?.ended, off = v.busy || v.typing ? 'disabled' : '';
     const h = on ? `<span class="hint">Weiter mit</span>${v.people.map(p => `<button class="btn tiny" data-who="${p.id}" ${off} title="${esc(p.name)} ist dran">${esc(p.name.split(' ')[0])}</button>`).join('')}<button class="btn tiny" data-n="1" ${off} title="Wer dran ist, ergibt sich">▶ Egal wer</button><button class="btn tiny" data-n="4" ${off} title="Vier Beiträge ohne dich. Schreibst du, hören sie auf und reagieren auf dich.">👀 Zuschauen</button>` : '';
     if (el._html === h) return;
     el._html = h; el.innerHTML = h; el.classList.toggle('hidden', !on);
@@ -103,7 +104,7 @@ const STORY = {
   },
   settings() {
     const v = CHAT.view, k = CHAT.key; let length = v.length;
-    const el = modal(`<h2>${esc(CHAT.title(v))}</h2><div data-guard>
+    const el = modal(`<h2>${esc(CHAT.title(v))}</h2><div data-guard class="${v.meet ? 'hidden' : ''}">
       <label>Titel<input id="st-title" maxlength="60" data-noac value="${esc(v.title)}" placeholder="${esc(v.people.map(p => p.name).join(', '))}"></label>
       <label>Szene<textarea id="st-scene" rows="5" maxlength="1500" data-noac>${esc(v.scene)}</textarea></label>
       <label>Deine Rolle<textarea id="st-role" rows="2" maxlength="600" data-noac placeholder="freiwillig">${esc(v.role)}</textarea></label></div>
@@ -111,7 +112,7 @@ const STORY = {
       <p class="hint">Gilt ab dem nächsten Beitrag.</p><button class="btn primary" id="st-save">Speichern</button>`);
     $$('#st-len button', el).forEach(b => b.onclick = () => { length = b.dataset.v; $$('#st-len button', el).forEach(x => x.classList.toggle('active', x === b)); });
     $('#st-save', el).onclick = async () => {
-      try { await post(`/api/chat/c/${k}/story`, { title: $('#st-title', el).value, scene: $('#st-scene', el).value, role: $('#st-role', el).value, length }); } catch (e) { return toast(e.message, 'err'); }
+      try { await post(`/api/chat/c/${k}/story`, v.meet ? { length } : { title: $('#st-title', el).value, scene: $('#st-scene', el).value, role: $('#st-role', el).value, length }); } catch (e) { return toast(e.message, 'err'); }
       closeModal(); CHAT.view.tag = ''; CHAT.poll(true);
     };
   },

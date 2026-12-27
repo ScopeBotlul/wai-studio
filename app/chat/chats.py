@@ -16,7 +16,7 @@ import uuid as uuidlib
 from .. import config, notify, nvml
 from ..engine import ENGINE, is_chat
 from ..jobqueue import LOW
-from . import clock, db, digest, group, guard, jobs, llm, mind, packages, people, scene, turn, world
+from . import clock, db, digest, group, guard, jobs, llm, meet, mind, packages, people, scene, turn, world
 
 SETTLE = 1.2          # so lange nach der letzten Nachricht wartet die Antwort
 SETTLE_TYPING = 2.5   # … wenn der Nutzer gerade weiterschreibt
@@ -144,6 +144,9 @@ def send(k: str, text: str, uid: str, reply: int | None = None) -> dict:
         old = c.execute("SELECT id FROM message WHERE uuid = ?", (uid,)).fetchone()
         if old:
             return {"id": old["id"], "neu": False}
+        tale = scene.is_tale(w, c, chat)
+        if (meet.of(c, chat) or {}).get("ende"):
+            raise ValueError("Dieses Treffen ist vorbei. Schreib im Chat weiter.")
         if clock.paused(c):
             raise ValueError("Die Welt ist angehalten. Lass sie zuerst weiterlaufen.")
         now, w_at, me = clock.real(), clock.touch(c), people.me(c)
@@ -155,9 +158,9 @@ def send(k: str, text: str, uid: str, reply: int | None = None) -> dict:
         c.execute(f"DELETE FROM message WHERE chat = ? AND {HIDDEN} AND sender != ?", (chat, now, now, me["id"]))
         mid = db.insert(c, "message", chat=chat, sender=me["id"], text=text, uuid=uid, reply_to=reply, extra=extra, w_at=w_at, at=now, visible=now, pushed=1)
         c.execute("UPDATE chat_member SET seen = ? WHERE chat = ? AND person = ?", (mid, chat, me["id"]))
-        c.execute("UPDATE chat SET rev = rev + 1, contact = ? WHERE id = ?", ("pause" if w.kind == "alltag" and _left(c, chat, me["id"], w_at) else "offen", chat))
+        c.execute("UPDATE chat SET rev = rev + 1, contact = ? WHERE id = ?", ("pause" if not tale and _left(c, chat, me["id"], w_at) else "offen", chat))
         more = {}
-        if w.kind == "rollenspiel":
+        if tale:
             more = {"rest": min(scene.ROUND, len(people.members(c, chat)))}
         elif group.is_group(c, chat):
             more = group.answers(c, chat, text, reply) if v.level == "ok" else {"rest": 1}
@@ -223,9 +226,9 @@ def _warm(job: dict, cancelled):
         srv = jobs.load(_model(w := db.world(p["welt"])), cancelled)
     except llm.NoRoom:
         return  # dann eben nicht
-    if w.kind == "rollenspiel":
-        with w.read() as c:
-            x = scene.look(c, p["chat"], p["person"])
+    with w.read() as c:
+        x = scene.look(c, p["chat"], p["person"]) if scene.is_tale(w, c, p["chat"]) else None
+    if x:
         srv.complete(srv.prompt(scene.messages(x, "")), n=1, temp=0)
         return
     with w.read() as c:
@@ -375,12 +378,12 @@ def _look_after(wid: str) -> float:
             c.execute("UPDATE impulse SET state = 'offen' WHERE state = 'eingereiht'")
         _recovered.add(wid)
     if w.kind == "alltag":
-        wait = min(wait, _guarded(_live, 30.0, w))
+        wait = min(wait, _guarded(_live, 30.0, w), _guarded(meet.look_after, 30.0, w, clock.real()))
     wait = min(wait, _guarded(_announce, 10.0, w))
     with w.read() as c:
         now = clock.real()  # ging die Windows-Uhr einmal vor, zählt das für die Ruhe nicht
         chats = c.execute("SELECT c.id, c.digested, (SELECT MAX(id) FROM message WHERE chat = c.id) AS last, (SELECT MAX(CASE WHEN at > ? THEN 0 ELSE visible END) FROM message WHERE chat = c.id) AS shown, "
-                          "(SELECT MAX(deleted) FROM message WHERE chat = c.id AND id > c.digested) AS gone, c.turn FROM chat c WHERE c.archived = 0", (now + 60,)).fetchall()
+                          "(SELECT MAX(deleted) FROM message WHERE chat = c.id AND id > c.digested) AS gone, c.turn FROM chat c WHERE c.archived = 0 OR c.archived = 2 AND json_extract(c.settings, '$.treffen.ende') IS NULL", (now + 60,)).fetchall()
     for r in chats:
         now = clock.real()
         t = json.loads(r["turn"]) if r["turn"] else None
@@ -419,7 +422,7 @@ def _start_turn(w: db.World, chat: int, t: dict, now: float) -> float:
         n = _turn(c, chat)
         if not n or n.get("mark") != t["mark"]:
             return 0.05
-        kind, who = ("szene", scene.speaker(c, chat, n)) if w.kind == "rollenspiel" else ("zug", group.speaker(c, chat, n) if group.is_group(c, chat) else people.members(c, chat)[0])
+        kind, who = ("szene", scene.speaker(c, chat, n)) if scene.is_tale(w, c, chat) else ("zug", group.speaker(c, chat, n) if group.is_group(c, chat) else people.members(c, chat)[0])
         _set_turn(c, chat, n | {"state": "läuft", "wer": who})
     # Die Datenbank ist hier wieder frei: nie die Engine rufen, solange man schreibt
     with _lock:
@@ -681,6 +684,7 @@ def _tidy(wid: str, active: bool = True) -> float:
         first = None
         for k in [k for k in _digests if k[0] == wid]:  # vielleicht ist jetzt eine Zusammenfassung neu zu schreiben
             _digests.pop(k)
+        meet.sweep(w)
     if not active:
         if not first:
             _shelved.add(wid)
@@ -749,7 +753,7 @@ def _clock(c) -> dict:
     return {"now": n, "label": clock.long_label(n), "lead": clock.lead(c), "paused": clock.paused(c)}
 
 
-def _message(r, me: int, replies: dict) -> dict:
+def _message(r, me: int, replies: dict, wid: str = "") -> dict:
     x = json.loads(r["extra"])
     d = {"id": r["id"], "me": r["sender"] == me, "who": r["sender"], "kind": r["kind"], "text": r["text"], "at": r["w_at"]}
     if r["reply_to"]:
@@ -761,6 +765,8 @@ def _message(r, me: int, replies: dict) -> dict:
         d["blocked"] = True
     if x.get("geändert"):
         d["edited"] = True
+    if mt := x.get("treffen"):
+        d["meet"] = {"how": mt["art"], "title": mt["titel"], "when": clock.label(mt["zeit"]), "scene": key(wid, mt["szene"]) if mt.get("szene") else None}
     return d
 
 
@@ -777,7 +783,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
         hidden = c.execute(f"SELECT sender FROM message WHERE chat = ? AND {HIDDEN} ORDER BY id LIMIT 1", (chat, now, now)).fetchone()
         new = f"{_boot}-{_versions.get((w.id, chat), 0)}-{last}-{seen}"
         behind = _behind(t) if t and t["state"] == "läuft" else None
-        out = {"tag": new, "typing": _is_typing(c, chat, now), "seen": seen, "clock": _clock(c), "unread": _unread(c, chat, me["id"], now), "options": clock.options(c),
+        out = {"tag": new, "typing": _is_typing(c, chat, now), "seen": seen, "clock": _clock(c), "unread": _unread(c, chat, me["id"], now), "options": _options(c, chat), **meet.state(c, w.id, chat, clock.now(c)),
                "paused": c.execute("SELECT contact FROM chat WHERE id = ?", (chat,)).fetchone()[0] == "pause", "initiative": world.settings(c, chat)["initiative"], "when": when(),
                "undo": c.execute("SELECT COUNT(*) FROM message WHERE chat = ? AND deleted > ?", (chat, time.time() - UNDO)).fetchone()[0],
                "busy": {"who": t.get("wer"), "again": t.get("neu")} if t and t["state"] in ("geplant", "läuft") else None, "writer": hidden["sender"] if hidden else t.get("wer") if t and t["state"] == "läuft" else None,
@@ -797,20 +803,23 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
         ids = {r["reply_to"] for r in rs if r["reply_to"]}
         replies = {r["id"]: r for r in c.execute(f"SELECT id, text, sender FROM message WHERE deleted IS NULL AND id IN ({','.join('?' * len(ids))})", tuple(ids))} if ids else {}
         fig, ch = people.figure(c, who), c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone()
-        out |= {"mode": w.kind, "group": ch["kind"] == "gruppe", "title": ch["title"]}
-        if w.kind == "rollenspiel" or out["group"]:
+        mt, tale = meet.of(c, chat), scene.is_tale(w, c, chat)
+        if mt:
+            out["meet"] = {"home": key(w.id, mt["chat"]), "when": clock.label(mt["zeit"]), "ended": bool(mt.get("ende"))}
+        out |= {"mode": "rollenspiel" if tale else w.kind, "group": ch["kind"] == "gruppe", "title": ch["title"]}
+        if tale or out["group"]:
             gone = [i for i in mind.names(c, chat) if i not in there and i != me["id"]]  # wer nicht mehr dabei ist, behält an seinen Nachrichten den Namen
             out["people"] = [{"id": f["id"], "name": f["name"], "about": people.fill(f["card"]["kurz"], f["tok"]), "picture": f["picture"], "gone": f["id"] in gone} for f in (people.figure(c, i) for i in there + gone)]
-        if w.kind == "rollenspiel":
+        if tale:
             s = json.loads(ch["settings"])
             out |= {"scene": s.get("szene", ""), "length": s.get("länge", "mittel"), "role": s.get("rolle", "")}
             v = c.execute("SELECT message, MAX(n) AS n FROM variant WHERE message = (SELECT MAX(id) FROM message WHERE chat = ? AND deleted IS NULL AND kind = 'text') GROUP BY message", (chat,)).fetchone()
             if v:
                 now_at = json.loads(c.execute("SELECT extra FROM message WHERE id = ?", (v["message"],)).fetchone()[0]).get("fassung", 1)
                 out["versions"] = {"id": v["message"], "n": now_at, "of": v["n"]}
-        return out | {"messages": [_message(r, me["id"], replies) for r in rs], "more": more, "me": me["name"],
+        return out | {"messages": [_message(r, me["id"], replies, w.id) for r in rs], "more": more, "me": me["name"],
                       "person": {"id": who, "name": fig["name"], "about": people.fill(fig["card"]["kurz"], fig["tok"]), "picture": fig["picture"],
-                                 "start": "" if w.kind == "rollenspiel" else people.fill(fig["card"].get("anfang", {}).get("kurz", ""), me["tok"])}}
+                                 "start": "" if tale else people.fill(fig["card"].get("anfang", {}).get("kurz", ""), me["tok"])}}
 
 
 def seen(k: str, mid: int):
@@ -881,11 +890,18 @@ def undo(k: str) -> int:
     return len(ids)
 
 
+def _options(c, chat: int) -> list[dict]:
+    """Ziele zum Vorspulen, auch die nächste Verabredung aus diesem Chat."""
+    out = clock.options(c)
+    date = meet.upcoming(c, chat, clock.now(c)) if not clock.paused(c) else None
+    return sorted([*out, date], key=lambda o: o["target"]) if date else out
+
+
 def jump(k: str, option: str) -> str:
     """Zeit vorspulen: für die ganze Welt, die Marke steht in diesem Chat."""
     w, chat = find(k)
     with w.write() as c:
-        o = next((o for o in clock.options(c) if o["id"] == option), None)
+        o = next((o for o in _options(c, chat) if o["id"] == option), None)
         if o is None:
             raise ValueError("So weit lässt sich die Zeit gerade nicht vorspulen.")
         t, now = _turn(c, chat), clock.real()

@@ -110,7 +110,7 @@ CREATE TRIGGER message_au AFTER UPDATE OF text ON message BEGIN
   INSERT INTO message_fts(message_fts, rowid, text) VALUES ('delete', old.id, old.text);
   INSERT INTO message_fts(rowid, text) VALUES (new.id, new.text); END;
 """
-DERIVED = ("knowledge", "state", "plan", "relation_log", "summary")  # aus Nachrichten entstanden, Herkunft in „source“
+DERIVED = ("knowledge", "state", "plan", "relation_log", "summary", "event")  # aus Nachrichten entstanden, Herkunft in „source“
 # SQLite vergibt freie Nummern neu: Mit der Zeile muss auch ihre Herkunft weg, sonst erbt sie die nächste
 SCHEMA += "".join(f"CREATE TRIGGER {t}_source AFTER DELETE ON {t} BEGIN DELETE FROM source WHERE tbl = '{t}' AND row = old.id; DELETE FROM replaced WHERE tbl = '{t}' AND row = old.id; END;\n" for t in DERIVED)
 MIGRATIONS: dict = {}  # Version -> Funktion(Verbindung), hebt von Version-1 auf Version

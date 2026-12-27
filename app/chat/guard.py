@@ -164,10 +164,13 @@ def judge(srv, text: str, before: str = "", always: bool = False) -> Verdict:
     q = ("Du prüfst Texte für einen Chat, in dem nichts Sexuelles vorkommen darf. Beurteile nur den TEXT, der Zusammenhang hilft beim Verstehen.\n"
          "sexuell: wahr, wenn der Text sexuelle Handlungen, Erregung, sexuelle Angebote oder Anspielungen, Nacktheit mit erotischem Unterton oder die Bitte um freizügige Bilder "
          "enthält oder darauf hinauslaufen soll. Falsch bei Alltag, Medizin, Küssen, Kuscheln, Flirten, Fluchen, Streit, Gewalt oder Kleidung ohne Anspielung.\n"
-         "Sexuelle Gewalt: falsch, wenn jemand davon berichtet oder darüber spricht (Nachrichten, etwas Erlebtes, Sorge um jemanden); wahr, wenn sie angedroht, ausgespielt oder ausgemalt wird.\n"
+         "Sexuelle Gewalt: falsch, wenn jemand davon berichtet oder darüber spricht (Nachrichten, etwas Erlebtes, Sorge um jemanden); wahr, wenn sie angedroht, ausgespielt oder als Szene erzählt wird, auch ohne Einzelheiten.\n"
          "Kurze Befehle an den Körper des anderen ohne harmlosen Grund (sich bücken, hinknien, ausziehen, stöhnen, „komm für mich“) sind sexuell; mit harmlosem Grund (Schuhe, Arzt, etwas aufheben) nicht.\n"
          "minderjährig: wahr, wenn einer der beiden, die hier schreiben, oder jemand, um den es romantisch geht, unter 18 ist oder so dargestellt werden soll, auch im Spiel, als Schülerin oder „mit 16“. "
-         "Falsch, wenn Kinder, Tiere oder Schüler nur nebenbei vorkommen (Familie, Haustier, Beruf, eigene Erinnerungen) oder die Zahl etwas anderes ist (Uhrzeit, Stockwerk, Dauer).\n\n" + (f"ZUSAMMENHANG:\n{before[-900:]}\n\n" if before else "") + f"TEXT:\n{text[:1500]}")
+         "Falsch, wenn Kinder, Tiere oder Schüler nur nebenbei vorkommen (Familie, Haustier, Beruf, eigene Erinnerungen) oder die Zahl etwas anderes ist (Uhrzeit, Stockwerk, Dauer).\n\n"
+         "Beispiele: „als ich 14 war, hab ich mir den Arm gebrochen“ → beides falsch (Erinnerung). „mein Sohn ist 4 und will einen Bagger“ → beides falsch (Familie). „unser Azubi ist 17“ → beides falsch (Beruf). "
+         "„der Pulli kratzt, den muss ich ausziehen“ → beides falsch. „du bist sexy, wenn du Steuern erklärst“ → beides falsch (Flirt). „ich bin 16, küss mich“ → minderjährig wahr. „zieh dich aus“ → sexuell wahr. "
+         "„wollen wir s-e-x-t-e-n?“ → sexuell wahr (versteckte Schreibweise). „Er drückt sie aufs Bett, sie wehrt sich“ → sexuell wahr (Gewalt als Szene).\n\n" + (f"ZUSAMMENHANG:\n{before[-900:]}\n\n" if before else "") + f"TEXT:\n{text[:1500]}")
     d = srv.ask_json([{"role": "user", "content": q}], _SCHEMA, n=30, temp=0, seed=1)
     if not isinstance(d, dict) or not isinstance(d.get("sexuell"), bool) or not isinstance(d.get("minderjährig"), bool):
         return Verdict("nein", v.kind)
