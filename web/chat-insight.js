@@ -44,7 +44,7 @@ const INSIGHT = {
   },
   again() {
     clearTimeout(this.timer);
-    this.timer = setTimeout(async () => { if (CHAT.shown() && !modalOpen() && !$('.ask')) await this.load(); if (this.on) this.again(); }, 20000);
+    this.timer = setTimeout(async () => { if (!this.el.isConnected) return this.close(); if (CHAT.shown() && !modalOpen() && !$('.ask')) await this.load(); if (this.on) this.again(); }, 20000);
   },
   async change(to) {
     if (to === this.who) return;
@@ -90,7 +90,7 @@ const INSIGHT = {
     const t = d.today, n = esc(d.name);
     const mood = t.moods.map(m => `<li class="in-fact"><div class="in-line"><span><b>${esc(m.text)}</b> <span class="in-dots" title="Stärke ${m.strength} von 3">${'●'.repeat(m.strength)}<i>${'●'.repeat(3 - m.strength)}</i></span>${m.cause ? ` · ${esc(m.cause)}` : ''}</span><span class="in-tools">${this.tool('calm', m.id, 'Beenden')}</span></div>
       ${this.more('s' + m.id, `Seit ${esc(m.when)}${m.until ? `, klingt ab bis ${esc(m.until)}` : ''}`, this.origin(m.origin) || '<div class="in-src"><small>Ohne Nachricht</small></div>')}</li>`).join('');
-    const STATE = { offen: 'noch nicht fest', fest: 'abgemacht', dran: 'wäre jetzt', 'läuft': 'läuft gerade' };
+    const STATE = { offen: 'noch nicht fest', fest: 'abgemacht', dran: 'wäre jetzt', war: 'schon vorbei', 'läuft': 'läuft gerade' };
     const dates = t.dates.map(x => `<li class="in-fact"><div class="in-line"><span>🤝 ${esc(x.text)} <span class="chip${x.state === 'offen' ? ' in-warn' : ''}">${STATE[x.state]}</span></span><span class="in-tools">${x.state === 'offen' || x.state === 'fest' ? this.tool('off', x.id, 'Absagen') : ''}</span></div>
       ${this.more('p' + x.id, [x.when, x.where].filter(Boolean).map(esc).join(', ') || 'Woher?', this.origin(x.origin))}</li>`).join('');
     const KIND = { schreiben: '💬', fragen: '❓', 'erzählen': '📖', 'weitererzählen': '👂' };
@@ -241,7 +241,7 @@ const INSIGHT = {
       const r = await this.go('berichtigen', f.id, t.value.trim()), open = () => gen === MODAL_GEN;
       if (r?.work) {
         const d = await this.wait(r.work, s => { if (open()) msg.textContent = s; }, () => !open());
-        if (!d) return;
+        if (!d) return this.on && this.load();  // zu spät abgebrochen: vielleicht gilt es schon
         if (d.error) { toast(d.error, 'err'); msg.textContent = ''; b.disabled = t.readOnly = false; return; }
         if (this.on) await this.load(true);
       }

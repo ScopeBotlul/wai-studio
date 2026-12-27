@@ -107,12 +107,14 @@ def _fact(c, x: dict, i: int, seen: set[int] | None = None) -> dict:
     r = c.execute("SELECT * FROM knowledge WHERE id = ?", (i,)).fetchone()
     old = c.execute(f"SELECT id FROM knowledge WHERE id IN (SELECT row FROM replaced WHERE tbl = 'knowledge' AND by = ? AND undone = 0) AND {db.live('knowledge')} ORDER BY id DESC", (i,)).fetchall()
     fixed = _fixed(c, "knowledge", i)
+    hidden = _hidden(c, r["owner"])
     return {"id": i, "topic": TOPICS.get(r["slot"], ""), "text": _say(x, r["text"]), "guess": r["kind"] == "glaube", "fixed": fixed, "start": r["via"] == "vorlage", "when": _day_label(r["w_at"], x["n"]), "origin": [] if fixed else _origin(c, x, "knowledge", i, r["quote"]),
-            "before": [f for o in old if o["id"] not in seen for f in [_fact(c, x, o["id"], seen)]]}
+            "before": [f for o in old if o["id"] not in seen | hidden for f in [_fact(c, x, o["id"], seen)]]}
 
 
 def _hidden(c, pid: int) -> set[int]:
-    return {r[0] for r in c.execute("SELECT id FROM knowledge WHERE owner = ? AND hidden = 1", (pid,))}
+    """Was nur auf einer zugedeckten Karte stehen darf"""
+    return {r[0] for r in c.execute("SELECT id FROM knowledge WHERE owner = ? AND (hidden = 1 OR kind = 'geheimnis')", (pid,))}
 
 
 # ------------------------------------------------------------------ Heute
@@ -172,7 +174,7 @@ def _dates(c, x: dict) -> list[dict]:
     out = []
     for r in rs:
         ch = c.execute("SELECT kind, title, 0 AS archived FROM chat WHERE id = ?", (r["chat"],)).fetchone() if r["chat"] else None
-        state = "läuft" if r["status"] == "fällig" else "offen" if r["status"] == "vorgeschlagen" else "dran" if r["w_start"] <= x["n"] else "fest"
+        state = "läuft" if r["status"] == "fällig" else "offen" if r["status"] == "vorgeschlagen" else "fest" if r["w_start"] > x["n"] else "dran" if r["w_end"] > x["n"] else "war"
         if state == "offen" and r["w_start"] <= x["n"]:
             continue
         out.append({"id": r["id"], "text": r["title"], "state": state, "when": _day_label(r["w_start"], x["n"]) if r["status"] != "vorgeschlagen" else "", "where": _where(ch) if ch and ch["kind"] == "gruppe" else "", "origin": _origin(c, x, "plan", r["id"])})
@@ -230,8 +232,8 @@ def _reach(c, x: dict) -> str:
         return f"{name} hält sich zurück, weil du auf die letzten {count} Male nicht geantwortet hast."
     if x["rel"]["conflict"]:
         return f"Solange Streit ist, meldet sich {name} höchstens deswegen."
-    if c.execute("SELECT 1 FROM impulse WHERE chat = ? AND state IN ('offen', 'eingereiht') AND w_to > ?", (home, n)).fetchone():
-        return f"{name} hat vor, sich heute noch von selbst zu melden."
+    if first := c.execute("SELECT MIN(w_from) FROM impulse WHERE chat = ? AND state IN ('offen', 'eingereiht') AND w_to > ?", (home, n)).fetchone()[0]:
+        return f"{name} hat vor, sich {'heute noch' if clock.day(max(first, n)) == clock.day(n) else 'morgen'} von selbst zu melden."
     return f"{name} hat nicht vor, sich heute noch von selbst zu melden."
 
 
@@ -245,7 +247,7 @@ def _why(c, x: dict, key: str, chat: int) -> tuple[str, str]:
         r = c.execute(sql, a).fetchone()
         return _say(x, r[0]) if r and r[0] else ""
     if kind in ("vor", "nach", "faden"):
-        about = one(f"SELECT text FROM knowledge WHERE id = ? AND owner = ? AND about = ? AND {db.live('knowledge')}", nr, pid, x["me"]["id"])
+        about = "" if nr in _hidden(c, pid) else one(f"SELECT text FROM knowledge WHERE id = ? AND owner = ? AND about = ? AND {db.live('knowledge')}", nr, pid, x["me"]["id"])
         return {"vor": "An dem Tag stand bei dir etwas an.", "nach": f"{name} wollte wissen, wie es war.", "faden": "Zwischen euch war noch etwas offen."}[kind], about
     if kind in ("erlebnis", "danach", "gehört"):
         about = one(f"SELECT p.text FROM perception p JOIN event ON event.id = p.event WHERE p.event = ? AND p.person = ? AND {db.live('event')}", nr, pid) if kind != "gehört" else ""
@@ -433,7 +435,7 @@ def _correct(c, x: dict, i, text: str):
     note = _note(c, x, "berichtigen")
     # Auch die Nachrichten von damals gehören zur Herkunft: Löscht er sie, weiß sie auch das Berichtigte nicht mehr
     src = [note, *(r[0] for r in c.execute("SELECT message FROM source WHERE tbl = 'knowledge' AND row = ?", (i,)).fetchall())]
-    new = db.derived(c, "knowledge", src, owner=old["owner"], about=old["about"], kind=old["kind"], slot=old["slot"], text=text, status=old["status"], via="gelesen" if old["via"] == "vorlage" else old["via"], w_at=n,
+    new = db.derived(c, "knowledge", src, owner=old["owner"], about=old["about"], kind="fakt" if old["kind"] == "glaube" else old["kind"], slot=old["slot"], text=text, status=old["status"], via="gelesen" if old["via"] == "vorlage" else old["via"], w_at=n,
                      w_until=digest._until(text, n) if old["kind"] == "faden" or old["slot"] == "vorhaben" else None)
     db.replace(c, "knowledge", i, note, new, status="korrigiert", w_until=n)
 
@@ -485,14 +487,34 @@ def _take_back(c, x: dict, note):
     made = [tuple(q) for q in c.execute("SELECT tbl, row FROM source WHERE message = ?", (note,)).fetchall()]
     if any(c.execute("SELECT 1 FROM replaced WHERE tbl = ? AND row = ? AND undone = 0", q).fetchone() for q in made):
         raise ValueError(f"Das geht nicht mehr: {x['name']} weiß es inzwischen schon wieder anders. Nimm zuerst den neueren Eingriff zurück, wenn es einen gibt.")
+    back = [tuple(q) for q in c.execute("SELECT tbl, row FROM replaced WHERE message = ?", (note,)).fetchall()]
+    _still_free(c, x, back)
     c.execute("UPDATE message SET deleted = ? WHERE id = ?", (clock.real(), note))
     db.settle(c)
+    for tbl, row in back:  # Eine neuere Stimmung hätte die alte inzwischen abgelöst
+        if tbl == "state" and (r := c.execute(f"SELECT MIN(state.w_at) FROM state JOIN state o ON o.id = ? WHERE state.person = o.person AND state.kind = 'gefühl' AND o.kind = 'gefühl' AND state.id > o.id AND state.w_at > o.w_at AND {db.live('state')}", (row,)).fetchone())[0]:
+            c.execute("UPDATE state SET w_until = MIN(COALESCE(w_until, ?1), ?1) WHERE id = ?2", (r[0], row))
     for tbl, row in made:
         if tbl in db.DERIVED:
             c.execute(f"DELETE FROM {tbl} WHERE id = ?", (row,))
     c.execute("DELETE FROM message WHERE id = ?", (note,))  # gleich ganz weg: Darin steht nichts, wofür sich spurloses Löschen lohnt
-    c.execute("UPDATE relation SET conflict = ? WHERE a = ? AND b = ?", (db.open_conflict(c, pid, me), pid, me))
+    if any(tbl == "relation_log" for tbl, _ in made):
+        c.execute("UPDATE relation SET conflict = ? WHERE a = ? AND b = ?", (db.open_conflict(c, pid, me), pid, me))
     db.insert(c, "log", at=clock.real(), w_at=x["n"], what="eingriff zurück", detail={"person": pid, "note": note})
+
+
+def _still_free(c, x: dict, back: list[tuple]):
+    """Käme das Alte zurück, obwohl es dafür inzwischen etwas Neues gibt, wohnte er in zwei Städten oder wäre doppelt verabredet."""
+    for tbl, row in back:
+        if tbl == "knowledge":
+            o = c.execute("SELECT * FROM knowledge WHERE id = ?", (row,)).fetchone()
+            new = c.execute(f"SELECT text FROM knowledge WHERE owner = ? AND about = ? AND slot = ? AND id > ? AND status NOT IN ('korrigiert', 'erledigt') AND {db.live('knowledge')} "
+                            "AND id NOT IN (SELECT by FROM replaced WHERE tbl = 'knowledge' AND row = ? AND by IS NOT NULL)", (o["owner"], o["about"], o["slot"], row, row)).fetchall()
+            if new and o["slot"] in digest.SINGLE or any(digest._same(r["text"], o["text"]) for r in new):
+                raise ValueError(f"Das geht nicht mehr: {x['name']} hat es inzwischen neu gelernt.")
+        elif tbl == "plan" and c.execute(f"SELECT 1 FROM plan JOIN plan o ON o.id = ? WHERE plan.id > o.id AND plan.person = o.person AND plan.chat = o.chat AND plan.kind = 'treffen' AND plan.status IN ('vorgeschlagen', 'angenommen', 'fällig') "
+                                         f"AND ABS(plan.w_start - o.w_start) < ? AND {db.live('plan')}", (row, meet.TOGETHER)).fetchone():
+            raise ValueError("Das geht nicht mehr: Für diese Zeit habt ihr euch inzwischen neu verabredet.")
 
 
 def _sentence(text) -> str:
@@ -590,6 +612,8 @@ def run(job: dict, cancelled):
             d["step"] = "Prüft den Satz …"
             if (v := guard.judge(srv, d["text"], always=True)).level != "ok":
                 raise ValueError(_no(v.kind))
+            if cancelled():  # abgebrochen, während der Prüfer gerade fertig wurde
+                raise llm.Interrupted
             _apply(w, chat, "berichtigen", d["ref"], d.pop("text"), d["person"])
         d["state"] = "fertig"
     except llm.NoRoom:
