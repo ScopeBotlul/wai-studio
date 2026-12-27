@@ -841,7 +841,7 @@ def seen(k: str, mid: int):
     w, chat = find(k)
     with w.write() as c:
         me = people.me(c)["id"]
-        c.execute("UPDATE chat_member SET seen = MAX(seen, ?) WHERE chat = ? AND person = ?", (mid, chat, me))
+        c.execute("UPDATE chat_member SET seen = MAX(seen, MIN(?, (SELECT COALESCE(MAX(id), 0) FROM message WHERE chat = ?))) WHERE chat = ? AND person = ?", (mid, chat, chat, me))
     _wake.set()
 
 

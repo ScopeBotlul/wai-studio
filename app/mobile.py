@@ -30,6 +30,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image, ImageOps
 
@@ -193,7 +194,7 @@ class _Gate:
     """Vor jeder Anfrage: angemeldet? von der eigenen Seite? nicht zu groß? Neue Adressen sind damit automatisch
     geschützt – frei ist nur, was in _PUBLIC steht."""
     HEADERS = [(b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"DENY"), (b"referrer-policy", b"no-referrer"),
-               (b"content-security-policy", b"default-src 'self'; img-src 'self' data: https://*.civitai.com; style-src 'self' 'unsafe-inline'; "
+               (b"content-security-policy", b"default-src 'self'; img-src 'self' data: blob: https://*.civitai.com; style-src 'self' 'unsafe-inline'; "
                                             b"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")]
 
     def __init__(self, app):
@@ -204,9 +205,11 @@ class _Gate:
             return
         h = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}
 
+        ours = [*self.HEADERS, *([(b"cache-control", b"no-store")] if scope["path"].startswith("/api/chat") else [])]
+
         async def send_safe(msg):
             if msg["type"] == "http.response.start":
-                msg = {**msg, "headers": [*msg.get("headers", []), *self.HEADERS, *([(b"cache-control", b"no-store")] if scope["path"].startswith("/api/chat") else [])]}
+                msg = {**msg, "headers": [*(x for x in msg.get("headers", []) if x[0].lower() not in dict(ours)), *ours]}
             await send(msg)
 
         err = self._refuse(scope, h)
@@ -235,6 +238,11 @@ def _page(file: str):
 
 for _url, _file in _PAGE.items():
     api.add_api_route(_url, _page(_file), methods=["GET"])
+
+
+@api.exception_handler(RequestValidationError)
+async def _odd_request(request: Request, exc: RequestValidationError):
+    return JSONResponse({"detail": "Damit kann WAI Studio nichts anfangen."}, status_code=400)
 
 
 @api.exception_handler(Exception)
@@ -846,7 +854,7 @@ _seen: dict[str, float] = {}  # Auftrag -> wann das Handy zuletzt nachgefragt ha
 
 
 def _subs() -> dict[str, dict]:
-    """Geräte mit eingeschalteten Meldungen: {Sitzung: {endpoint, p256dh, auth, pc, chat, quiet}}"""
+    """Geräte mit eingeschalteten Meldungen: {Sitzung: {endpoint, p256dh, auth, images, pc, chat, quiet}}"""
     p = _cfg().get("push")
     return {k: v for k, v in p.items() if isinstance(v, dict)} if isinstance(p, dict) else {}
 
@@ -883,7 +891,7 @@ def _push(sessions: list[str], title: str, body: str, tag: str, **more) -> str |
 def job_finished(job: dict, started: float):
     """Auftrag vom Handy ist durch: melden, außer die App ist dort noch offen und hat das Ergebnis selbst abgeholt."""
     session, end = (job.get("params") or {}).get("_remote"), time.time()
-    if job.get("status") not in ("fertig", "fehler") or session not in _subs():
+    if job.get("status") not in ("fertig", "fehler") or _subs().get(session, {"images": False}).get("images") is False:
         return
 
     def run():

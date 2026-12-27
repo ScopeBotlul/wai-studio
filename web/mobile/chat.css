@@ -19,7 +19,9 @@ h2 + .c-item { border-top: 0; }
 .c-t small em { font-style: normal; color: var(--warn); }
 .c-r { flex: none; display: grid; justify-items: end; gap: 4px; min-height: 40px; align-content: start; }
 .c-r small { color: var(--muted); font-size: 12px; }
-.c-av { flex: none; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; object-fit: cover; font-weight: 700; font-size: 19px; color: #fff; background: hsl(var(--av) 42% 44%); }
+.c-av { position: relative; overflow: hidden; flex: none; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 19px; color: #fff; background: hsl(var(--av) 42% 44%); }
+.c-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+img[data-pic]:not([src]) { visibility: hidden; }
 .c-two { position: relative; flex: none; width: 46px; height: 46px; }
 .c-two .c-av { position: absolute; width: 31px; height: 31px; font-size: 13px; box-shadow: 0 0 0 2px var(--bg); }
 .c-two .c-av:first-child { left: 0; top: 0; } .c-two .c-av:last-child { right: 0; bottom: 0; }
@@ -62,7 +64,14 @@ body.out #chat, body.boot #chat { display: none; }
 .c-time svg { width: 12px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; } .c-time svg + svg { margin-left: -6px; }
 .c-q { border-left: 3px solid var(--accent); padding: 2px 8px; margin-bottom: 4px; font-size: 14px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .c-q b { color: var(--text); font-weight: 600; }
-.c-pic { display: block; color: var(--muted); }
+.c-none { display: block; color: var(--muted); }
+/* Bilder: Breite und Höhe stehen fest (--r: Höhe durch Breite), bevor sie geladen sind */
+.c-pic { --w: min(62vw, 250px); position: relative; display: block; width: var(--w); height: calc(var(--w) * var(--r)); padding: 0; border: 0; border-radius: 14px; overflow: hidden; background: var(--panel); }
+.c-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.c-pic.gone::after { content: "Dieses Bild gibt es nicht mehr."; position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; font-size: 13px; color: var(--muted); }
+.c-b.shot { padding: 4px 4px 6px; } .shot .c-name { margin: 3px 8px 4px; } .shot .c-time { margin: 5px 8px 0 10px; }
+.tale .c-pic { --w: min(82vw - 24px, 440px); margin-top: 10px; border-radius: 10px; }
+html:has(#c-view:not([hidden])) { overscroll-behavior-x: none; }  /* Wischen blättert durch die Bilder; der Browser soll es nicht als „Zurück“ nehmen */
 .c-mitte { align-self: center; max-width: 92%; margin: 14px 0 4px; text-align: center; font-size: 13px; color: var(--muted); }
 .c-mitte > span { display: inline-block; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 2px 11px; }
 .c-mitte .row { justify-content: center; margin-top: 6px; }
