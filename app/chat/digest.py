@@ -507,7 +507,7 @@ def _relation(c, x: dict, d: dict, by_nr: dict, n: int, _clean):
         return
     days, active, count, need = NEXT[people.STAGES[i]]
     met = rel["w_since"] or n
-    k = c.execute("SELECT COUNT(*), COUNT(DISTINCT (w_at + 7200) / 86400) FROM message WHERE chat = ? AND kind = 'text' AND deleted IS NULL", (x["home"],)).fetchone()
+    k = c.execute("SELECT COUNT(*), COUNT(DISTINCT CASE WHEN sender = ? THEN (w_at + 7200) / 86400 END) FROM message WHERE chat = ? AND kind = 'text' AND deleted IS NULL", (uid, x["home"])).fetchone()  # Tage, an denen nur sie schrieb, zählen nicht
     if n - met >= days * 86400 and k[1] >= active and k[0] >= count and trust >= need:
         c.execute("UPDATE relation SET stage = ?, w_changed = ? WHERE a = ? AND b = ?", (people.STAGES[i], n, who, uid))
         db.insert(c, "relation_log", a=who, b=uid, w_at=n, what="Stufe " + people.STAGES[i], cause=f"{k[0]} Nachrichten an {k[1]} Tagen")

@@ -1,8 +1,12 @@
 {
-  "version": "1.9.2",
+  "version": "1.10.0",
   "name": "WAI Studio",
   "changes": [
-    "Galerie: Strg+A wählt alle Bilder des geöffneten Albums aus, auch die noch nicht geladenen",
-    "LoRA-Browser (Installiert): Strg+A wählt alle angezeigten LoRAs aus"
+    "Neu: 💬 Chat mit Figuren. Im Alltag schreibt man mit ihnen wie in einem Messenger, allein oder in Gruppen, in denen sie auch miteinander reden. Sie haben einen Tagesablauf, erinnern sich und melden sich von selbst",
+    "Chat: Rollenspiel wie auf Character.AI mit fünf fertigen Figuren, dazu eigene Figuren aus einem einzigen Satz",
+    "Chat: Figuren schicken Fotos und bekommen ein Profilbild; im Rollenspiel gibt es auf Wunsch Bilder zur Szene",
+    "Chat: Verabredungen und Treffen, Zeit vorspulen, Einblick mit Tagebuch, „In Ruhe prüfen“ nach einem Streit, Testwelten, tägliche Sicherungen",
+    "Chat am Handy (Einstellungen → Handy, standardmäßig aus) mit eigenen Meldungen, die nur den Namen nennen",
+    "Alles läuft ohne Internet auf dem eigenen PC. Die Modelle (ab 14 GB) lädt man im Update-Center → Chat. Braucht Windows und eine NVIDIA-Grafikkarte"
   ]
 }
