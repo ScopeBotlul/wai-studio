@@ -32,8 +32,9 @@ const CHAT = {
     if (d.blocked) { root.innerHTML = `<div class="card ch-setup"><h3>💬 Chat</h3>${esc(d.blocked)}</div>`; return; }
     if (!d.ready) {
       root.innerHTML = `<div class="card ch-setup"><h3>💬 Chat mit Figuren</h3>
-        <p>Schreib mit Figuren, die auf deinem PC leben. Dafür braucht WAI Studio einmal ein Sprachmodell. Danach läuft alles ohne Internet, und kein Text verlässt diesen PC.</p>
-        <button class="btn primary" id="ch-load">Zum Download im Update-Center</button></div>`;
+        <p>${d.me ? 'Deine Figuren und Chats sind noch da. Zum Antworten fehlt ihnen nur das Sprachmodell.' : 'Schreib mit Figuren, die auf deinem PC leben. Dafür braucht WAI Studio einmal ein Sprachmodell. Danach läuft alles ohne Internet, und kein Text verlässt diesen PC.'}</p>
+        <p class="hint" id="ch-much"></p><button class="btn primary" id="ch-load">Zum Download im Update-Center</button></div>`;
+      api('/api/chat/packages').then(s => { const el = $('#ch-much'); if (el) el.textContent = CHATUPD.much(s); }).catch(() => {});
       $('#ch-load').onclick = () => { showTab('updates'); UPD.show('chat'); };
       return;
     }
@@ -44,7 +45,7 @@ const CHAT = {
       <div class="seg" id="ch-pron"><button data-v="er" class="active">er / ihn</button><button data-v="sie">sie / ihr</button><button data-v="">nur mit Namen</button></div>
       <label class="chk"><input type="checkbox" id="ch-adult"> Ich bin volljährig.</label>
       <p class="hint">Mara ist eine erfundene Figur. Sie kann sich irren, flunkern und beleidigt sein. Sexuelle Inhalte gibt es hier nicht, und alle Figuren sind erwachsen.</p>
-      <button class="btn primary" id="ch-go">Los gehts</button></div>`;
+      <button class="btn primary" id="ch-go">Los geht’s</button></div>`;
     let pron = 'er';
     $$('#ch-pron button').forEach(b => b.onclick = () => { pron = b.dataset.v; $$('#ch-pron button').forEach(x => x.classList.toggle('active', x === b)); });
     const go = async () => {
@@ -199,7 +200,7 @@ const CHAT = {
       this.list().then(() => { if (this.data) this.drawList(); });
     }
     const day = x => new Date(x.clock.now * 1000).toDateString();  // um Mitternacht wird aus „Heute“ „Gestern“
-    if (v.same && (old.typing !== v.typing || old.writer !== v.writer || JSON.stringify(old.busy) !== JSON.stringify(v.busy) || JSON.stringify(old.status) !== JSON.stringify(v.status) || JSON.stringify(old.photo) !== JSON.stringify(v.photo) || day(old) !== day(v))) { this.draw(this.atEnd()); this.list().then(() => { if (this.data) this.drawList(); }); }
+    if (v.same && (old.typing !== v.typing || old.writer !== v.writer || old.loading !== v.loading || JSON.stringify(old.busy) !== JSON.stringify(v.busy) || JSON.stringify(old.status) !== JSON.stringify(v.status) || JSON.stringify(old.photo) !== JSON.stringify(v.photo) || day(old) !== day(v))) { this.draw(this.atEnd()); this.list().then(() => { if (this.data) this.drawList(); }); }
     if (this.goEnd) { this.goEnd = false; this.toEnd(); }
     this.head(); this.bar(); this.seen();
     const fast = v.typing || v.busy || v.status || v.photo?.wait || Date.now() < this.busyUntil;
@@ -254,8 +255,9 @@ const CHAT = {
     }
     for (const p of this.pending) h += `<div class="ch-row me"><div class="ch-b wait">${text(p.text)}<span class="ch-time">${p.error ? '' : 'wird gesendet …'}</span></div></div>`
       + (p.error ? `<div class="ch-mid err">${esc(p.error)} <button class="btn tiny" data-a="${p.refused ? 'edit' : 'again'}" data-uuid="${p.uuid}">${p.refused ? 'Bearbeiten' : 'Nochmal senden'}</button> <button class="btn tiny" data-a="drop" data-uuid="${p.uuid}">Verwerfen</button></div>` : '');
-    if (tale) h += (v.typing || v.busy ? STORY.dots(v) : '') + STORY.tools(v, final);
+    if (tale) h += ((v.typing || v.busy) && !v.status ? STORY.dots(v) : '') + STORY.tools(v, final);  // wartet die Antwort, steht unten, worauf
     else if (v.typing) h += `<div class="ch-row">${group ? this.avatar(this.by({ who: v.writer }), GROUP.person(v.writer)?.picture) : ''}` + '<div class="ch-b ch-dots"><i></i><i></i><i></i></div></div>';
+    if (v.loading) h += '<div class="ch-mid"><span>Das Sprachmodell wird noch geladen, gleich geht es los …</span></div>';
     h += PHOTO.line(v);
     if (v.status) h += `<div class="ch-mid ${v.status.state === 'fehler' ? 'err' : ''}">${esc(v.status.text)} ${v.status.again && v.status.state === 'fehler' ? '<button class="btn tiny" data-a="retry">Nochmal versuchen</button>' : ''} <button class="btn tiny" data-a="skip">${v.status.state === 'fehler' ? 'Ausblenden' : 'Nicht mehr warten'}</button></div>`;
     if (!tale && !this.msgs.some(m => !['zeit', 'gelesen', 'hinweis'].includes(m.kind)) && !this.pending.length && !v.typing && !v.busy && !v.status) h += `<div class="ch-mid"><button class="btn small" data-a="first">${group ? 'Die anderen anfangen lassen' : esc(v.person.name) + ' zuerst schreiben lassen'}</button></div>`;
@@ -270,9 +272,9 @@ const CHAT = {
     STORY.cast(v); PHOTO.button(v); LAB.frame(v); $('#ch-in').placeholder = v.mode === 'rollenspiel' ? 'Was tust oder sagst du?' : 'Nachricht';
     const tale = v.mode === 'rollenspiel', group = GROUP.on(v), there = v.people?.filter(p => !p.gone) || [], writes = tale ? v.busy?.who : group ? v.writer : 0, busy = writes && v.people.find(p => p.id === writes)?.name.split(' ')[0];
     const about = v.meet ? v.meet.when : group && !v.title ? 'Gruppe' : there.length > 1 ? there.map(p => p.name).join(', ') : v.person.about;
-    const c = v.clock, html = `${there.length > 1 ? this.pair(there.map(p => p.name), there.map(p => p.picture)) : this.avatar(v.meet ? v.person.name : this.title(v), v.person.picture)}<div class="ch-t"><b>${esc(this.title(v))}</b><small>${v.typing ? `<i>${busy ? esc(busy) + ' ' : ''}schreibt …</i>` : esc(about)}</small></div>
+    const c = v.clock, html = `${there.length > 1 ? this.pair(there.map(p => p.name), there.map(p => p.picture)) : this.avatar(v.meet ? v.person.name : this.title(v), v.person.picture)}<div class="ch-t" title="${esc(this.title(v))}"><b>${esc(this.title(v))}</b><small>${v.typing ? `<i>${busy ? esc(busy) + ' ' : ''}schreibt …</i>` : esc(about)}</small></div>
       ${!tale && c.lead > 60 ? `<span class="chip act" title="Die Zeit im Chat ist der echten voraus. Gehst du weg, bleibt sie stehen, bis die echte Uhr sie eingeholt hat.">⏩ Hier ist es ${esc(c.label)}</span>` : ''}
-      <button class="btn small" data-h="find" title="Suchen">🔍</button>${tale || v.meet ? '' : '<button class="btn small" data-h="insight" title="Einblick: Tag, Wissen und Geheimnisse ansehen">💭<span class="in-word"> Einblick</span></button>'}${v.meet ? v.meet.ended ? '' : '<button class="btn small primary" data-h="end" title="Danach geht es im Chat weiter">✓ Treffen beenden</button>' : tale ? '<button class="btn small" data-h="scene" title="Szene, eigene Rolle und Länge der Antworten">⚙ Szene</button>' : (group ? '<button class="btn small" data-h="watch" title="Zusehen, wie sie miteinander schreiben">👀 Zusehen</button>' : '') + '<button class="btn small" data-h="jump" title="Zeit vorspulen">⏩ Zeit</button>'}<button class="btn small" data-h="more" title="Mehr">⋮</button>`;
+      <button class="btn small" data-h="find" title="Suchen">🔍</button>${tale || v.meet ? '' : '<button class="btn small" data-h="insight" title="Einblick: Tag, Wissen und Geheimnisse ansehen"><i class="in-ico">💭</i><span class="in-word"> Einblick</span></button>'}${v.meet ? v.meet.ended ? '' : '<button class="btn small primary" data-h="end" title="Danach geht es im Chat weiter">✓ Treffen beenden</button>' : tale ? '<button class="btn small" data-h="scene" title="Szene, eigene Rolle und Länge der Antworten">⚙ Szene</button>' : (group ? '<button class="btn small" data-h="watch" title="Zuschauen, wie sie miteinander schreiben">👀 Zuschauen</button>' : '') + '<button class="btn small" data-h="jump" title="Zeit vorspulen">⏩ Zeit</button>'}<button class="btn small" data-h="more" title="Mehr">⋮</button>`;
     if (el.dataset.html === html) return;
     el.dataset.html = html; el.innerHTML = html;
     $('[data-h=find]', el).onclick = () => this.find($('#ch-find').classList.contains('hidden'));
@@ -385,7 +387,7 @@ const CHAT = {
     if (this.view.mode === 'rollenspiel') return this.pop(ev, LAB.add(STORY.menu()));
     if (GROUP.on(this.view)) return this.pop(ev, LAB.add(GROUP.menu()));
     const w = this.data.chats.find(c => c.key === this.key)?.world;
-    this.pop(ev, LAB.add([{ label: '⚙ Einstellungen …', act: () => this.options() }, { label: '⚖ In Ruhe prüfen …', act: () => REFLECT.begin() }, INSIGHT.item(), ...PHOTO.menu(this.view), { label: '↺ Von vorn beginnen …', act: async () => {
+    this.pop(ev, LAB.add(['Figur', { label: '⚙ Einstellungen …', act: () => this.options() }, ...PHOTO.menu(this.view), INSIGHT.item(), REFLECT.item(), { label: '↺ Von vorn beginnen …', danger: true, act: async () => {
       if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
       this.leave(w, false);
     } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {
@@ -428,37 +430,55 @@ const CHAT = {
   },
 };
 
-/* Bereich „Chat“ im Update-Center (Laufzeit und Sprachmodelle) */
+/* Bereich „Chat“ im Update-Center: was nötig ist, was freiwillig dazukommt, und ob der Platz reicht */
 const gb = n => (n / 1e9).toFixed(n < 995e6 ? 2 : 1).replace('.', ',') + ' GB';
 
 const CHATUPD = {
   timer: null,
   ACTIVE: ['startet', 'lädt', 'prüft', 'entpackt'],
+  PARTS: [['chat', 'Nötig für den Chat', ''], ['bilder', 'Für Bilder im Chat', 'freiwillig'], ['rollenspiel', 'Für schönere Geschichten', 'freiwillig']],
+  gone: (s, part) => s.packages.filter(p => p.part === part && !p.installed),
+  sum: l => l.reduce((n, p) => n + p.missing, 0),
+  loads(p) { return this.ACTIVE.includes(p.download.status); },
+  /* Bytes, die für diese Pakete (samt laufender Downloads) auf dem Laufwerk fehlen. 0: Es reicht */
+  short(s, l) { const all = s.packages.filter(p => !p.installed && (l.includes(p) || this.loads(p))); return Math.max(0, all.reduce((n, p) => n + p.missing + p.disk, s.reserve) - s.free); },
+  tight(s, n) { return `Zu wenig Platz: Auf Laufwerk ${s.drive} sind ${gb(s.free)} frei. Mach dort noch mindestens ${gb(Math.max(n, 1e7))} frei.`; },
+  /* Ein Satz für die Chat-Seite, solange noch etwas Nötiges fehlt */
+  much(s) {
+    const l = this.gone(s, 'chat'); if (s.blocked || !l.length) return '';
+    if (l.some(p => this.loads(p))) return 'Der Download läuft schon.';
+    const n = this.short(s, l); return n ? this.tight(s, n) : `Noch zu laden: ${gb(this.sum(l))}. Frei auf dem Laufwerk: ${gb(s.free)}.`;
+  },
   async render() {
     const el = $('#upd-chat-list'); if (!el) return;
     let s; try { s = await api('/api/chat/packages'); } catch (e) { el.innerHTML = `<span class="hint">${esc(e.message)}</span>`; return; }
     clearTimeout(this.timer);
     UPD.chat = s; UPD.nav();
     if (s.blocked) { el.innerHTML = `<div class="hint">${esc(s.blocked)}</div>`; return; }
-    const need = s.packages.filter(p => p.need && !p.installed), running = s.packages.some(p => this.ACTIVE.includes(p.download.status));
-    const sum = need.reduce((n, p) => n + p.missing, 0);
-    el.innerHTML = (need.length > 1 && !running ? `<div class="vm"><div><b>Chat einrichten</b><div class="hint">Lädt alles, was der Chat braucht. Frei auf dem Laufwerk: ${gb(s.free)}.</div></div>
-        <div class="vm-act"><button class="btn primary small" data-all>⬇ Alles laden (${gb(sum)})</button></div></div>` : '')
-      + s.packages.map(p => `<div class="vm"><div><b>${esc(p.name)}</b>${p.need ? '' : ' <span class="chip">freiwillig</span>'}
-          <div class="hint">${esc(p.desc)}${p.license ? ` Lizenz: ${esc(p.license)} (${esc(p.by)}).` : ''}</div></div><div class="vm-act">${this.act(p)}</div></div>`).join('')
-      + (s.zips ? `<div class="vm"><div><b>Entpackte Archive</b><div class="hint">Die Laufzeit ist eingerichtet, die beiden ZIP-Dateien werden nicht mehr gebraucht.</div></div>
+    const running = s.packages.some(p => this.loads(p)), miss = this.gone(s, 'chat'), extra = this.PARTS.slice(1).map(([k, t]) => [t, this.sum(this.gone(s, k))]).filter(x => x[1]);
+    const state = miss.length ? `Bis zum ersten Chat fehlen noch ${gb(this.sum(miss))}.` : extra.length ? 'Der Chat ist eingerichtet.' : 'Alles ist eingerichtet.';
+    const part = ([k, title, more]) => {
+      const l = s.packages.filter(p => p.part === k), gone = this.gone(s, k), n = this.short(s, gone);
+      return `<div class="up-part"><h3>${title}${more ? ` <span class="chip">${more}</span>` : ''}</h3>${gone.length > 1 && !gone.some(p => this.loads(p)) ? `<button class="btn ${k === 'chat' ? 'primary ' : ''}small" data-all="${k}" ${n ? 'disabled' : ''}>⬇ Alles laden (${gb(this.sum(gone))})</button>` : ''}</div>`
+        + (n && gone.length && !running ? `<div class="hint err">${esc(this.tight(s, n))}</div>` : '')
+        + l.map(p => `<div class="vm"><div><b>${esc(p.name)}</b>
+          <div class="hint">${esc(p.desc)}${p.license ? ` Lizenz: ${esc(p.license)} (${esc(p.by)}).` : ''}</div></div><div class="vm-act">${this.act(p, !p.installed && this.short(s, [p]) > 0)}</div></div>`).join('');
+    };
+    el.innerHTML = `<div class="up-sum"><b>${state}</b><div class="hint">${extra.length ? `Freiwillig dazu: ${extra.map(([t, n]) => `${t.replace('Für ', '')} ${gb(n)}`).join(', ')}. ` : ''}Frei auf Laufwerk ${esc(s.drive)} ${gb(s.free)}.</div></div>`
+      + this.PARTS.map(part).join('')
+      + (s.zips ? `<div class="vm"><div><b>Entpackte Archive</b><div class="hint">Das Programm für Sprachmodelle ist eingerichtet, die beiden ZIP-Dateien werden nicht mehr gebraucht.</div></div>
           <div class="vm-act"><button class="btn small" data-zips>Löschen (${gb(s.zips)})</button></div></div>` : '')
-      + '<div class="hint" style="margin-top:6px">Gespeichert in <code>models/llm</code> und <code>models/foto</code>. Alles läuft nur auf diesem PC, kein Text verlässt ihn.</div>';
+      + '<div class="hint" style="margin-top:6px">Gespeichert in <code>models/llm</code> und <code>models/foto</code>.</div>';
     const go = async f => { try { await f(); } catch (e) { toast(e.message, 'err'); } this.render(); };
     const by = id => s.packages.find(p => p.id === id);
     $$('[data-dl]', el).forEach(b => b.onclick = async () => {
       const p = by(b.dataset.dl);
-      if (await ask(`${p.name} herunterladen? Das sind ${gb(p.missing)}.`, { ok: 'Herunterladen' })) go(() => post(`/api/chat/packages/${p.id}/download`, {}));
+      if (!p.missing || await ask(`${p.name} herunterladen? Das sind ${gb(p.missing)}.`, { ok: 'Herunterladen' })) go(() => post(`/api/chat/packages/${p.id}/download`, {}));
     });
-    const all = $('[data-all]', el);
-    if (all) all.onclick = async () => {
-      if (await ask(`Alles für den Chat herunterladen? Das sind ${gb(sum)}.`, { ok: 'Herunterladen' })) go(async () => { for (const p of need) await post(`/api/chat/packages/${p.id}/download`, {}); });
-    };
+    $$('[data-all]', el).forEach(b => b.onclick = async () => {
+      const l = this.gone(s, b.dataset.all);
+      if (await ask(`${l.map(p => p.name).join(' und ')} herunterladen? Das sind ${gb(this.sum(l))}.`, { ok: 'Herunterladen' })) go(async () => { for (const p of l) await post(`/api/chat/packages/${p.id}/download`, {}); });
+    });
     $$('[data-cancel]', el).forEach(b => b.onclick = () => { b.disabled = true; go(() => post(`/api/chat/packages/${b.dataset.cancel}/cancel`, {})); });
     $$('[data-del]', el).forEach(b => b.onclick = async () => {
       const p = by(b.dataset.del);
@@ -467,23 +487,22 @@ const CHATUPD = {
     const z = $('[data-zips]', el); if (z) z.onclick = () => go(() => del('/api/chat/packages/zips'));
     if (running) this.timer = setTimeout(() => { if (el.offsetParent) this.render(); }, 1000);
   },
-  act(p) {
+  act(p, full) {
     const d = p.download, st = d.status;
-    if (p.installed) return `<span class="chip ok">✓ Installiert</span><button class="btn small danger" data-del="${p.id}">Löschen</button>`;
+    if (p.installed) return `<span class="chip ok">✓ Installiert</span><span class="hint">${gb(p.size)}</span><button class="btn small danger" data-del="${p.id}">Löschen</button>`;
     if (this.ACTIVE.includes(st)) {
       const pct = d.total ? Math.min(100, 100 * d.done / d.total) : 0;
-      const txt = st === 'lädt' ? `${gb(d.done)} von ${gb(d.total)} · ${(d.speed / 1e6).toFixed(0)} MB/s` : { startet: 'startet …', prüft: 'Prüfsumme wird verglichen …', entpackt: 'wird entpackt …' }[st];
+      const txt = st === 'lädt' ? `${gb(d.done)} von ${gb(d.total)} · ${(d.speed / 1e6).toFixed(0)} MB/s` : { startet: 'startet …', prüft: 'wird geprüft …', entpackt: 'wird entpackt …' }[st];
       return `<div class="vm-prog"><div class="progress"><div style="width:${pct}%"></div></div><span class="hint">${txt}</span><button class="btn small" data-cancel="${p.id}">Abbrechen</button></div>`;
     }
-    const part = p.missing < p.size;
-    return `<button class="btn ${p.need ? 'primary ' : ''}small" data-dl="${p.id}">⬇ ${part ? 'Fortsetzen (noch ' : 'Herunterladen ('}${gb(p.missing)})</button>
+    return `<button class="btn ${p.need ? 'primary ' : ''}small" data-dl="${p.id}" ${full ? 'disabled title="Dafür ist auf dem Laufwerk zu wenig Platz"' : ''}>${p.missing ? `⬇ ${p.missing < p.size ? 'Fortsetzen (noch ' : 'Herunterladen ('}${gb(p.missing)})` : 'Fertig einrichten'}</button>
       ${st === 'fehler' ? `<div class="hint err">Fehler: ${esc(d.error || '')}</div>` : ''}`;
   },
   /* Kachel in der Übersicht des Update-Centers */
   tile(s) {
     if (!s) return ['', '–'];
     if (s.blocked) return ['', 'Auf diesem PC nicht möglich'];
-    if (s.packages.some(p => this.ACTIVE.includes(p.download.status))) return ['busy', 'Wird geladen'];
+    if (s.packages.some(p => this.loads(p))) return ['busy', 'Wird geladen'];
     return s.ready ? ['ok', '✓ Eingerichtet'] : ['', 'Nicht eingerichtet'];
   },
 };

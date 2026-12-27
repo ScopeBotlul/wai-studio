@@ -3,12 +3,29 @@
 Ein Auftrag enthält nur Kennungen, nie Text: Alles andere liest die Aufgabe selbst aus der Datenbank."""
 from __future__ import annotations
 
-from ..engine import ENGINE
+import time
+
+from ..engine import ENGINE, is_chat
 from ..jobqueue import HIGH, LOW, NORMAL
 from . import llm
 
 HANDLERS: dict = {}   # Art -> Funktion(job, cancelled); trägt sich beim Laden des jeweiligen Moduls ein
 FINISHED: dict = {}   # Art -> Funktion(job), sobald der Auftrag endgültig zu Ende ist (auch bei Abbruch in der Schlange)
+
+
+WORK = {"video": "das Video", "train": "das Training", "load": "das Laden des Bild-Modells"}  # Arbeit außerhalb des Chats, sonst „das Bild“
+OWN = {"foto": "das Bild", "einblick": "der Einblick", "figur": "die neue Figur", "ruhe": "die Prüfung in Ruhe", "probe": "der Versuch in der Testwelt", "treffen": "die Erinnerung an das Treffen"}
+
+
+def ahead(jid: str | None) -> str | None:
+    """Worauf dieser Auftrag gerade wartet, als ganzer Satz. None: Er läuft schon oder ist gleich dran (auch hinter der Antwort einer anderen Figur)."""
+    with ENGINE._lock:
+        j, cur = ENGINE.jobs.get(jid), ENGINE._current
+        if not j or j["status"] != "wartet" or cur is None or time.time() - j["created"] < 2:
+            return None
+        p = cur["params"]
+        what = OWN.get(p.get("kind")) if is_chat(cur) else WORK.get(p.get("mode"), "das Bild")
+    return what and f"Die Antwort kommt, sobald {what} fertig ist."
 
 
 def submit(kind: str, *, background: bool = False, prio: int | None = None, **ids) -> str:

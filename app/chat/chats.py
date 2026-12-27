@@ -32,8 +32,6 @@ BUSY_TEXT = "Die Antwort kommt, sobald auf der Grafikkarte Platz ist."
 SHOWN, HIDDEN = "(visible <= ? OR at > ?)", "(visible > ? AND at <= ?)"  # je zweimal die jetzige Zeit
 _EMOJI = "\u2190-\u2bff\ufe0f\U0001f000-\U0001fbff"
 
-WORK = {"video": "das Video", "train": "das Training", "load": "das Laden des Bild-Modells", "chat": "das Foto"}
-
 _wake = threading.Event()
 _lock = threading.Lock()
 _versions: dict[tuple, int] = {}
@@ -752,14 +750,7 @@ def _behind(t: dict) -> str | None:
     """Steht die Antwort hinter einem Bild, Video oder Training an? Dann der Satz dazu statt „schreibt …“."""
     with _lock:
         jid = _running.get(t.get("mark", ""))
-    if not jid:
-        return None
-    with ENGINE._lock:
-        j, cur = ENGINE.jobs.get(jid), ENGINE._current
-        if not j or j["status"] != "wartet" or cur is None or is_chat(cur) and cur["params"].get("kind") != "foto" or time.time() - j["created"] < 2:
-            return None
-        mode = cur["params"].get("mode")
-    return f"Die Antwort kommt, sobald {WORK.get(mode, 'das Bild')} fertig ist."
+    return jobs.ahead(jid)
 
 
 def _clock(c) -> dict:
@@ -801,6 +792,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
                "paused": c.execute("SELECT contact FROM chat WHERE id = ?", (chat,)).fetchone()[0] == "pause", "initiative": world.settings(c, chat)["initiative"], "when": when(),
                "undo": 0 if mt and mt.get("ende") else len(_back(c, chat)),
                "busy": {"who": t.get("wer"), "again": t.get("neu")} if t and t["state"] in ("geplant", "läuft") else None, "writer": hidden["sender"] if hidden else t.get("wer") if t and t["state"] == "läuft" else None,
+               "loading": bool(t and t["state"] == "läuft" and not behind and getattr(llm.LLM, "loading", False)),
                "status": {"state": "wartet", "text": behind, "again": False} if behind else
                {"state": t["state"], "text": t.get("text", ""), "again": t.get("again", True)} if t and t["state"] in ("wartet", "fehler") else None}
         if tag == new and before is None and around is None:

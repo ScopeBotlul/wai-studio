@@ -11,7 +11,7 @@ const MAKER = {
   TOPICS: ['Arbeit', 'Wohnung', 'Familie', 'Freunde', 'Freizeit', 'Liebe', 'Essen', 'Macke'], SECRETS: ['Traum', 'Angst', 'Früher'],
 
   // -------------------------------------------- Einstieg in den Auswahl-Fenstern
-  plus: () => '<button class="st-fig mk-plus" data-mk="new"><span class="ch-av">＋</span><span><b>Eigene Figur</b><small>Ein Satz genügt, den Rest erfindet das Modell</small></span></button>',
+  plus: () => '<button class="st-fig mk-plus" data-mk="new"><span class="ch-av">＋</span><span><b>Eigene Figur</b><small>Ein Satz genügt, den Rest erfindet WAI Studio</small></span></button>',
   pen: f => f.own ? `<span class="mk-pen" role="button" tabindex="0" data-mk="${esc(f.id)}" title="${esc(f.name)} bearbeiten">✎</span>` : '',
   bind(el, kind) {
     $$('[data-mk]', el).forEach(b => {
@@ -82,7 +82,7 @@ const MAKER = {
       ${T('kurz', 'In wenigen Worten <span class="hint">(steht unter dem Namen)</span>', f.kurz, life ? 60 : 80)}
       ${T('karte', `Wer ist das? <span class="hint">${life ? '(an die Figur gerichtet: „Du bist …“)' : '(Aussehen, Eigenheiten, Widersprüche)'}</span>`, f.karte, 1400, 7)}
       ${life ? T('kennen', 'Woher kennt ihr euch? <span class="hint">(„Ihr habt euch …“)</span>', f.kennen, 400, 2) + (id ? '' : this.pick('stufe', 'Wie gut?', f.stufe, this.STAGE))
-        : T('redet', 'So redet die Figur', f.redet, 400, 2) + T('will', 'Was sie will und was sie verschweigt', f.will, 500, 3) + T('szene', 'Ihre Szene <span class="hint">(wo beginnt es, und was ist gerade los?)</span>', f.szene, 1500, 4) + T('anfang', 'Der erste Beitrag <span class="hint">(leer: schreibt das Modell jedes Mal neu)</span>', f.anfang, 1500, 5)}
+        : T('redet', 'So redet die Figur', f.redet, 400, 2) + T('will', 'Was sie will und was sie verschweigt', f.will, 500, 3) + T('szene', 'Ihre Szene <span class="hint">(wo beginnt es, und was ist gerade los?)</span>', f.szene, 1500, 4) + T('anfang', 'Der erste Beitrag <span class="hint">(leer: wird jedes Mal neu geschrieben)</span>', f.anfang, 1500, 5)}
       ${life ? `<details><summary>Charakter</summary>${Object.entries(this.TRAITS).map(([k, [t]]) => `<div class="mk-slide"><span>${t}</span><input type="range" min="0" max="100" data-t="${k}" value="${num(m[k], 50)}"><b></b><small></small></div>`).join('')}</details>
       <details><summary>So klingt die Figur</summary>${this.pick('stimme', 'Tonfall', f.stimme, this.VOICE)}<p class="hint">Beispiele wirken am stärksten: links schreibst du, rechts antwortet die Figur. Eine neue Zeile ist eine neue Nachricht.</p>
         <b>Ihr kennt euch kaum</b><div data-list="fremd">${samples('fremd')}</div><button class="btn tiny" data-add="fremd">＋ Beispiel</button><br><b>Ihr seid gut befreundet</b><div data-list="vertraut">${samples('vertraut')}</div><button class="btn tiny" data-add="vertraut">＋ Beispiel</button></details>
@@ -90,7 +90,7 @@ const MAKER = {
       <details><summary>Geheimnisse</summary><p class="hint">Damit rückt die Figur erst heraus, wenn ihr euch gut kennt. Unscharf, damit du dir die Überraschung nicht verdirbst: Hineinklicken zeigt sie.</p><div class="mk-secret" data-list="geheimnisse">${facts('geheimnisse', this.SECRETS)}</div><button class="btn tiny" data-add="geheimnisse">＋ Geheimnis</button></details>` : ''}
       <details><summary>Weiteres</summary>${life ? this.pick('rhythmus', 'Tagesablauf', f.rhythmus, this.DAY) : `<div class="mk-slide"><span>Redselig</span><input type="range" min="0" max="100" data-k="redselig" value="${num(f.redselig, 50)}"><b></b><small>Wie oft sie in Runden mit mehreren drankommt</small></div>`}
         ${T('aussehen', 'Aussehen <span class="hint">(englische Stichworte, für Bilder)</span>', f.aussehen, 400, 2)}</details></div>
-      <div class="mk-acts"><button class="btn primary" id="mk-save">${id ? 'Speichern' : life ? 'Speichern und schreiben' : 'Speichern'}</button>${fresh && idea != null && !id ? '<button class="btn" id="mk-again">✨ Noch einmal entwerfen</button>' : ''}<button class="btn" id="mk-out" title="Als Datei speichern, zum Weitergeben oder Aufheben">Als Datei</button>${id ? '<button class="btn danger" id="mk-del">Löschen</button>' : ''}</div>`);
+      <div class="mk-acts"><button class="btn primary" id="mk-save">${id ? 'Speichern' : life ? 'Speichern und schreiben' : 'Speichern'}</button>${fresh && idea != null && !id ? '<button class="btn" id="mk-again">✨ Noch einmal entwerfen</button>' : ''}<button class="btn" id="mk-out" title="Als Datei speichern, zum Weitergeben oder Aufheben">Als Datei</button>${id ? '<button class="btn" id="mk-face">🖼 Profilbild …</button>' : ''}${id ? '<button class="btn danger" id="mk-del">Löschen</button>' : ''}</div>`);
     if (fresh) $('#mk-new', el).value = '1';  // Schließen fragt nach
     const slide = i => { i.nextElementSibling.textContent = i.value; const t = this.TRAITS[i.dataset.t]; if (t) i.parentElement.lastElementChild.textContent = t[1].filter(([n]) => +i.value >= n).at(-1)[1]; };
     $$('input[type=range]', el).forEach(i => { slide(i); i.oninput = () => slide(i); });
@@ -103,7 +103,8 @@ const MAKER = {
     };
     $('#mk-save', el).onclick = () => this.save(kind, this.read(el, kind), id, idea);
     $('#mk-out', el).onclick = () => this.file(this.read(el, kind));
-    const again = $('#mk-again', el), del = $('#mk-del', el);
+    const again = $('#mk-again', el), del = $('#mk-del', el), face = $('#mk-face', el);
+    if (face) face.onclick = async () => { if (!modalDirty() || await ask('Änderungen verwerfen? Speichere sie sonst zuerst.', { ok: 'Verwerfen', danger: true })) PHOTO.face(id, this.world(kind), ['‹ Zurück zur Figur', () => this.edit(kind, id)]); };
     if (again) again.onclick = async () => { if (await ask('Diesen Entwurf verwerfen und einen neuen machen?', { ok: 'Neu entwerfen' })) this.draft(kind, idea); };
     if (del) del.onclick = () => this.remove(kind, id, f.name);
   },
@@ -129,8 +130,18 @@ const MAKER = {
       this.form(kind, form, id, { fresh: true, idea: idea || null }); return;
     }
     toast(`${form.name} ist gespeichert.`, 'ok'); await CHAT.list();
-    if (kind === 'rollenspiel') return id ? STORY.create() : STORY.create([String(d.id)]);
+    const story = () => STORY.create([String(d.id)]);
+    if (kind === 'rollenspiel') return id ? STORY.create() : await this.offer(kind, d.id, form.name) ? PHOTO.face(d.id, this.world(kind), ['Weiter zur Geschichte', story]) : story();
     closeModal(); if (d.key) { if (CHAT.view) CHAT.view.tag = ''; if (!$('#ch-main')) await CHAT.open(); CHAT.select(d.key); $('#ch-in')?.focus(); }
+    if (!id && await this.offer(kind, d.id, form.name)) PHOTO.face(d.id, this.world(kind));
+  },
+  world: kind => CHAT.data.worlds.find(w => w.kind === kind)?.id,
+  /* Neue Figur: Soll sie gleich ein Gesicht bekommen? Fehlt dafür noch etwas, wird nicht gefragt */
+  async offer(kind, id, name) {
+    const gen = MODAL_GEN, d = await api(`/api/chat/faces/${this.world(kind)}/${id}`).catch(() => null);
+    if (!d || d.lack || gen !== MODAL_GEN) return false;
+    return await ask(`Soll ${name} ein Gesicht bekommen? WAI Studio malt vier Vorschläge, passend zur Beschreibung, und du suchst eins aus. Das geht auch jederzeit später.`, { title: 'Profilbild', ok: '🎨 Vorschläge malen', cancel: 'Später' })
+      && post(`/api/chat/faces/${this.world(kind)}/${id}`, {}).then(() => true, e => { toast(e.message, 'err'); return true; });
   },
   async remove(kind, id, name) {
     if (!await ask(kind === 'alltag' ? `${name} endgültig löschen? Euer Chat und alles, was ${name} weiß, ist dann weg.` : `${name} endgültig löschen? Auch die Geschichten, die ihr zu zweit gespielt habt, sind dann weg.`, { ok: 'Löschen', danger: true })) return;

@@ -2573,7 +2573,7 @@ const LPREV = {
 };
 
 // ============================================================ Rechtsklick-Menü
-/* items: [{ label, act, danger?, off? } | '-' (Trennlinie)]. Schließt bei Klick daneben, Esc, Scrollen. */
+/* items: [{ label, act, danger?, off? } | '-' (Trennlinie) | 'Überschrift']. Schließt bei Klick daneben, Esc, Scrollen. */
 const CtxMenu = {
   el: null,
   open(x, y, items) {
@@ -2581,7 +2581,7 @@ const CtxMenu = {
     const list = items.filter(Boolean);
     const m = this.el = document.createElement('div');
     m.className = 'ctx-menu';
-    m.innerHTML = list.map((it, i) => it === '-' ? '<hr>'
+    m.innerHTML = list.map((it, i) => it === '-' ? '<hr>' : typeof it === 'string' ? `<small>${esc(it)}</small>`
       : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}" ${it.off ? 'disabled' : ''}>${it.label}</button>`).join('');
     document.body.appendChild(m);
     $$('button', m).forEach(b => b.onclick = () => { this.close(); list[+b.dataset.i].act(); });
@@ -3544,7 +3544,7 @@ const UPD = {
         last ? `Zuletzt geprüft: ${last}` : 'Automatisch einmal täglich'],
       ['video', '🎬', 'Video-Modelle', !v ? ['', '–'] : v.installed ? ['ok', `✓ ${v.installed} von ${v.total} installiert`] : ['', 'Nicht installiert'],
         'Wan 2.2 für Bild → Video'],
-      ['chat', '💬', 'Chat', CHATUPD.tile(this.chat), 'Sprachmodelle für Figuren'],
+      ['chat', '💬', 'Chat', CHATUPD.tile(this.chat), 'Figuren, Geschichten und ihre Bilder'],
       ['downloads', '⬇', 'Downloads', dl ? ['busy', dl > 1 ? `${dl} Downloads laufen` : '1 Download läuft'] : ['', 'Keine aktiven Downloads'], ''],
       ['system', '🐍', 'Python & Pakete', !py ? ['', 'Prüfe …'] : pyBad ? ['warn', py.python_ok ? `${py.problems.length} Paket${py.problems.length > 1 ? 'e' : ''} fehlen / zu alt` : `Python ${py.python} passt nicht`] : ['ok', '✓ Alles vorhanden'],
         py ? `Python ${py.python}${py.torch ? ' · PyTorch ' + py.torch.split('+')[0] : ''}` : ''],

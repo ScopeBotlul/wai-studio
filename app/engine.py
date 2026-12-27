@@ -449,6 +449,15 @@ def is_chat(job: dict) -> bool:
     return (job.get("params") or {}).get("mode") == "chat"
 
 
+# Was in der Leiste oben steht, während ein Auftrag des Chats läuft: nur die Art der Arbeit, nie etwas aus dem Chat
+CHAT_STATE = {"zug": "Chat antwortet", "szene": "Chat antwortet", "probe": "Chat antwortet", "impuls": "Chat schreibt", "foto": "Chat malt ein Bild",
+              "figur": "Chat arbeitet an einer Figur", "ruhe": "Chat prüft in Ruhe", "notiz": "Chat merkt sich etwas", "treffen": "Chat merkt sich etwas"}
+
+
+def _state(job: dict) -> str:
+    return CHAT_STATE.get(job["params"].get("kind"), "Chat arbeitet") if is_chat(job) else "generiert"
+
+
 class Engine:
     def __init__(self):
         self.pipe = None
@@ -486,7 +495,7 @@ class Engine:
         d = {"loaded": self.pipe is not None, "checkpoint": self.ckpt_name, "state": self.state,
              "vpred": self.vpred, "family": self.family,
              "device": self.device, "loras_in_memory": list(dict(self.loaded_loras).values()),
-             "ip_adapter": self.ip_variant, "queue": self.q.qsize(NORMAL), "gpu": None, "mac_save": self.mac_save}
+             "ip_adapter": self.ip_variant, "queue": self._queued(), "gpu": None, "mac_save": self.mac_save}
         if importlib.util.find_spec("torch"):
             from . import gpu
             d["gpu"] = gpu.info()
@@ -529,6 +538,11 @@ class Engine:
         m = sys.modules.get(__package__ + ".chat.llm")
         if m is not None:
             getattr(m.LLM, action)()
+
+    def _queued(self) -> int:
+        """Wartende Aufträge für die Leiste oben, ohne die des Chats."""
+        with self._lock:
+            return sum(1 for j in self.jobs.values() if j["status"] == "wartet" and not j["cancel"] and not is_chat(j))
 
     def waiting(self, key: str) -> int:
         """Wie viele wartende/laufende Aufträge diesen Parameter gesetzt haben (z. B. „lora_preview“)."""
@@ -630,7 +644,7 @@ class Engine:
                 if not job or job["status"] != "wartet":
                     continue  # inzwischen abgebrochen
                 job["status"], self._current = "läuft", job
-            self.state = "generiert"
+            self.state = _state(job)
             t0, again = time.time(), False
             try:
                 with self._gpu:
