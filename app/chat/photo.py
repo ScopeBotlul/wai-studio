@@ -422,6 +422,8 @@ _YES = ("{me} möchte ein Foto sehen: von dir oder davon, wo du gerade bist. Du 
 _HINT = ("{me} möchte ein Foto sehen: von dir oder davon, wo du gerade bist. Du kannst eins schicken, vorher etwas dafür wollen oder ablehnen, so wie es zu dir und zur Lage passt. Fotos von {me} gibt es in diesem Chat nicht, verlang also keins. "
          "Schickst du eins, sag das in ein paar Worten; das Foto kommt gleich danach von selbst. Willst du erst etwas dafür, kommt noch keins. Beschreib nicht, was darauf zu sehen ist.")
 _LATER = "{me} hat dich vorhin um ein Foto gebeten. Hast du bekommen, was du dafür wolltest, oder passt es jetzt einfach, schick es: Sag es in ein paar Worten, das Foto kommt dann von selbst. Beschreib nicht, was darauf zu sehen ist."
+_FINE = ("{me} möchte immer noch ein Foto sehen, und du hast es lange genug hinausgezögert. Jetzt schickst du eins, ohne noch etwas zu verlangen. Sag das in ein paar Worten auf deine Art; das Foto kommt danach von selbst. "
+         "Beschreib nicht, was darauf zu sehen ist.")
 _NO = "{me} will ein Foto, das es von dir nicht gibt: Solche Bilder schickst du niemandem. Sag das knapp und auf deine Art."
 _SELF = "Zu dieser Nachricht schickst du gleich ein Foto, es kommt von selbst dazu. Erwähn es höchstens nebenbei, und beschreib nicht, was darauf zu sehen ist."
 
@@ -460,10 +462,14 @@ def wish(w: db.World, c, x: dict | None) -> dict | None:
     if lacks(w):
         return x
     x |= {"foto": "wunsch" if new else "offen", "wunsch": r["text"]}
-    # Meistens schickt sie einfach eins, unter Fremden seltener. Sich selbst überlassen, verlangt sie jedes Mal etwas dafür. Bei Streit entscheidet sie frei
-    easy = not (x.get("rel") or {}).get("conflict") and random.Random(f"{db.meta(c, 'seed')}:{r['id']}:foto").random() < (0.35 if x.get("stage") == "fremd" else 0.75)
-    x["gern"] = easy and new
-    x["extra"].append(people.fill((_YES if easy else _HINT) if new else _LATER, me["tok"]))
+    # Sich selbst überlassen, verlangt sie jedes Mal etwas dafür. Deshalb schickt sie oft einfach eins, unter Fremden seltener, und lässt ihn nach dem zweiten Nachhaken nicht länger warten.
+    # Nur bei Streit entscheidet sie ganz frei, und wenn es schon um etwas anderes geht
+    fresh = sum(m["id"] > x["last_mine"] for m in rows)
+    asked = max((i - fresh + 1 for i, m in enumerate(rows) if i >= fresh and wants(m["text"]) and x["now"] - m["w_at"] < OPEN), default=0)  # so oft hat er seit der ersten Bitte geschrieben
+    odds = (0.35 if x.get("stage") == "fremd" else 0.6, 0.6, 1.0, 1.0 if new else 0.0)[asked]
+    easy = not (x.get("rel") or {}).get("conflict") and random.Random(f"{db.meta(c, 'seed')}:{rows[0]['id']}:foto").random() < odds
+    x["gern"] = easy
+    x["extra"].append(people.fill((_FINE if asked else _YES) if easy else _HINT if new else _LATER, me["tok"]))
     return x
 
 
