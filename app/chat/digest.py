@@ -274,7 +274,7 @@ def _vet(srv, x: dict, cand: list[dict], row: str = "") -> list[dict]:
         m, k = c["m"], by[c["m"]["id"]]
         said = []
         for r in x["ms"][max(0, k - 2):k + 2]:
-            t = (mind.shown(r, me) if r["sender"] == x["me"]["id"] else r["text"]) if r["kind"] == "text" else ""
+            t = (mind.shown(r, me) if r["sender"] == x["me"]["id"] else r["text"] if mind.usable(r["extra"]) else "") if r["kind"] == "text" else ""
             if t and (r["id"] <= m["id"] or r["sender"] == m["sender"]):  # was davor stand und wie es bei derselben Person weitergeht
                 said.append(f"{x['names'].get(r['sender'], '–')}: „{t}“")
         items.append(f"{i + 1}) {c['text']}\n   Stelle im Chat, geschrieben am {_day(m['w_at'])} („morgen“ ist also {_day(m['w_at'], 1)}): {' – '.join(said)}")

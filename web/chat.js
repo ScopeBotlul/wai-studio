@@ -354,7 +354,7 @@ const CHAT = {
   pop(ev, items) { const r = ev.currentTarget.getBoundingClientRect(); CtxMenu.open(r.left, r.bottom + 4, items); },
   jumpMenu(ev) {
     const o = this.view.options || [];
-    this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); $('#ch-in').focus(); } })).concat(LAB.times(this.view)) : [{ label: 'Weiter als einen Tag geht es nicht voraus', off: true }]);
+    this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); $('#ch-in').focus(); } })).concat(LAB.times(this.view)) : [{ label: `Weiter als ${this.view.lab ? 'zwei Jahre' : 'einen Tag'} geht es nicht voraus`, off: true }]);
   },
   /* Wie oft und wann von sich aus geschrieben wird. who: Name der Figur oder „die Gruppe“ */
   optionRows(v, who) {
@@ -385,7 +385,7 @@ const CHAT = {
       if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
       this.leave(w, false);
     } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {
-      if (!await ask('Alltag und Rollenspiel endgültig löschen, mit allen Chats, Geschichten, eigenen Figuren, Erinnerungen und Sicherungen? Das lässt sich nicht zurücknehmen. Was du früher mit „Von vorn beginnen“ abgelegt hast, bleibt auf diesem PC gespeichert.', { ok: 'Endgültig löschen', danger: true })) return;
+      if (!await ask(`Alltag und Rollenspiel endgültig löschen, mit allen Chats, Geschichten, eigenen Figuren, Erinnerungen und Sicherungen? Das lässt sich nicht zurücknehmen. Was du früher mit „Von vorn beginnen“ abgelegt hast, bleibt auf diesem PC gespeichert.${this.data.chats.some(c => c.lab) ? ' Testwelten verschwinden mit.' : ''}`, { ok: 'Endgültig löschen', danger: true })) return;
       this.leave(w, true);
     } }]));
   },
@@ -403,11 +403,11 @@ const CHAT = {
       if (x === k || x.startsWith(k + '.') || !now.includes(x) && (old.includes(x) || await api(`/api/chat/c/${x}`).then(() => false, e => e.status === 404))) localStorage.removeItem(id);
     }
   },
-  /* forever: alle Welten, der Alltag zuletzt. Klappt vorher etwas nicht, ist der Chat noch eingerichtet, und man kann es noch einmal versuchen */
+  /* forever: alle Welten, der Alltag zuletzt; er nimmt seine Testwelten mit. Klappt vorher etwas nicht, ist der Chat noch eingerichtet, und man kann es noch einmal versuchen */
   async leave(w, forever) {
     if (forever) await this.list();
     let done = true;
-    for (const x of [...(forever ? this.data.worlds.map(x => x.id).filter(x => x !== w) : []), w]) {
+    for (const x of [...(forever ? this.data.worlds.filter(x => x.kind !== 'test' && x.id !== w).map(x => x.id) : []), w]) {
       try { done = (await post(`/api/chat/worlds/${x}/restart`, { forever })).done && done; } catch (e) { toast(e.message, 'err'); return this.open(); }
       await this.forget(x);
     }

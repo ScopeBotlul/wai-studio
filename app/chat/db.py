@@ -282,10 +282,12 @@ class World:
             raise ValueError("Diese Sicherung gibt es nicht.")
         if not _healthy(file):
             raise ValueError("Diese Sicherung ist beschädigt.")
-        keep = file.with_suffix(".holen")
+        keep = file.with_suffix(f".{os.urandom(4).hex()}.tmp")  # eigener Name: Zwei gleichzeitige Aufrufe nähmen sich sonst die Datei weg, und die Welt wäre leer
         shutil.copyfile(file, keep)  # sonst könnte das Aufräumen gleich genau diese Sicherung treffen
         try:
             with self.exclusive():
+                if not keep.is_file():  # purge() war schneller und hat alle alten Sicherungen entfernt. connect() legte sonst eine leere Datei an
+                    raise ValueError("Diese Sicherung gibt es nicht mehr.")
                 self.backup("vor dem Zurückholen")
                 src, dst = sqlite3.connect(keep), self._connect()
                 try:

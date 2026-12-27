@@ -78,7 +78,7 @@ def options(c, chat: int) -> list[dict]:
     r = c.execute(f"SELECT w_start FROM plan WHERE chat = ? AND kind = 'treffen' AND status = 'angenommen' AND w_start > ? AND {db.live('plan')} ORDER BY w_start LIMIT 1", (chat, n + meet.EARLY)).fetchone()
     if r and r[0] - n < LEAP * 86400:
         out.append({"id": "treffen", "label": "Zum Treffen", "target": r[0], "text": clock.long_label(r[0])})
-    return sorted(out, key=lambda o: o["target"])
+    return sorted([o for o in out if o["target"] - clock.real() <= FAR * 86400], key=lambda o: o["target"])
 
 
 def at(w: db.World, c, option: str) -> dict | None:

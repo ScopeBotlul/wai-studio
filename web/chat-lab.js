@@ -74,7 +74,7 @@ const LAB = {
   },
   click(b, m) { if (b.dataset.a === 'probe' && m) this.probe(m); },
   async probe(m) {
-    const url = `/api/chat/lab/${CHAT.key}/again`, el = modal(`<h2>Noch einmal beantworten</h2>
+    const url = `/api/chat/lab/${CHAT.key}/again`, was = this.asked, me = this.asked = { url, id: m.id }, el = modal(`<h2>Noch einmal beantworten</h2>
       <p class="hint">Dieselbe Nachricht, dieselbe Lage wie damals, eine neue Antwort. Der Verlauf ändert sich dabei nicht.</p>
       <div class="lab-ask" id="lab-ask"></div><div class="lab-answers" id="lab-answers"></div>
       <div class="mk-acts"><button class="btn primary" id="lab-more">⟳ Noch eine Antwort</button><span class="hint" id="lab-most"></span></div>`), gen = MODAL_GEN;
@@ -86,14 +86,16 @@ const LAB = {
       $('#lab-most', el).textContent = n >= d.most ? `Es bleiben die letzten ${d.most} Versuche stehen.` : ''; more.disabled = d.state === 'läuft';
     };
     const load = async () => { try { d = await api(`${url}/${m.id}`); } catch (e) { if (gen === MODAL_GEN) toast(e.message, 'err'); return false; } if (gen !== MODAL_GEN) return false; draw(); return true; };
+    const quit = () => { if (this.asked === me) del(url).catch(() => {}); };  // Fenster zu: nicht weiterschreiben, außer es ist schon wieder offen
     const watch = async () => {
       while (await load() && d.state === 'läuft') await new Promise(r => setTimeout(r, 700));
-      if (gen !== MODAL_GEN) return void del(url).catch(() => {});  // Fenster zu: nicht weiterschreiben
+      if (gen !== MODAL_GEN) return quit();
       more.disabled = false; if (d?.error) toast(d.error, 'err');
     };
     const go = async () => { more.disabled = true; try { await post(`${url}/${m.id}`, {}); } catch (e) { more.disabled = false; return toast(e.message, 'err'); } watch(); };
     more.onclick = go;
-    if (await load()) { if (d.state === 'läuft') watch(); else if (!d.answers.some(a => !a.chat)) go(); }
+    if (was && (was.url !== url || was.id !== m.id)) await del(was.url).catch(() => {});  // Das vorige Fenster wartet vielleicht noch auf seine Antwort
+    if (await load()) { if (d.state === 'läuft') watch(); else if (!d.answers.some(a => !a.chat)) go(); } else if (gen !== MODAL_GEN) quit();
   },
 
   // -------------------------------------------- Welten
@@ -124,7 +126,7 @@ const LAB = {
       if (a === 'zip') { b.disabled = true; await this.zip(w); b.disabled = false; }
       if (a === 'use') this.use(w);
       if (a === 'open') { closeModal(); await CHAT.list(); const c = CHAT.data.chats.find(c => c.world === w.id); if (c) CHAT.select(c.key); }
-      if (a === 'del' && (w.kind === 'test' ? await this.remove(w.id, w.title) : await ask(`Diese abgelegte Welt endgültig löschen, mit allen Nachrichten, Erinnerungen und Sicherungen? Das lässt sich nicht zurücknehmen.`, { ok: 'Endgültig löschen', danger: true }) && await this.gone(w.id, `/api/chat/worlds/${w.id}`))) this.worlds();
+      if (a === 'del' && (w.kind === 'test' ? await this.remove(w.id, w.title) : await ask(`Diese abgelegte Welt endgültig löschen, mit allen Nachrichten, Erinnerungen und Sicherungen?${tests.length ? ' Testwelten, die aus ihr entstanden sind, verschwinden mit.' : ''} Das lässt sich nicht zurücknehmen.`, { ok: 'Endgültig löschen', danger: true }) && await this.gone(w.id, `/api/chat/worlds/${w.id}`)) && b.isConnected) this.worlds();
     });
   },
   /* Alles neu aufbauen: Hinter der Seite liegt jetzt eine andere Welt oder ein anderer Stand. k: Chat, der wieder offen sein soll */
@@ -156,14 +158,16 @@ const LAB = {
 
   // -------------------------------------------- Sicherungen
   async backups(w, l) {
+    const gen = MODAL_GEN;
     try { l ||= (await api(`/api/chat/worlds/${w.id}/backups`)).backups; } catch (e) { return toast(e.message, 'err'); }
+    if (gen !== MODAL_GEN) return;
     const el = modal(`<h2>Sicherungen: ${esc(this.KIND[w.kind])}</h2><p class="hint">Einmal am Tag wird von selbst gesichert. Es bleiben die letzten 7. Löschst du Nachrichten endgültig, verschwinden auch die Sicherungen, in denen sie noch stehen.</p>
       ${l.map(b => `<div class="vm" data-b="${esc(b.name)}"><div><b>${esc(b.when)}</b><div class="hint">${esc(b.why)} · ${this.size(b.size)}</div></div><div class="vm-act"><button class="btn small">Wiederherstellen …</button></div></div>`).join('') || '<p>Noch keine Sicherung.</p>'}
       <div class="mk-acts"><button class="btn primary" id="lab-save">Jetzt sichern</button><button class="btn" id="lab-back">‹ Zurück</button></div>`);
     $('#lab-back', el).onclick = () => this.worlds();
     $('#lab-save', el).onclick = async e => {
       e.target.disabled = true;
-      try { const r = await post(`/api/chat/worlds/${w.id}/backup`, {}); toast('Gesichert.', 'ok'); this.backups(w, r.backups); } catch (x) { toast(x.message, 'err'); e.target.disabled = false; }
+      try { const r = await post(`/api/chat/worlds/${w.id}/backup`, {}); toast('Gesichert.', 'ok'); if (e.target.isConnected) this.backups(w, r.backups); } catch (x) { toast(x.message, 'err'); e.target.disabled = false; }
     };
     $$('[data-b] button', el).forEach(b => b.onclick = async () => {
       const x = l.find(x => x.name === b.closest('[data-b]').dataset.b);
