@@ -217,6 +217,7 @@ function showTab(name) {
   if (prev !== name) mainRestore(TAB_POS[name] || { top: 0 });
   if (name === 'gallery' && !GAL.loaded) GAL.load(true);
   if (name === 'updates') UPD.refresh();
+  if (name === 'chat') CHAT.open();
   if (name === 'browser') { if (BR.loaded) BR.syncMarks(); else BR.search(true); }
   if (name === 'booru' && window.BB) BB.ensure();
   if (name === 'comic') window.Comic && Comic.render();
@@ -4119,7 +4120,7 @@ const STATUS = {
   await SET.init();
   initGenPanel('t2i', $('#t2i-controls'));
   initOutput('t2i', $('#t2i-output'), () => ({ ...collectParams('t2i'), mode: 'txt2img' }));
-  I2I.init(); BR.init(); GAL.init(); UPD.init();
+  I2I.init(); BR.init(); GAL.init(); UPD.init(); CHAT.init();
   window.PhotoChar && PhotoChar.init();
   window.UPS && UPS.init();
   window.TRAIN && TRAIN.init();

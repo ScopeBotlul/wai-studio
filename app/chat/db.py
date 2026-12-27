@@ -104,6 +104,8 @@ CREATE TRIGGER message_au AFTER UPDATE OF text ON message BEGIN
   INSERT INTO message_fts(rowid, text) VALUES (new.id, new.text); END;
 """
 DERIVED = ("knowledge", "state", "plan", "relation_log", "summary")  # aus Nachrichten entstanden, Herkunft in „source“
+# SQLite vergibt freie Nummern neu: Mit der Zeile muss auch ihre Herkunft weg, sonst erbt sie die nächste
+SCHEMA += "".join(f"CREATE TRIGGER {t}_source AFTER DELETE ON {t} BEGIN DELETE FROM source WHERE tbl = '{t}' AND row = old.id; END;\n" for t in DERIVED)
 MIGRATIONS: dict = {}  # Version -> Funktion(Verbindung), hebt von Version-1 auf Version
 
 
@@ -237,7 +239,7 @@ class World:
         while target.exists():
             target, n = self.backups / f"{name}-{n}.db", n + 1
         with self._gate.shared():
-            src, tmp = self._connect(), target.with_suffix(".tmp")
+            src, tmp = self._connect(), target.with_suffix(f".{os.urandom(4).hex()}.tmp")
             dst = sqlite3.connect(tmp)
             try:
                 src.backup(dst)
@@ -347,7 +349,7 @@ class World:
                 if tbl in DERIVED:
                     c.execute(f"DELETE FROM {tbl} WHERE id = ?", (row,))
             # Zusammenfassungen über gelöschte Stellen neu schreiben lassen
-            c.execute("UPDATE summary SET stale = 1 WHERE EXISTS (SELECT 1 FROM weg WHERE weg.id BETWEEN first AND last)")
+            c.execute("UPDATE summary SET stale = 1, text = '' WHERE EXISTS (SELECT 1 FROM weg WHERE weg.id BETWEEN first AND last)")
             gone = [r[0] for r in c.execute("SELECT file FROM media WHERE id IN (SELECT media FROM message WHERE id IN (SELECT id FROM weg)) "
                                             "AND id NOT IN (SELECT media FROM message WHERE media IS NOT NULL AND id NOT IN (SELECT id FROM weg))")]
             c.execute("DELETE FROM media WHERE id IN (SELECT media FROM message WHERE id IN (SELECT id FROM weg)) "

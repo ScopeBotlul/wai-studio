@@ -1,9 +1,9 @@
 """Schnittstelle des Chats. „shared“ bekommt auch das Handy, „pc“ nur der PC."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Body, HTTPException
 
-from . import packages
+from . import chats, packages, people
 
 shared = APIRouter(prefix="/api/chat")
 pc = APIRouter(prefix="/api/chat")
@@ -12,10 +12,106 @@ pc = APIRouter(prefix="/api/chat")
 def _call(f, *a):
     try:
         return f(*a)
+    except KeyError as e:
+        raise HTTPException(404, "Diesen Chat gibt es nicht mehr.") from e
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
+
+
+# ------------------------------------------------------------------ Chats (PC und Handy)
+@shared.get("")
+def chat_overview():
+    return _call(chats.overview)
+
+
+@shared.get("/c/{k}")
+def chat_view(k: str, tag: str = "", before: int | None = None, around: int | None = None):
+    return _call(chats.view, k, tag, before, around)
+
+
+@shared.post("/c/{k}/send")
+def chat_send(k: str, body: dict = Body(...)):
+    reply = body.get("reply")
+    return _call(chats.send, k, body.get("text", ""), body.get("uuid", ""), reply if isinstance(reply, int) else None)
+
+
+@shared.post("/c/{k}/typing")
+def chat_typing(k: str):
+    _call(chats.typing, k)
+    return {"ok": True}
+
+
+@shared.post("/c/{k}/seen")
+def chat_seen(k: str, body: dict = Body(...)):
+    if not isinstance(body.get("id"), int):
+        raise HTTPException(400, "Nummer fehlt")
+    _call(chats.seen, k, body["id"])
+    return {"ok": True}
+
+
+@shared.post("/c/{k}/first")
+def chat_first(k: str):
+    _call(chats.ask_first, k)
+    return {"ok": True}
+
+
+@shared.post("/c/{k}/retry")
+def chat_retry(k: str):
+    _call(chats.retry, k)
+    return {"ok": True}
+
+
+@shared.post("/c/{k}/skip")
+def chat_skip(k: str):
+    _call(chats.skip, k)
+    return {"ok": True}
+
+
+@shared.get("/c/{k}/search")
+def chat_search(k: str, q: str = ""):
+    return _call(chats.search, k, q)
+
+
+@shared.post("/c/{k}/remove")
+def chat_remove(k: str, body: dict = Body(...)):
+    ids = body.get("ids")
+    if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
+        raise HTTPException(400, "Nummern fehlen")
+    return {"removed": _call(chats.remove, k, ids)}
+
+
+@shared.post("/c/{k}/undo")
+def chat_undo(k: str):
+    return {"back": _call(chats.undo, k)}
+
+
+@shared.post("/c/{k}/jump")
+def chat_jump(k: str, body: dict = Body(...)):
+    return {"text": _call(chats.jump, k, str(body.get("option", "")))}
+
+
+# ------------------------------------------------------------------ einrichten, von vorn beginnen (nur PC)
+@pc.post("/setup")
+def chat_setup(body: dict = Body(...)):
+    if chats.blocked or packages.blocked():
+        raise HTTPException(409, chats.blocked or packages.blocked())
+    _call(people.begin, body.get("name", ""), body.get("pron", ""), body.get("adult"))
+    return {"ok": True}
+
+
+@pc.post("/worlds/{wid}/restart")
+def chat_restart(wid: str, body: dict = Body(...)):
+    """Alte Welt ablegen oder (forever) endgültig löschen."""
+    _call(chats.restart, wid, body.get("forever") is True)
+    return {"ok": True}
+
+
+@pc.post("/worlds/{wid}/note")
+def chat_note(wid: str):
+    _call(chats.dismiss_note, wid)
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ Update-Center → Chat

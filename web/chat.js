@@ -1,4 +1,309 @@
-/* Chat mit Figuren. Hier: Bereich „Chat“ im Update-Center (Laufzeit und Sprachmodelle). */
+/* Chat mit Figuren: Liste links, Gespräch in der Mitte. Der Verlauf steht nur auf dem Server, die Seite fragt nach Neuem. */
+const TICK = '<svg viewBox="0 0 12 10"><path d="M1 5.5 4.2 8.6 11 1.4"/></svg>';
+const CHAT = {
+  data: null, key: null, view: null, msgs: [], pending: [], reply: null, timer: null, listTimer: null, busyUntil: 0, typedAt: 0, loading: false, gen: 0,
+
+  shown() { return activeTab() === 'chat' && !document.hidden; },
+
+  /* Tab wurde geöffnet */
+  async open() {
+    await this.list();
+    const d = this.data; if (!d) return;
+    if (d.blocked || !d.ready || !d.me) return this.setup();
+    if (!$('#ch-main')) this.frame();
+    this.drawList();
+    const want = this.key || localStorage.getItem('wai-chat') || '';
+    this.select((d.chats.find(c => c.key === want) || d.chats[0]).key);
+  },
+  async list() {
+    try { this.data = await api('/api/chat'); } catch (e) { if (activeTab() === 'chat' && !$('#ch-main')) $('#chat-root').innerHTML = `<div class="card ch-setup">${esc(e.message)}</div>`; return; }
+    const n = this.data.unread;
+    $('#chat-badge').textContent = n > 99 ? '99+' : n; $('#chat-badge').classList.toggle('hidden', !n);
+    if (this.data.note && !this.noted) { this.noted = true; this.note(); }
+  },
+  async note() {
+    await ask(this.data.note, { title: 'Hinweis zu deinen Chats', ok: 'Verstanden', cancel: 'Später' }) && this.data.worlds.forEach(w => post(`/api/chat/worlds/${w.id}/note`, {}).catch(() => {}));
+  },
+
+  // -------------------------------------------- Einrichten
+  setup() {
+    const d = this.data, root = $('#chat-root'); this.key = null; clearTimeout(this.timer);
+    if (d.blocked) { root.innerHTML = `<div class="card ch-setup"><h3>💬 Chat</h3>${esc(d.blocked)}</div>`; return; }
+    if (!d.ready) {
+      root.innerHTML = `<div class="card ch-setup"><h3>💬 Chat mit Figuren</h3>
+        <p>Schreib mit Figuren, die auf deinem PC leben. Dafür braucht WAI Studio einmal ein Sprachmodell. Danach läuft alles ohne Internet, und kein Text verlässt diesen PC.</p>
+        <button class="btn primary" id="ch-load">Zum Download im Update-Center</button></div>`;
+      $('#ch-load').onclick = () => { showTab('updates'); UPD.show('chat'); };
+      return;
+    }
+    root.innerHTML = `<div class="card ch-setup"><h3>💬 Chat einrichten</h3>
+      <p>Deine erste Bekanntschaft ist <b>Mara</b>, 23, Buchhalterin aus Düren. Ihr habt euch vorgestern auf einem Spieleabend kennengelernt und Nummern getauscht. Viel wisst ihr noch nicht voneinander.</p>
+      <label>Wie heißt du?<input id="ch-name" maxlength="30" placeholder="Vorname oder Spitzname" data-noac autocomplete="off"></label>
+      <label>Wie soll Mara von dir sprechen?</label>
+      <div class="seg" id="ch-pron"><button data-v="er" class="active">er / ihn</button><button data-v="sie">sie / ihr</button><button data-v="">nur mit Namen</button></div>
+      <label class="chk"><input type="checkbox" id="ch-adult"> Ich bin volljährig.</label>
+      <p class="hint">Mara ist eine erfundene Figur. Sie kann sich irren, flunkern und beleidigt sein. Sexuelle Inhalte gibt es hier nicht, und alle Figuren sind erwachsen.</p>
+      <button class="btn primary" id="ch-go">Los gehts</button></div>`;
+    let pron = 'er';
+    $$('#ch-pron button').forEach(b => b.onclick = () => { pron = b.dataset.v; $$('#ch-pron button').forEach(x => x.classList.toggle('active', x === b)); });
+    const go = async () => {
+      const b = $('#ch-go'); b.disabled = true;
+      try { await post('/api/chat/setup', { name: $('#ch-name').value, pron, adult: $('#ch-adult').checked }); root.innerHTML = ''; this.open(); }
+      catch (e) { toast(e.message, 'err'); b.disabled = false; }
+    };
+    $('#ch-go').onclick = go; $('#ch-name').onkeydown = e => { if (e.key === 'Enter') go(); };
+    $('#ch-name').focus();
+  },
+
+  // -------------------------------------------- Gerüst
+  frame() {
+    $('#chat-root').innerHTML = `<aside class="ch-list" id="ch-list"></aside>
+      <div class="ch-main" id="ch-main">
+        <div class="ch-head" id="ch-head"></div>
+        <div class="ch-find hidden" id="ch-find"><input placeholder="In diesem Chat suchen …" data-noac autocomplete="off"><button class="btn small" title="Schließen">✕</button><div id="ch-hits"></div></div>
+        <div class="ch-log" id="ch-log"></div>
+        <button class="btn small ch-down hidden" id="ch-down">↓ Neue Nachrichten</button>
+        <div class="ch-bar hidden" id="ch-bar"></div>
+        <div class="ch-reply hidden" id="ch-reply"></div>
+        <div class="ch-write"><textarea id="ch-in" rows="1" maxlength="2000" placeholder="Nachricht" data-noac spellcheck="true" lang="de"></textarea><button class="btn primary" id="ch-send" title="Senden (Enter)">➤</button></div>
+      </div>`;
+    const inp = $('#ch-in'), log = $('#ch-log');
+    const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(160, inp.scrollHeight + 2) + 'px'; };
+    inp.oninput = () => {
+      grow(); this.draft(inp.value);
+      if (inp.value.trim() && Date.now() - this.typedAt > 1200) { this.typedAt = Date.now(); post(`/api/chat/c/${this.key}/typing`, {}).catch(() => {}); }
+    };
+    inp.onkeydown = e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); }
+      if (e.key === 'Escape' && this.reply) { e.stopPropagation(); this.setReply(null); }
+    };
+    this.grow = grow;
+    $('#ch-send').onclick = () => { this.send(); inp.focus(); };
+    log.onscroll = () => {
+      if (log.scrollTop < 120 && this.view?.more && !this.loading && !this.past) this.older();
+      if (this.atEnd()) { $('#ch-down').classList.add('hidden'); this.seen(); }
+    };
+    log.onclick = e => {
+      const b = e.target.closest('[data-a]'); if (!b) return;
+      const id = +b.closest('[data-id]')?.dataset.id, m = this.msgs.find(x => x.id === id);
+      if (b.dataset.a === 'reply' && m) { this.setReply(m); inp.focus(); }
+      if (b.dataset.a === 'copy' && m) navigator.clipboard.writeText(m.text).then(() => toast('Kopiert', 'ok'), () => toast('Kopieren ging nicht', 'err'));
+      if (b.dataset.a === 'del' && m) this.remove(m);
+      if (b.dataset.a === 'goto') this.jumpTo(+b.dataset.to);
+      if (b.dataset.a === 'again') this.resend(b.dataset.uuid);
+      if (b.dataset.a === 'edit') { const p = this.pending.find(x => x.uuid === b.dataset.uuid); this.pending = this.pending.filter(x => x !== p); inp.value = p.text; this.draft(p.text); grow(); inp.focus(); this.draw(true); }
+      if (b.dataset.a === 'drop') { this.pending = this.pending.filter(p => p.uuid !== b.dataset.uuid); this.draw(); }
+      if (b.dataset.a === 'first') this.act('first');
+      if (b.dataset.a === 'retry') this.act('retry');
+      if (b.dataset.a === 'skip') this.act('skip');
+    };
+    $('#ch-down').onclick = () => { if (this.past) { this.past = false; this.view = null; this.poll(true); } else this.toEnd(); };
+    const find = $('#ch-find input');
+    $('#ch-find button').onclick = () => this.find(false);
+    find.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); this.find(false); } };
+    let wait; find.oninput = () => { clearTimeout(wait); wait = setTimeout(() => this.search(find.value), 200); };
+  },
+  avatar(name, pic) { return pic ? `<img class="ch-av" src="${esc(pic)}" alt="">` : `<span class="ch-av">${esc((name || '?')[0].toUpperCase())}</span>`; },
+  drawList() {
+    const el = $('#ch-list'); if (!el) return;
+    el.innerHTML = this.data.chats.map(c => `<button class="ch-item ${c.key === this.key ? 'active' : ''}" data-k="${esc(c.key)}">${this.avatar(c.title, c.picture)}
+      <span class="ch-t"><b>${esc(c.title)}</b><small>${c.typing ? '<i>schreibt …</i>' : c.last ? (c.last.me ? 'Du: ' : '') + esc(c.last.text) : esc(c.about)}</small></span>
+      ${c.unread ? `<b class="badge">${c.unread}</b>` : ''}</button>`).join('')
+      + '<div class="ch-foot hint">Alle Figuren sind erfunden. Alles bleibt auf diesem PC.</div>';
+    $$('.ch-item', el).forEach(b => b.onclick = () => { if (b.dataset.k !== this.key) this.select(b.dataset.k); $('#ch-in').focus(); });
+  },
+  select(k) {
+    if (this.key !== k) { this.view = null; this.msgs = []; this.pending = []; this.reply = null; this.past = false; $('#ch-log').innerHTML = ''; $('#ch-log')._html = ''; this.find(false); }
+    this.key = k; localStorage.setItem('wai-chat', k);
+    const inp = $('#ch-in'); inp.value = this.draft(); this.grow(); this.setReply(this.reply);
+    if (!this.past) this.goEnd = true;  // ausgeblendet hat der Verlauf seine Stelle verloren
+    this.drawList(); this.poll(true);
+    if (!modalOpen()) inp.focus();
+  },
+  draft(v) {
+    const id = 'wai-chat-draft-' + this.key;
+    if (v === undefined) return localStorage.getItem(id) || '';
+    if (v) localStorage.setItem(id, v); else localStorage.removeItem(id);
+  },
+
+  // -------------------------------------------- Neues holen
+  async poll(now) {
+    clearTimeout(this.timer);
+    if (!this.key || !this.shown() || !$('#ch-main')) return;
+    const gen = ++this.gen, k = this.key;
+    let v; try { v = await api(`/api/chat/c/${k}?tag=${encodeURIComponent(this.view?.tag || '')}`); this.lost = false; } catch (e) {
+      if (gen !== this.gen) return;
+      if (e.status === 404) { this.key = null; localStorage.removeItem('wai-chat'); return this.open(); }
+      this.lost = true; this.bar(); this.timer = setTimeout(() => this.poll(), 3000); return;
+    }
+    if (gen !== this.gen || k !== this.key) return;
+    const first = !this.view, old = this.view;
+    if (v.same) this.view = { ...old, ...v, messages: undefined };
+    else {
+      this.view = { ...v, messages: undefined };
+      if (!this.past) {
+        const end = first || this.goEnd || this.atEnd(), had = this.msgs.length ? this.msgs[this.msgs.length - 1].id : 0;
+        const from = v.messages.length ? v.messages[0].id : Infinity;  // schon geladene ältere Seiten behalten
+        const keep = first ? [] : this.msgs.filter(m => m.id < from);
+        this.msgs = [...keep, ...v.messages]; if (keep.length) this.view.more = this.more; this.more = this.view.more;
+        this.pending = this.pending.filter(p => !(p.id && this.msgs.some(m => m.id === p.id)));
+        this.draw(end);
+        const last = this.msgs[this.msgs.length - 1];
+        if (!end && last && last.id > had && !last.me) $('#ch-down').classList.remove('hidden');
+      }
+      this.list().then(() => { if (this.data) this.drawList(); });
+    }
+    if (v.same && (old.typing !== v.typing || JSON.stringify(old.status) !== JSON.stringify(v.status))) this.draw(this.atEnd());
+    if (this.goEnd && !this.past) { this.goEnd = false; this.toEnd(); }
+    this.head(); this.bar(); this.seen();
+    const fast = v.typing || v.status || Date.now() < this.busyUntil;
+    this.timer = setTimeout(() => this.poll(), fast ? 600 : 2500);
+  },
+  async older() {
+    if (!this.msgs.length) return;
+    this.loading = true;
+    const k = this.key, log = $('#ch-log'), h = log.scrollHeight - log.scrollTop;
+    try {
+      const v = await api(`/api/chat/c/${k}?before=${this.msgs[0].id}`);
+      if (k === this.key) { this.msgs = [...v.messages, ...this.msgs]; this.view.more = this.more = v.more; this.draw(); log.scrollTop = log.scrollHeight - h; }
+    } catch (e) { toast(e.message, 'err'); } finally { this.loading = false; }
+  },
+  atEnd() { const l = $('#ch-log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 80; },
+  toEnd() { const l = $('#ch-log'); l.scrollTop = l.scrollHeight; $('#ch-down').classList.add('hidden'); this.seen(); },
+  seen() {
+    if (this.past || !this.view?.unread || !this.shown() || !document.hasFocus() || !this.atEnd()) return;
+    const last = this.msgs[this.msgs.length - 1]; if (!last || this.seenId === last.id) return;
+    this.seenId = last.id; this.view.unread = 0;
+    post(`/api/chat/c/${this.key}/seen`, { id: last.id }).then(() => this.list()).then(() => this.drawList()).catch(() => { this.seenId = null; });
+  },
+
+  // -------------------------------------------- zeichnen
+  day(t) {
+    const d = new Date(t * 1000), n = new Date((this.view?.clock.now || Date.now() / 1000) * 1000), z = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diff = Math.round((z(n) - z(d)) / 864e5);
+    return diff === 0 ? 'Heute' : diff === 1 ? 'Gestern' : d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== n.getFullYear() ? { year: 'numeric' } : {}) });
+  },
+  draw(end) {
+    const v = this.view, log = $('#ch-log'); if (!v || !log) return;
+    const time = t => new Date(t * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    const text = t => esc(t).replace(/\n/g, '<br>');
+    let day = '', prev = null, h = v.more ? '<div class="ch-mid hint">Ältere Nachrichten werden geladen …</div>' : `<div class="ch-mid ch-begin">${this.avatar(v.person.name, v.person.picture)}<b>${esc(v.person.name)}</b><span class="hint">${esc(v.person.start)}</span></div>`;
+    for (const m of this.msgs) {
+      const d = this.day(m.at);
+      if (d !== day) { h += `<div class="ch-mid"><span>${esc(d)}</span></div>`; day = d; prev = null; }
+      if (m.kind === 'zeit') { h += `<div class="ch-mid"><span>⏩ ${esc(m.text)}</span></div>`; prev = null; continue; }
+      if (m.kind === 'gelesen') { h += '<div class="ch-mid ch-read">gelesen</div>'; prev = null; continue; }
+      const joined = prev && prev.me === m.me && m.at - prev.at < 180; prev = m;
+      const acts = `<span class="ch-acts"><button data-a="reply" title="Antworten">↩</button><button data-a="copy" title="Kopieren">⧉</button><button data-a="del" title="Löschen">🗑</button></span>`;
+      h += `<div class="ch-row ${m.me ? 'me' : ''} ${joined ? 'joined' : ''}" data-id="${m.id}"><div class="ch-b">${m.reply ? `<div class="ch-q" data-a="goto" data-to="${m.reply.id}"><b>${m.reply.me ? 'Du' : esc(v.person.name)}</b> ${esc(m.reply.text)}</div>` : ''}${text(m.text)}<span class="ch-time">${time(m.at)}${m.me ? ` <i class="${m.id <= v.seen ? 'on' : ''}" title="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${TICK}${m.id <= v.seen ? TICK : ''}</i>` : ''}</span></div>${acts}</div>`;
+    }
+    for (const p of this.pending) h += `<div class="ch-row me"><div class="ch-b wait">${text(p.text)}<span class="ch-time">${p.error ? '' : 'wird gesendet …'}</span></div></div>`
+      + (p.error ? `<div class="ch-mid err">${esc(p.error)} <button class="btn tiny" data-a="${p.refused ? 'edit' : 'again'}" data-uuid="${p.uuid}">${p.refused ? 'Bearbeiten' : 'Nochmal senden'}</button> <button class="btn tiny" data-a="drop" data-uuid="${p.uuid}">Verwerfen</button></div>` : '');
+    if (v.typing) h += '<div class="ch-row"><div class="ch-b ch-dots"><i></i><i></i><i></i></div></div>';
+    if (v.status) h += `<div class="ch-mid ${v.status.state === 'fehler' ? 'err' : ''}">${esc(v.status.text)} ${v.status.again && v.status.state === 'fehler' ? '<button class="btn tiny" data-a="retry">Nochmal versuchen</button>' : ''} <button class="btn tiny" data-a="skip">${v.status.state === 'fehler' ? 'Ausblenden' : 'Nicht mehr warten'}</button></div>`;
+    if (!this.msgs.length && !this.pending.length && !v.typing) h += `<div class="ch-mid"><button class="btn small" data-a="first">${esc(v.person.name)} zuerst schreiben lassen</button></div>`;
+    // Nur bei Änderungen neu zeichnen: Jedes Verschieben schließt offene Menüs und hebt Markierungen auf
+    if (log._html !== h) { const top = log.scrollTop; log._html = h; log.innerHTML = h; if (!end) log.scrollTop = top; }
+    if (end && !this.atEnd()) log.scrollTop = log.scrollHeight;
+  },
+  head() {
+    const v = this.view, el = $('#ch-head'); if (!v) return;
+    const c = v.clock, html = `${this.avatar(v.person.name, v.person.picture)}<div class="ch-t"><b>${esc(v.person.name)}</b><small>${v.typing ? '<i>schreibt …</i>' : esc(v.person.about)}</small></div>
+      ${c.lead > 60 ? `<span class="chip act" title="Die Zeit im Chat ist der echten voraus. Gehst du weg, bleibt sie stehen, bis die echte Uhr sie eingeholt hat.">⏩ Hier ist es ${esc(c.label)}</span>` : ''}
+      <button class="btn small" data-h="find" title="Suchen">🔍</button><button class="btn small" data-h="jump" title="Zeit vorspulen">⏩ Zeit</button><button class="btn small" data-h="more" title="Mehr">⋮</button>`;
+    if (el.dataset.html === html) return;
+    el.dataset.html = html; el.innerHTML = html;
+    $('[data-h=find]', el).onclick = () => this.find($('#ch-find').classList.contains('hidden'));
+    $('[data-h=jump]', el).onclick = e => this.jumpMenu(e);
+    $('[data-h=more]', el).onclick = e => this.menu(e);
+  },
+  bar() {
+    const el = $('#ch-bar'), n = this.view?.undo;
+    const h = this.lost ? '<span class="err">Keine Verbindung zu WAI Studio. Ich versuche es weiter …</span>' : this.past ? '<span>Du siehst eine ältere Stelle.</span><button class="btn tiny" data-b="now">Zum Ende</button>'
+      : n ? `<span>${n === 1 ? 'Nachricht' : n + ' Nachrichten'} gelöscht. Nach zehn Minuten ist das endgültig.</span><button class="btn tiny" data-b="undo">Rückgängig</button>` : '';
+    if (el.dataset.h !== h) {
+      el.dataset.h = h; el.innerHTML = h; el.classList.toggle('hidden', !h);
+      const u = $('[data-b=undo]', el), w = $('[data-b=now]', el);
+      if (u) u.onclick = () => this.act('undo'); if (w) w.onclick = () => { this.past = false; this.view = null; this.poll(true); };
+    }
+  },
+
+  // -------------------------------------------- schreiben
+  setReply(m) {
+    this.reply = m; const el = $('#ch-reply'); el.classList.toggle('hidden', !m);
+    if (m) { el.innerHTML = `<div class="ch-q"><b>${m.me ? 'Du' : esc(this.view.person.name)}</b> ${esc(m.text.slice(0, 160))}</div><button class="btn tiny" title="Doch nicht antworten">✕</button>`; $('button', el).onclick = () => this.setReply(null); }
+  },
+  send() {
+    const inp = $('#ch-in'), text = inp.value.trim(); if (!text || !this.key) return;
+    const p = { uuid: [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join(''), text, reply: this.reply?.id ?? null, key: this.key };
+    inp.value = ''; this.draft(''); this.grow(); this.setReply(null); this.pending.push(p);
+    if (this.past) { this.past = false; this.view = null; this.poll(true); } else this.draw(true);
+    this.deliver(p);
+  },
+  resend(uuid) { const p = this.pending.find(x => x.uuid === uuid); if (p) { p.error = null; this.draw(true); this.deliver(p); } },
+  /* Nacheinander: Die Reihenfolge muss stimmen, auch wenn man schnell schreibt. Dieselbe Kennung zählt auf dem Server nur einmal. */
+  deliver(p) {
+    this.queue = (this.queue || Promise.resolve()).then(async () => {
+      try { p.id = (await post(`/api/chat/c/${p.key}/send`, { text: p.text, uuid: p.uuid, reply: p.reply })).id; this.busyUntil = Date.now() + 15000; if (p.key === this.key) await this.poll(true); }
+      catch (e) { p.refused = e.status === 400; p.error = e.status ? e.message : 'Nicht gesendet: keine Verbindung.'; if (p.key === this.key) this.draw(true); }
+    });
+  },
+  async act(what, body = {}) {
+    try { await post(`/api/chat/c/${this.key}/${what}`, body); this.busyUntil = Date.now() + 8000; } catch (e) { toast(e.message, 'err'); }
+    if (this.view) this.view.tag = ''; this.poll(true);
+  },
+  async remove(m) {
+    if (!await ask(`Diese Nachricht löschen?${m.me ? ` ${this.view.person.name} weiß dann auch nicht mehr, was darin stand.` : ''}`, { ok: 'Löschen', danger: true })) return;
+    this.act('remove', { ids: [m.id] });
+  },
+
+  // -------------------------------------------- suchen, vorspulen, Menü
+  find(on) { const el = $('#ch-find'); el.classList.toggle('hidden', !on); $('#ch-hits').innerHTML = ''; const i = $('input', el); i.value = ''; if (on) i.focus(); },
+  async search(q) {
+    const el = $('#ch-hits'); if (q.trim().length < 2) { el.innerHTML = ''; return; }
+    let r; try { r = await api(`/api/chat/c/${this.key}/search?q=${encodeURIComponent(q)}`); } catch (e) { return toast(e.message, 'err'); }
+    if ($('#ch-find input').value !== q) return;
+    el.innerHTML = r.map(m => `<button data-to="${m.id}"><small>${m.me ? 'Du' : esc(this.view.person.name)} · ${esc(m.when)}</small>${esc(m.text)}</button>`).join('') || '<div class="hint">Nichts gefunden.</div>';
+    $$('button', el).forEach(b => b.onclick = () => this.jumpTo(+b.dataset.to));
+  },
+  async jumpTo(id) {
+    if (!id) return;
+    if (!this.msgs.some(m => m.id === id)) {
+      let v; try { v = await api(`/api/chat/c/${this.key}?around=${id}`); } catch (e) { return toast(e.message, 'err'); }
+      this.past = false; this.msgs = v.messages; this.view = { ...this.view, more: v.more }; this.more = v.more; this.draw();
+    }
+    const el = $(`#ch-log [data-id="${id}"]`); if (!el) return toast('Diese Nachricht gibt es nicht mehr.');
+    el.scrollIntoView({ block: 'center' }); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 1800);
+  },
+  pop(ev, items) { const r = ev.currentTarget.getBoundingClientRect(); CtxMenu.open(r.left, r.bottom + 4, items); },
+  jumpMenu(ev) {
+    const o = this.view.options || [];
+    this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); } })) : [{ label: 'Weiter als einen Tag geht es nicht voraus', off: true }]);
+  },
+  menu(ev) {
+    const w = this.data.worlds[0]?.id;
+    this.pop(ev, [{ label: '↺ Von vorn beginnen …', act: async () => {
+      if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
+      this.leave(w, false);
+    } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {
+      if (!await ask('Alle Nachrichten, Erinnerungen und Sicherungen dieser Welt endgültig löschen? Das lässt sich nicht zurücknehmen.', { ok: 'Endgültig löschen', danger: true })) return;
+      this.leave(w, true);
+    } }]);
+  },
+  async leave(w, forever) {
+    try { await post(`/api/chat/worlds/${w}/restart`, { forever }); } catch (e) { return toast(e.message, 'err'); }
+    this.key = null; this.view = null; this.msgs = []; $('#chat-root').innerHTML = ''; this.open();
+  },
+
+  init() {
+    const again = () => { if (this.shown() && this.key) this.poll(true); };
+    document.addEventListener('visibilitychange', again); window.addEventListener('focus', again);
+    const side = async () => { if (!(this.shown() && this.key)) await this.list(); this.listTimer = setTimeout(side, 15000); };
+    setTimeout(side, 2500);
+  },
+};
+
+/* Bereich „Chat“ im Update-Center (Laufzeit und Sprachmodelle) */
 const gb = n => (n / 1e9).toFixed(n < 995e6 ? 2 : 1).replace('.', ',') + ' GB';
 
 const CHATUPD = {

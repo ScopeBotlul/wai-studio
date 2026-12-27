@@ -31,10 +31,12 @@ from . import config as config_mod
 from .config import (CHECKPOINT_DIR, COMIC_DIR, LORA_DIR, OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, WEB_DIR, app_version,
                      load_config, read_json, save_config, write_json)
 from .engine import CONTROLNETS, ENGINE, IP_ADAPTERS, SAMPLERS, decode_image, is_chat, read_png_info, to_data_url
-from .chat import api as chat_api, packages as chat_packages
+from .chat import api as chat_api, chats, packages as chat_packages
 
 app = FastAPI(title="WAI Studio")
 app.include_router(chat_api.pc)
+app.include_router(chat_api.shared)
+chats.start()
 
 
 # ------------------------------------------------------------------ Schutz vor fremden Webseiten
