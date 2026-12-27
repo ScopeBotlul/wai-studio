@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException
 
-from . import chats, group, maker, meet, packages, people, roles
+from . import chats, group, maker, meet, packages, people, reflect, roles
 
 shared = APIRouter(prefix="/api/chat")
 pc = APIRouter(prefix="/api/chat")
@@ -280,6 +280,46 @@ def figure_save(kind: str, body: dict = Body(...)):
 @pc.delete("/figures/{kind}/{pid}")
 def figure_remove(kind: str, pid: int):
     return {"ok": True, "done": _call(maker.remove, kind, pid)}
+
+
+# ------------------------------------------------------------------ in Ruhe prüfen (nur PC)
+@pc.post("/c/{k}/reflect")
+def reflect_start(k: str, body: dict = Body(...)):
+    """Markierte Nachrichten (ids) unparteiisch ansehen lassen. Fertig ist es unter /reflect/{id}."""
+    ids = body.get("ids")
+    if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise HTTPException(400, "Nummern fehlen")
+    return {"id": _call(reflect.start, k, ids)}
+
+
+@pc.get("/reflect/{key}")
+def reflect_state(key: str):
+    return _call(reflect.state, key)
+
+
+@pc.delete("/reflect/{key}")
+def reflect_stop(key: str):
+    """Abbrechen oder schließen: Das Ergebnis wird vergessen."""
+    _call(reflect.cancel, key)
+    return {"ok": True}
+
+
+@pc.post("/reflect/{key}/wish")
+def reflect_wish(key: str):
+    """„So hätte ich es mir gewünscht“: als Hinweis zum Ton merken."""
+    _call(reflect.wish, key)
+    return {"ok": True}
+
+
+@pc.get("/c/{k}/tone")
+def tone_list(k: str):
+    return _call(reflect.listed, k)
+
+
+@pc.delete("/c/{k}/tone/{tid}")
+def tone_forget(k: str, tid: int):
+    _call(reflect.forget, k, tid)
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ Update-Center → Chat

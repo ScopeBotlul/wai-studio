@@ -96,6 +96,7 @@ const CHAT = {
       const id = +b.closest('[data-id]')?.dataset.id, m = this.msgs.find(x => x.id === id);
       if (b.dataset.a === 'reply' && m) { this.setReply(m); inp.focus(); }
       if (b.dataset.a === 'copy' && m) navigator.clipboard.writeText(m.text).then(() => toast('Kopiert', 'ok'), () => toast('Kopieren ging nicht', 'err'));
+      if (b.dataset.a === 'reflect' && m) REFLECT.begin(m.id);
       if (b.dataset.a === 'del' && m) this.remove(m);
       if (b.dataset.a === 'goto') this.jumpTo(+b.dataset.to);
       if (b.dataset.a === 'again') this.resend(b.dataset.uuid);
@@ -242,7 +243,7 @@ const CHAT = {
       if (m.kind === 'hinweis') { h += `<div class="ch-mid"><span>${esc(m.text)}</span></div>`; prev = null; continue; }
       if (m.kind === 'gelesen') { h += '<div class="ch-mid ch-read">gelesen</div>'; prev = null; continue; }
       const joined = prev && prev.who === m.who && m.at - prev.at < 180, face = group && !m.me; prev = m;
-      const acts = `<span class="ch-acts"><button data-a="reply" title="Antworten">↩</button><button data-a="copy" title="Kopieren">⧉</button><button data-a="del" title="Löschen">🗑</button></span>`;
+      const acts = `<span class="ch-acts"><button data-a="reply" title="Antworten">↩</button><button data-a="copy" title="Kopieren">⧉</button><button data-a="reflect" title="In Ruhe prüfen">⚖</button><button data-a="del" title="Löschen">🗑</button></span>`;
       h += `<div class="ch-row ${m.me ? 'me' : ''} ${joined ? 'joined' : ''}" data-id="${m.id}">${face ? joined ? '<span class="ch-av ch-gap"></span>' : this.avatar(this.by(m), GROUP.person(m.who)?.picture) : ''}<div class="ch-b">${face && !joined ? `<div class="ch-who" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}</div>` : ''}${m.reply ? `<div class="ch-q" data-a="goto" data-to="${m.reply.id}">${m.reply.id ? `<b>${esc(this.by(m.reply))}</b> ` : ''}${esc(m.reply.text)}</div>` : ''}${text(m.text)}<span class="ch-time">${time(m.at)}${m.me ? ` <i class="${m.id <= v.seen ? 'on' : ''}" title="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${TICK}${m.id <= v.seen ? TICK : ''}</i>` : ''}</span></div>${acts}</div>`;
     }
     for (const p of this.pending) h += `<div class="ch-row me"><div class="ch-b wait">${text(p.text)}<span class="ch-time">${p.error ? '' : 'wird gesendet …'}</span></div></div>`
@@ -354,8 +355,9 @@ const CHAT = {
         <input type="checkbox" class="tgl" id="ch-o-pause"${v.paused ? ' checked' : ''}></label>
       <p class="hint">WAI Studio muss dafür laufen, zum Beispiel neben der Uhr. Meldungen stellst du unter Einstellungen → Benachrichtigungen ein.</p>`;
   },
-  options() { this.bindOptions(modal(`<h2>${esc(this.view.person.name)} schreibt von sich aus</h2>${this.optionRows(this.view, this.view.person.name)}`)); },
+  options() { this.bindOptions(modal(`<h2>Chat mit ${esc(this.view.person.name)}</h2><h3>Von sich aus schreiben</h3>${this.optionRows(this.view, this.view.person.name)}`)); },
   bindOptions(el) {
+    REFLECT.tones(el);
     $('#ch-o-often', el).onchange = e => this.act('options', { initiative: e.target.value });
     $('#ch-o-pause', el).onchange = e => this.act('options', { pause: e.target.checked });
     $('#ch-o-when', el).onchange = async e => { try { await post('/api/chat/when', { when: e.target.value }); this.view.tag = ''; this.poll(true); } catch (x) { toast(x.message, 'err'); } };
@@ -365,7 +367,7 @@ const CHAT = {
     if (this.view.mode === 'rollenspiel') return this.pop(ev, STORY.menu());
     if (GROUP.on(this.view)) return this.pop(ev, GROUP.menu());
     const w = this.data.chats.find(c => c.key === this.key)?.world;
-    this.pop(ev, [{ label: '⚙ Von sich aus schreiben …', act: () => this.options() }, { label: '↺ Von vorn beginnen …', act: async () => {
+    this.pop(ev, [{ label: '⚙ Einstellungen …', act: () => this.options() }, { label: '⚖ In Ruhe prüfen …', act: () => REFLECT.begin() }, { label: '↺ Von vorn beginnen …', act: async () => {
       if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
       this.leave(w, false);
     } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {
