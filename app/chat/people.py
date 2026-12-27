@@ -80,7 +80,9 @@ def _template(ref: str) -> dict:
 
 def relation(c, a: int, b: int) -> dict:
     r = c.execute("SELECT * FROM relation WHERE a = ? AND b = ?", (a, b)).fetchone()
-    return dict(r) if r else {"a": a, "b": b, "stage": "fremd", "trust": 30, "romance": 0, "label": "", "conflict": None, "w_since": None, "w_changed": None}
+    if r:  # Der Anlass kann aus einer gerade gelöschten Nachricht stammen
+        return dict(r) | {"conflict": r["conflict"] and db.open_conflict(c, a, b)}
+    return {"a": a, "b": b, "stage": "fremd", "trust": 30, "romance": 0, "label": "", "conflict": None, "w_since": None, "w_changed": None}
 
 
 # ------------------------------------------------------------------ einrichten
@@ -88,7 +90,7 @@ def check_name(name: str) -> str:
     name = re.sub(r"\s+", " ", str(name or "")).strip()
     if not re.fullmatch(r"[^\W\d_](?:[^\W\d_]|[ '’.-]){0,28}[^\W\d_.]?", name):
         raise ValueError("Bitte einen Namen aus Buchstaben eingeben (höchstens 30 Zeichen).")
-    if guard.scan(name).level != "ok":
+    if any(guard.scan(x).level != "ok" for x in (name, *name.split())):
         raise ValueError("Diesen Namen kann der Chat nicht benutzen.")
     return name
 

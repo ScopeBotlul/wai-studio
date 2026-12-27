@@ -4,7 +4,7 @@ Ein Auftrag enthält nur Kennungen, nie Text: Alles andere liest die Aufgabe sel
 from __future__ import annotations
 
 from ..engine import ENGINE
-from ..jobqueue import HIGH, LOW
+from ..jobqueue import HIGH, LOW, NORMAL
 from . import llm
 
 HANDLERS: dict = {}   # Art -> Funktion(job, cancelled); trägt sich beim Laden des jeweiligen Moduls ein
@@ -56,5 +56,8 @@ def load(mid: str, cancelled=None) -> llm.Server:
         ENGINE._free()
     video.unload()
     upscaler.release()
-    srv.ensure(mid, cancelled)
+    # Das Laden bricht nur ab, wenn die Karte für ein Bild gebraucht wird. Sonst braucht der nächste Auftrag dasselbe Modell
+    srv.ensure(mid, cancelled and (lambda: cancelled() and ENGINE.q.qsize(NORMAL) > 0))
+    if cancelled and cancelled():
+        raise llm.Interrupted
     return srv

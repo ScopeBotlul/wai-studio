@@ -1074,6 +1074,8 @@ class Engine:
             return ImageOps.invert(img.convert("RGB"))
         if mode == "depth":
             # Vorschau (Server-Thread) und Generierung (Worker) teilen sich die Grafikkarte – nacheinander
+            self.q.done(NORMAL)  # Ruhezeit: Was gleich im Hintergrund unterbrochen wird, drängelt sich nicht sofort wieder vor
+            self._make_way()
             if not self._gpu.acquire(timeout=120):
                 raise RuntimeError("Die Grafikkarte ist gerade belegt – Tiefen-Vorschau bitte gleich noch einmal versuchen.")
             try:

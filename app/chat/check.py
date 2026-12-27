@@ -12,7 +12,7 @@ _NARR = re.compile(r"\*[^*]{2,}\*|^\s*\(.*\)\s*$|\((?:lacht|seufzt|grinst|schwei
 _CLOCK = re.compile(r"^\W*\d{1,2}[:.]\d{2}\W*$")
 _PHONE = re.compile(r"(?<!\d)(?:\+?\d[\d /-]{6,}\d)(?!\d)")
 _LINK = re.compile(r"https?://|www\.|\b[\w-]+\.(?:de|com|net|org)\b", re.I)
-PRICE = re.compile(r"\b\d+(?:[.,]\d+)?\s?(?:€|euro)\b", re.I)
+PRICE = re.compile(r"\b\d+(?:[.,]\d+)?\s?(?:€|euro\b)", re.I)
 _PHOTO = re.compile(r"\b(?:hier|guck|schau)\b[^.?!]{0,20}\b(?:foto|bild|selfie)\b|\b(?:foto|bild|selfie) (?:ist )?(?:geschickt|gesendet|kommt)\b", re.I)
 _SEES = re.compile(r"\bdu siehst (?!das|du|es|ja|schon|mal)[^.?!\n]{0,40}\baus\b|\bsiehst du [^.?!\n]{0,20}\baus\b", re.I)
 _EN = {"the", "you", "and", "what", "that", "this", "with", "your", "have", "just", "know", "really", "about", "because"}
@@ -21,7 +21,8 @@ STOP = set("""aber alle alles also andere anders auch auf aus bei bin bist bitte
  ist ja jede jeder jetzt kann kannst kein keine klar können könnte lange mach machen macht mal mehr mein meine mich mir mit morgen muss musst nach
  nicht nichts noch nur oder ohne schon sehr sein seit sich sie sind soll sollte um und uns unter vielleicht viel vom von vor wann war waren warum
  was weil weiß weißt wenn wer werden wie wieder will wir wird wirklich wohl wollte würde zeit zu zum zur eigentlich gerade halt eben sag sagen
- gesagt geschrieben schreib schreiben kommt kommen gehen geht gehts lass lassen dafür dabei damit davon irgendwie irgendwas""".split())
+ gesagt geschrieben schreib schreiben kommt kommen gehen geht gehts lass lassen dafür dabei damit davon irgendwie irgendwas
+ über beim habt wart beide beiden beides letzte letzten letztes selben hause mitten seid eurem eure euer unser unsere""".split())
 # Lieblingswendungen des Modells: die ersten nie, die zweiten höchstens einmal in den letzten Antworten
 _NEVER = re.compile(r"\bmein (?:hirn|kopf) macht überstunden\b|\barchäologisch|\bfast schon\b|\bbeleg(?:e|s)?\b(?! ?ist)|\bbelegschaft|\bkulinarisch|^\W*typisch\b|"
                     r"\bist ein (?:großes|starkes|schwieriges|kompliziertes|dehnbares|weites|schwaches) (?:wort|verb)\b", re.I | re.M)
@@ -29,17 +30,23 @@ _TICS = [re.compile(p, re.I) for p in (r"\bwenigstens\b", r"\bpriorität", r"\bm
                                        r"^\W*warum fragst du", r"^\W*klingt nach", r"^\W*ok ok\b")]
 _BROKEN = re.compile(r"\bschlafst\b|\bdie hat dich doch nicht mehr alle\b|[\[\]{}]")
 _QUEST = re.compile(r"^(?:und |ja |ok |na |oder )?(?:(?:was|wie|wo|wer|wann|warum|wieso|woher|wohin|womit|welche[rsn]?)\s+(?:\w+\s+)?(?:hast|bist|willst|kannst|musst|machst|meinst|kommst|gehst|"
-                    r"krieg|mach|soll|hab|bin|hat|ist|war|wars|gehts|heißt|kostet|soll|willste|haste|biste)\b|(?:hast|bist|willst|kannst|musst|kommst|gehst|darfst|warst|machst|weißt|brauchst)\s+du\b|"
-                    r"(?:haste|biste|willste|kommste|kannste)\b)", re.I)
+                    r"krieg|mach|soll|hab|bin|hat|ist|war|wars|gehts|heißt|kostet|soll|willste|haste|biste)\b)", re.I)  # „kannst du vergessen“ ist keine Frage
 
 # Fragen des Nutzers nach sich selbst: Was die Figur nicht weiß, darf sie nicht behaupten.
-_ASKED = {"beruf": re.compile(r"\b(?:als was|was)\b.{0,12}\b(?:arbeite ich|ich arbeite|ich beruflich|mach ich beruflich)\b|\bmein(?:en)? (?:beruf|job)\b", re.I),
+_ASKED = {"beruf": re.compile(r"\b(?:als was|was)\b.{0,12}\b(?:arbeite ich|ich arbeite|ich beruflich|mach ich beruflich)\b|\b(?:was|wie) (?:ist|war|heißt) (?:noch ?mal )?mein(?:e[nm])? (?:beruf|job)\b|"
+                               r"\b(?:weißt|kennst|errätst|rate?) (?:du )?(?:\w+ ){0,2}mein(?:en)? (?:beruf|job)\b|\bwas mein (?:beruf|job) ist\b", re.I),
           "alter": re.compile(r"\bwie alt (?:bin ich|ich bin)\b", re.I),
           "wohnort": re.compile(r"\bwo (?:wohne ich|ich wohne|wohn ich)\b", re.I)}
 _HINT = {"beruf": re.compile(r"\bich arbeite\b|\barbeite (?:als|bei|in)\b|\bmein(?:e[mnr]?)? (?:arbeit|job|beruf|chef\w*|firma|büro|schicht|kolleg\w*)\b|\bbin (?:von beruf |gelernte?r? )?\w*(?:er|in|ist|ent|eur|mann|frau|kraft)\b", re.I),
          "alter": re.compile(r"\b(?:bin|werde|geworden|alt)\b.{0,15}\b\d{2}\b|\b\d{2}\b.{0,10}\b(?:jahre|geworden|alt)\b|\bgeburtstag\b", re.I),
          "wohnort": re.compile(r"\bwohn\w*|\bkomm\w* aus\b|\bbin aus\b|\bzieh\w* (?:nach|um)\b|\bhier in \w+", re.I)}
 _UNKNOWN = {"beruf": "{Mes} Beruf kennst du nicht.", "alter": "Wie alt {me} ist, weißt du nicht.", "wohnort": "Wo {me} wohnt, weißt du nicht."}
+_HERS = re.compile(r"\bwas (?:machst|arbeitest) du\b|\bdein(?:en?|em)? (?:job|beruf|arbeit)\b|\bdu (?:denn |eigentlich |so )*beruflich\b|\barbeitest du\b", re.I)
+_GUESS = re.compile(r"\brate?\b(?: mal)?|\bschätz|\btipp\b|\bwas (?:glaubst|denkst|meinst) du\b", re.I)     # er lässt raten
+_TIP = re.compile(r"\btipp|\bschätz|\bhöchstens\b|\bungefähr\b|\bso um die\b|\bbestimmt\b|\bwahrscheinlich\b", re.I)  # sie rät
+_GREET = re.compile(r"^\W*(?:gute[nr]? (?:nacht|morgen|abend|tag)|schlaf (?:gut|schön)|schönen? (?:abend|tag|feierabend|wochenende)|frohe[sn]? [\w ]+|guten rutsch|bis (?:dann|morgen|später|gleich))\W*$", re.I)
+_MY = re.compile(r"\b(?:wie (?:heißt|hieß|alt ist)|wer ist|was ist|wo (?:wohnt|lebt|arbeitet|ist|steht)|welche\w* \w+ (?:hat|ist)|was für \w+ \w+ (?:hat|ist))\s+"
+                 r"(?:noch ?mal |eigentlich |denn |gleich )*mein(?:e[nmrs]?)?\s+([a-zäöüß]{3,})\W*$", re.I | re.M)
 _NOT_KNOWN = re.compile(r"\b(?:nee|nein|nö|ne|keine ahnung|weiß (?:ich )?nicht|sag|hattest|hast du|nicht gesagt|nie gesagt|erzählt|gemerkt|nope|vergessen)\b|\?", re.I)
 
 
@@ -84,14 +91,28 @@ def unknown_text(slot: str) -> str:
     return _UNKNOWN[slot]
 
 
+def never_told(last: str, told: str) -> str | None:
+    """„wie heißt nochmal mein bruder?“ – von einem Bruder war nie die Rede: das Wort, sonst None."""
+    m = _MY.search(last)
+    return m.group(1) if m and m.group(1).lower()[:5] not in told.lower() and not asked(last) else None
+
+
+# Nur unschön, nicht falsch: Bleibt sonst nichts übrig, ist so eine Antwort besser als keine
+STYLE = {"wiederholt die Nachricht des Nutzers", "wiederholt sich selbst", "aus den Beispielen abgeschrieben", "Wendung schon benutzt", "reitet auf einem Thema herum", "Schablone", "Schablone schon benutzt"}
+
+
+def broken(t: str) -> bool:
+    return bool(_BROKEN.search(t))
+
+
 def hard(msgs: list[str], *, last: str, context: str, state: str, recent: list[str], me: str, name: str, knows: dict, said: str = "",
-         job: str = "", photo: bool = False, samples: frozenset = frozenset()) -> str | None:
+         job: str = "", photo: bool = False, samples: frozenset = frozenset(), haggle: bool = False) -> str | None:
     """last: letzte Nachrichten des Nutzers, context: alles Belegte (Verlauf, Stand), recent: letzte Antworten der Figur,
     said: alles sichtbare vom Nutzer, job: Wortstamm ihres eigenen Berufs, samples: Wortfolgen aus ihren Beispielen."""
     t = "\n".join(msgs)
     if not msgs:
         return None
-    if _NARR.search(t) or any(_CLOCK.match(m) for m in msgs):
+    if _NARR.search(t) or any(_CLOCK.match(m) for m in msgs) and not re.search(r"\bwann\b|\buhr\b|\bwie spät\b", last, re.I):
         return "Erzähltext"
     w = words(t)
     if len(w) >= 4 and sum(x in _EN for x in w) / len(w) > 0.3:
@@ -102,19 +123,19 @@ def hard(msgs: list[str], *, last: str, context: str, state: str, recent: list[s
         return "über den Nutzer in dritter Person"
     for rx, why in ((_PHONE, "erfundene Nummer"), (_LINK, "Link"), (PRICE, "erfundener Preis")):
         for m in rx.finditer(t):
-            if m.group(0).lower() not in context.lower():
+            if not (rx is PRICE and haggle) and m.group(0).lower() not in context.lower():
                 return why
     if _SEES.search(t) and not photo:
         return "sieht den Nutzer im Chat"
     if _PHOTO.search(t) and not photo:
         return "behauptet ein Foto"
-    if "beruf" in asked(last) and job and job in t.lower() and job not in (knows.get("beruf", "") + said).lower():
+    if "beruf" in asked(last) and not _HERS.search(last) and job and job in t.lower() and job not in (knows.get("beruf", "") + said).lower():
         return "verwechselt sich mit dem Nutzer"
-    if unknown(last, knows, said) and not _NOT_KNOWN.search(t):
+    if unknown(last, knows, said) and not _NOT_KNOWN.search(t) and not _GUESS.search(last) and not _TIP.search(t) and not _HERS.search(last):
         return "behauptet Unbekanntes über den Nutzer"
     if last and len(last) > 8:
         for m in msgs:
-            if len(m) > 8 and SequenceMatcher(None, m.lower(), last.lower()).ratio() > 0.75:
+            if len(m) > 8 and not _GREET.match(m) and SequenceMatcher(None, m.lower(), last.lower()).ratio() > 0.75:
                 return "wiederholt die Nachricht des Nutzers"
     for r in recent[-6:]:
         if len(t) > 12 and SequenceMatcher(None, t.lower(), r.lower()).ratio() > 0.8:

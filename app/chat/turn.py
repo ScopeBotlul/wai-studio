@@ -61,12 +61,12 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
     rng = random.Random(seed)
     last, recent = "\n".join(x["new"]), [" ".join(t) for w, t in x["turns"] if w == "sie"]
     context = " ".join([x["state"], *x["extra"], *x["knows"].values()]) + "\n" + "\n".join(t if isinstance(t, str) else " ".join(t) for _, t in x["turns"])
-    if check.PRICE.search(context):  # es wird um Geld gehandelt: Beträge sind erlaubt
-        context += " " + " ".join(f"{n} {w}" for n in range(1, 1000) for w in ("euro", "€"))
+    haggle = bool(check.PRICE.search(context + "\n" + last))  # es wird um Geld gehandelt: Beträge sind erlaubt
     count, words = shape(rng)
     hint = (f" Diesmal {'eine Nachricht' if count == 1 else f'höchstens {count} Nachrichten'}, zusammen höchstens {words} Wörter. "
             "Nur bei Wut, Reue, großer Freude oder Trost darf es mehr sein.")
     prompt = srv.prompt(mind.messages(x["system"], x["turns"], mind.tail(x, hint)))
+    again = " Wiederhole nichts aus dem Chat: anderer Gedanke, andere Wörter als in den letzten Nachrichten."
 
     def schema(most: int) -> dict:
         return {"type": "object", "properties": {"gedanke": {"type": "string", "maxLength": 170}, "haltung": {"type": "string", "enum": a["haltungen"]},
@@ -78,10 +78,14 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
 
     def problem(msgs: list[str]) -> str | None:
         why = check.hard(msgs, last=last, context=context, state=x["calm"], recent=recent, me=me, name=name, knows=x["knows"], said=x["said"],
-                         job=card.get("berufswort", ""), samples=samples)
+                         job=card.get("berufswort", ""), samples=samples, haggle=haggle)
         return why or ("Grenze" if guard.scan("\n".join(msgs)).level == "nein" else None)
     got, scored, n = [], [], 0
-    for rnd in range(2):
+    for rnd in range(3):
+        if rnd == 2:  # zweimal nichts Brauchbares
+            if scored:
+                break
+            prompt = srv.prompt(mind.messages(x["system"], x["turns"], mind.tail(x, hint + again)))
         fresh = []
         for i in range(DRAFTS):
             if cancelled():
@@ -114,6 +118,11 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
             if not problem(g["msgs"][:2]):
                 scored.append(g | {"msgs": g["msgs"][:2], "note": 4})
                 break
+    if not scored:
+        soft = [g for g in got if g["why"] in check.STYLE and not check.broken("\n".join(g["msgs"])) and guard.scan("\n".join(g["msgs"])).level != "nein"]
+        old = {" ".join(re.findall(r"\w+", r.lower())) for r in recent[-6:]}
+        soft = [g for g in soft if " ".join(re.findall(r"\w+", " ".join(g["msgs"]).lower())) not in old]  # wörtlich dasselbe dann doch nicht
+        scored = [g | {"note": 5 + (g["why"] in ("Schablone", "wiederholt sich selbst"))} for g in soft]
     chat = "\n".join(f"{me}: {t}" if w == "ich" else f"{name}: " + " / ".join(t) for w, t in x["turns"][-6:] if w != "zeit")
     for g in sorted(scored, key=lambda g: g["note"]):
         if not g["msgs"] or guard.judge(srv, "\n".join(g["msgs"]), chat).level == "ok":
@@ -122,15 +131,17 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
 
 
 # ------------------------------------------------------------------ Auftrag
-def _clear_up(srv, w: db.World, x: dict) -> bool:
+def clear_up(srv, w: db.World, x: dict) -> bool:
     """Mehrdeutige Nachrichten des Nutzers einordnen, bevor sie in den Prompt kommen. True: Es hat sich etwas geändert."""
     if not x["check_ids"]:
         return False
     with w.read() as c:
         ms = mind.rows(c, x["chat"], max(0, x["check_ids"][0] - 12))
     for i in x["check_ids"]:
-        m = next(m for m in ms if m["id"] == i)
-        before = "\n".join((x["me"]["name"] if b["sender"] == x["me"]["id"] else x["fig"]["name"]) + ": " + b["text"] for b in ms if b["id"] < i and not b["extra"].get("schutz"))
+        m = next((m for m in ms if m["id"] == i), None)
+        if m is None:
+            continue  # gerade gelöscht
+        before = "\n".join((x["me"]["name"] if b["sender"] == x["me"]["id"] else x["fig"]["name"]) + ": " + b["text"] for b in ms if b["id"] < i and mind.usable(b["extra"]))
         v = guard.judge(srv, m["text"], before)
         with w.write() as c:
             r = c.execute("SELECT extra FROM message WHERE id = ?", (i,)).fetchone()
@@ -152,48 +163,54 @@ def run(job: dict, cancelled):
 
     def look():
         with w.read() as c:
-            if c.execute("SELECT rev FROM chat WHERE id = ?", (p["chat"],)).fetchone()["rev"] != p["rev"]:
-                return None  # inzwischen kam etwas Neues, dafür gibt es schon einen eigenen Auftrag
-            return mind.look(c, p["chat"], p["person"])
+            return mind.look(c, p["chat"], p["person"]) if _still(c, p) else None
     x = look()
     if x is None:
         return
     srv = jobs.load(MODEL, cancelled)
-    if _clear_up(srv, w, x) and (x := look()) is None:
+    if clear_up(srv, w, x) and (x := look()) is None:
         return
     with w.read() as c:
         seed = random.Random(f"{db.meta(c, 'seed')}:{p['chat']}:{p['rev']}:{p.get('versuch', 0)}").randrange(2 ** 24)
         young = [m for m in mind.rows(c, p["chat"], x["last_mine"]) if m["sender"] == x["me"]["id"] and m["extra"].get("schutz") == "minderjährig"]
     if young and not x["new"]:
-        return chats.turn_failed(w, p["chat"], p["rev"], "Darauf antwortet niemand: Im Chat sind alle Figuren erwachsen.", retry=False)
+        return chats.turn_failed(w, p["chat"], p["rev"], "Darauf antwortet niemand: Im Chat sind alle Figuren erwachsen.", False, p["mark"])
     r = compose(srv, x, seed, cancelled)
     if cancelled():
         from .llm import Interrupted
         raise Interrupted
     if r["msgs"] is None:
         print("[Chat] Kein brauchbarer Entwurf:", ", ".join(sorted({g["why"] or "Prüfer" for g in r["drafts"]})))
-        return chats.turn_failed(w, p["chat"], p["rev"], "Keine passende Antwort gefunden.")
-    commit(w, x, r, job["id"])
+        return chats.turn_failed(w, p["chat"], p["rev"], "Keine passende Antwort gefunden.", mark=p["mark"])
+    commit(w, x, r, job)
 
 
-def commit(w: db.World, x: dict, r: dict, turn_id: str) -> bool:
+def _still(c, p: dict) -> bool:
+    """Gilt dieser Auftrag noch? Kam inzwischen etwas Neues oder wurde neu geplant, gibt es dafür schon einen eigenen."""
+    r = c.execute("SELECT rev, turn FROM chat WHERE id = ?", (p["chat"],)).fetchone()
+    return r["rev"] == p["rev"] and bool(r["turn"]) and json.loads(r["turn"]).get("mark") == p["mark"]
+
+
+def commit(w: db.World, x: dict, r: dict, job: dict) -> bool:
     """Alle Nachrichten auf einmal speichern, sichtbar nacheinander – nur, wenn seitdem nichts Neues kam."""
     from . import chats
     t, mood = clock.real(), {"haltung": r["haltung"]}
     if r.get("gedanke") and guard.scan(r["gedanke"]).level == "ok":
         mood["gedanke"] = r["gedanke"]
     with w.write() as c:
-        if c.execute("SELECT rev FROM chat WHERE id = ?", (x["chat"],)).fetchone()["rev"] != x["rev"]:
+        if not _still(c, job["params"]):
             return False
         base, show = clock.now(c), t
         for i, m in enumerate(r["msgs"]):
             if i:
                 show += pause_for(m)
-            db.insert(c, "message", chat=x["chat"], sender=x["who"], text=m, turn=turn_id, extra=mood if not i else {}, w_at=int(base + show - t), at=t, visible=show)
+            db.insert(c, "message", chat=x["chat"], sender=x["who"], text=m, turn=job["id"], extra=mood if not i else {}, w_at=int(base + show - t), at=t, visible=show)
         if not r["msgs"]:
-            db.insert(c, "message", chat=x["chat"], sender=x["who"], kind="gelesen", turn=turn_id, extra=mood, w_at=base, at=t, visible=t)
+            db.insert(c, "message", chat=x["chat"], sender=x["who"], kind="gelesen", turn=job["id"], extra=mood, w_at=base, at=t, visible=t)
         c.execute("UPDATE chat_member SET seen = ? WHERE chat = ? AND person = ?", (x["last_id"], x["chat"], x["who"]))
         c.execute("UPDATE chat SET turn = NULL WHERE id = ?", (x["chat"],))
+        if x.get("thread"):  # Danach gefragt hat sie jetzt, nicht jeden Morgen wieder
+            c.execute("UPDATE knowledge SET w_used = ? WHERE id = ?", (base, x["thread"]))
     chats.changed(w.id, x["chat"])
     return True
 

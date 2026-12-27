@@ -1342,7 +1342,7 @@ def folders_detect():
 # ------------------------------------------------------------------ Generierung
 @app.post("/api/generate")
 def generate(body: dict):
-    body = {k: v for k, v in body.items() if not k.startswith("_") and k != "store"}  # interne Angaben setzt nur das Programm
+    body = {k: v for k, v in body.items() if not k.startswith("_") and (k != "store" or v == "comic")}  # interne Angaben setzt nur das Programm
     if body.get("mode") == "chat":
         raise HTTPException(400, "Unbekannter Modus")
     return {"job_id": ENGINE.submit(body)}

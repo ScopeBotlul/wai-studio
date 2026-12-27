@@ -23,6 +23,7 @@ from ..config import ROOT
 DIR = ROOT / "data" / "chat"
 KEEP = 7            # so viele tägliche Sicherungen bleiben
 VERSION = 1
+LOCKED = "Ein anderes Programm hält die Chat-Datei gerade fest. Bitte gleich noch einmal versuchen."
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -247,7 +248,10 @@ class World:
             finally:
                 dst.close()
                 src.close()
-        os.replace(tmp, target)
+            _swap(tmp, target)
+        for t in self.backups.glob("*.tmp"):  # Reste abgebrochener Sicherungen
+            if time.time() - t.stat().st_mtime > 3600:
+                t.unlink(missing_ok=True)
         for old in self.list_backups()[KEEP:]:
             old.unlink(missing_ok=True)
         return target
@@ -278,8 +282,11 @@ class World:
     def prepare(self, title: str = "", kind: str = "alltag"):
         """Beim ersten Zugriff: anlegen, prüfen, notfalls aus der Sicherung holen, auf den neuesten Aufbau bringen."""
         self.media.mkdir(parents=True, exist_ok=True)
-        if self.file.is_file() and not _healthy(self.file):
-            self._rescue()
+        if self.file.is_file() and self.file.stat().st_size:
+            if not _healthy(self.file, strict=True):
+                self._rescue("war beschädigt")
+        elif self.list_backups():
+            self._rescue("fehlte")
         c = self._connect()
         try:
             c.execute("PRAGMA journal_mode=WAL")
@@ -317,71 +324,103 @@ class World:
         finally:
             c.close()
 
-    def _rescue(self):
-        """Datei beschädigt: beiseitelegen und die neueste heile Sicherung nehmen."""
-        stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        bad = self.dir / f"defekt_{stamp}"
-        bad.mkdir()
-        for p in self.dir.glob("world.db*"):
-            os.replace(p, bad / p.name)
+    def _rescue(self, why: str):
+        """Datei beschädigt oder weg: Reste beiseitelegen und die neueste heile Sicherung nehmen."""
+        old, bad = sorted(self.dir.glob("world.db*")), self.dir / f"defekt_{datetime.now():%Y-%m-%d_%H%M%S}"
+        if old:
+            bad.mkdir(exist_ok=True)
+        moved = []
+        try:
+            for p in old:
+                os.replace(p, bad / p.name)
+                moved.append(p)
+        except OSError as e:  # ganz oder gar nicht, sonst fehlt beim nächsten Mal die Hälfte
+            for p in moved:
+                os.replace(bad / p.name, p)
+            raise RuntimeError(LOCKED) from e
         good = next((b for b in self.list_backups() if _healthy(b)), None)
-        text = "Die Chat-Datei war beschädigt. "
+        text = f"Die Chat-Datei {why}. "
         if good:
-            shutil.copyfile(good, self.file)
+            tmp = self.dir / "world.neu"
+            shutil.copyfile(good, tmp)
+            _swap(tmp, self.file)
             text += f"Wiederhergestellt ist der Stand vom {datetime.fromtimestamp(good.stat().st_mtime):%d.%m.%Y, %H:%M}."
         else:
             text += "Eine Sicherung gab es nicht, deshalb beginnt der Chat neu."
-        (self.dir / "hinweis.txt").write_text(text + f" Die alte Datei liegt in {bad}.", encoding="utf-8")
+        (self.dir / "hinweis.txt").write_text(text + (f" Die alte Datei liegt in {bad}." if old else ""), encoding="utf-8")
 
     # -------------------------------------------- endgültig löschen
     def purge(self, before: float | None = None) -> int:
         """Ausgeblendete Nachrichten endgültig entfernen, samt allem, was nur aus ihnen entstanden ist. Danach steht ihr
         Text auch nicht mehr in freien Seiten, im Suchindex, im Journal oder in älteren Sicherungen."""
-        gone: list[str] = []
         with self.write() as c:
             ids = [r[0] for r in c.execute("SELECT id FROM message WHERE deleted IS NOT NULL AND deleted <= ?", (before or time.time(),))]
-            if not ids:
-                return self._finish_purge()
-            c.execute("CREATE TEMP TABLE weg (id INTEGER PRIMARY KEY)")
-            c.executemany("INSERT INTO weg VALUES (?)", [(i,) for i in ids])
-            rows = c.execute("SELECT tbl, row FROM source GROUP BY tbl, row HAVING SUM(message NOT IN (SELECT id FROM weg)) = 0").fetchall()
-            for tbl, row in rows:
-                if tbl in DERIVED:
-                    c.execute(f"DELETE FROM {tbl} WHERE id = ?", (row,))
-            # Zusammenfassungen über gelöschte Stellen neu schreiben lassen
-            c.execute("UPDATE summary SET stale = 1, text = '' WHERE EXISTS (SELECT 1 FROM weg WHERE weg.id BETWEEN first AND last)")
-            gone = [r[0] for r in c.execute("SELECT file FROM media WHERE id IN (SELECT media FROM message WHERE id IN (SELECT id FROM weg)) "
-                                            "AND id NOT IN (SELECT media FROM message WHERE media IS NOT NULL AND id NOT IN (SELECT id FROM weg))")]
-            c.execute("DELETE FROM media WHERE id IN (SELECT media FROM message WHERE id IN (SELECT id FROM weg)) "
-                      "AND id NOT IN (SELECT media FROM message WHERE media IS NOT NULL AND id NOT IN (SELECT id FROM weg))")
-            c.execute("DELETE FROM message WHERE id IN (SELECT id FROM weg)")
-            c.execute("DROP TABLE weg")
-            set_meta(c, "purge", {"since": time.time(), "files": gone})  # nach einem Absturz geht es hier weiter
-        self._finish_purge()
+            if ids:
+                self._remove(c, ids)
+        self._finish_purge()  # auch ohne Neues: Vielleicht blieb beim letzten Mal etwas liegen
         return len(ids)
 
-    def _finish_purge(self) -> int:
+    def _remove(self, c, ids: list[int]):
+        c.execute("CREATE TEMP TABLE weg (id INTEGER PRIMARY KEY)")
+        c.executemany("INSERT INTO weg VALUES (?)", [(i,) for i in ids])
+        rows = c.execute("SELECT tbl, row FROM source GROUP BY tbl, row HAVING SUM(message NOT IN (SELECT id FROM weg)) = 0").fetchall()
+        for tbl, row in rows:
+            if tbl == "relation_log":  # Was sie nicht mehr weiß, kostet auch kein Vertrauen mehr (und bringt keins)
+                r = c.execute("SELECT a, b, what FROM relation_log WHERE id = ?", (row,)).fetchone()
+                if r and (back := {"Vertrauen gesunken": 6, "Vertrauen gestiegen": -3}.get(r["what"])):
+                    c.execute("UPDATE relation SET trust = MAX(0, MIN(100, trust + ?)) WHERE a = ? AND b = ?", (back, r["a"], r["b"]))
+            if tbl in DERIVED:
+                c.execute(f"DELETE FROM {tbl} WHERE id = ?", (row,))
+        # Zusammenfassungen über gelöschte Stellen neu schreiben lassen
+        c.execute("UPDATE summary SET stale = 1, text = '' WHERE EXISTS (SELECT 1 FROM weg WHERE weg.id BETWEEN first AND last)")
+        gone = [r[0] for r in c.execute("SELECT file FROM media WHERE id IN (SELECT media FROM message WHERE id IN (SELECT id FROM weg)) "
+                                        "AND id NOT IN (SELECT media FROM message WHERE media IS NOT NULL AND id NOT IN (SELECT id FROM weg))")]
+        c.execute("DELETE FROM media WHERE id IN (SELECT media FROM message WHERE id IN (SELECT id FROM weg)) "
+                  "AND id NOT IN (SELECT media FROM message WHERE media IS NOT NULL AND id NOT IN (SELECT id FROM weg))")
+        c.execute("DELETE FROM message WHERE id IN (SELECT id FROM weg)")
+        c.execute("DROP TABLE weg")
+        for r in c.execute("SELECT a, b FROM relation WHERE conflict IS NOT NULL").fetchall():
+            c.execute("UPDATE relation SET conflict = ? WHERE a = ? AND b = ?", (open_conflict(c, r["a"], r["b"]), r["a"], r["b"]))
+        # nach einem Absturz geht es hier weiter
+        set_meta(c, "purge", {"files": sorted({*gone, *(meta(c, "purge") or {"files": []})["files"]})})
+
+    def _finish_purge(self):
         todo = self.get("purge")
         if not todo:
-            return 0
-        for f in todo["files"]:
-            p = (self.media / f).resolve()
-            if self.media.resolve() in p.parents:
-                p.unlink(missing_ok=True)
+            return
+        old = [p for f in todo["files"] if self.media.resolve() in (p := (self.media / f).resolve()).parents]
         with self.exclusive():
             c = self._connect()
             try:
-                c.execute("INSERT INTO message_fts(message_fts) VALUES ('rebuild')")
-                c.execute("VACUUM")
-                c.execute("DELETE FROM meta WHERE key = 'purge'")
-                if c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
-                    raise RuntimeError("Das Löschen ist noch nicht ganz fertig und wird gleich wiederholt.")
+                if not todo.get("clean"):
+                    c.execute("INSERT INTO message_fts(message_fts) VALUES ('rebuild')")
+                    c.execute("VACUUM")
+                    if c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                        raise RuntimeError("Das Löschen ist noch nicht ganz fertig und wird gleich wiederholt.")
+                    set_meta(c, "purge", todo | {"clean": True})
+                stuck = 0
+                for p in old + (list(self.backups.iterdir()) if self.backups.is_dir() else []):  # ältere Sicherungen enthalten den Text noch
+                    try:
+                        p.unlink(missing_ok=True)
+                    except OSError:
+                        stuck += 1
+                if stuck:
+                    raise RuntimeError(f"{stuck} alte Dateien sind gerade gesperrt, das Löschen wird gleich wiederholt.")
+                c.execute("DELETE FROM meta WHERE key = 'purge'")  # erst jetzt: Vorher ginge der Rest vergessen
             finally:
                 c.close()
-            for b in self.list_backups():  # ältere Sicherungen enthalten den Text noch
-                b.unlink(missing_ok=True)
         self.backup("nach dem Löschen")
-        return 0
+
+
+def _swap(src: Path, dst: Path):
+    """Umbenennen; Virenscanner und Cloud-Ordner halten frische Dateien gern einen Augenblick fest."""
+    for i in range(20):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.1)
 
 
 def _statements(sql: str):
@@ -394,14 +433,17 @@ def _statements(sql: str):
             buf = ""
 
 
-def _healthy(file: Path) -> bool:
+def _healthy(file: Path, strict: bool = False) -> bool:
+    """Lässt sich die Datei lesen und ist sie in Ordnung? strict: Eine nur gerade gesperrte Datei ist nicht kaputt (→ RuntimeError)."""
     try:
         c = sqlite3.connect(f"file:{file.as_posix()}?mode=rw", uri=True, timeout=10)
         try:
             return c.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
         finally:
             c.close()
-    except sqlite3.DatabaseError:
+    except sqlite3.DatabaseError as e:
+        if strict and not re.search(r"malformed|not a database|corrupt", str(e)):
+            raise RuntimeError(LOCKED) from e
         return False
 
 
@@ -418,6 +460,19 @@ def set_meta(c, key: str, value):
 def insert(c, table: str, **v) -> int:
     v = {k: json.dumps(x, ensure_ascii=False) if isinstance(x, (dict, list)) else x for k, x in v.items()}
     return c.execute(f"INSERT INTO {table} ({', '.join(v)}) VALUES ({', '.join('?' * len(v))})", tuple(v.values())).lastrowid
+
+
+def live(table: str) -> str:
+    """Bedingung: Der Eintrag stammt nicht nur aus gelöschten Nachrichten. So gilt er sofort nicht mehr, entfernt wird er erst von purge()."""
+    return (f"(NOT EXISTS (SELECT 1 FROM source s WHERE s.tbl = '{table}' AND s.row = {table}.id) OR EXISTS (SELECT 1 FROM source s JOIN message m ON m.id = s.message "
+            f"WHERE s.tbl = '{table}' AND s.row = {table}.id AND m.deleted IS NULL))")
+
+
+def open_conflict(c, a: int, b: int) -> str | None:
+    """Worum es im offenen Streit geht: der jüngste Eintrag seit der letzten Versöhnung, der nicht nur aus Gelöschtem stammt."""
+    r = c.execute(f"SELECT cause FROM relation_log WHERE a = ? AND b = ? AND what = 'Streit' AND {live('relation_log')} AND id > "
+                  "(SELECT COALESCE(MAX(id), 0) FROM relation_log WHERE a = ? AND b = ? AND what IN ('Streit beigelegt', 'Streit vorbei')) ORDER BY id DESC LIMIT 1", (a, b, a, b)).fetchone()
+    return r[0] if r else None
 
 
 def derived(c, table: str, messages: list[int], **v) -> int:
@@ -443,7 +498,7 @@ def _save_index(d: dict):
     DIR.mkdir(parents=True, exist_ok=True)
     tmp = DIR / "welten.json.tmp"
     tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, DIR / "welten.json")
+    _swap(tmp, DIR / "welten.json")
 
 
 def world(wid: str) -> World:

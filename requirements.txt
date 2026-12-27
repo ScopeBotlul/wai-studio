@@ -11,6 +11,7 @@ huggingface_hub
 fastapi
 uvicorn
 cryptography
+tzdata; sys_platform == "win32"
 requests
 pillow
 numpy

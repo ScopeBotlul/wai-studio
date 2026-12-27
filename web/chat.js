@@ -1,7 +1,7 @@
 /* Chat mit Figuren: Liste links, Gespräch in der Mitte. Der Verlauf steht nur auf dem Server, die Seite fragt nach Neuem. */
 const TICK = '<svg viewBox="0 0 12 10"><path d="M1 5.5 4.2 8.6 11 1.4"/></svg>';
 const CHAT = {
-  data: null, key: null, view: null, msgs: [], pending: [], reply: null, timer: null, listTimer: null, busyUntil: 0, typedAt: 0, loading: false, gen: 0,
+  data: null, key: null, view: null, msgs: [], pending: [], reply: null, timer: null, listTimer: null, busyUntil: 0, typedAt: 0, loading: false, fresh: false, gen: 0,
 
   shown() { return activeTab() === 'chat' && !document.hidden; },
 
@@ -22,7 +22,7 @@ const CHAT = {
     if (this.data.note && !this.noted) { this.noted = true; this.note(); }
   },
   async note() {
-    await ask(this.data.note, { title: 'Hinweis zu deinen Chats', ok: 'Verstanden', cancel: 'Später' }) && this.data.worlds.forEach(w => post(`/api/chat/worlds/${w.id}/note`, {}).catch(() => {}));
+    await ask(this.data.note, { title: 'Hinweis zu deinen Chats', ok: 'Verstanden', cancel: 'Später' }) && post(`/api/chat/worlds/${this.data.note_world}/note`, {}).catch(() => {});
   },
 
   // -------------------------------------------- Einrichten
@@ -61,11 +61,10 @@ const CHAT = {
       <div class="ch-main" id="ch-main">
         <div class="ch-head" id="ch-head"></div>
         <div class="ch-find hidden" id="ch-find"><input placeholder="In diesem Chat suchen …" data-noac autocomplete="off"><button class="btn small" title="Schließen">✕</button><div id="ch-hits"></div></div>
-        <div class="ch-log" id="ch-log"></div>
-        <button class="btn small ch-down hidden" id="ch-down">↓ Neue Nachrichten</button>
+        <div class="ch-mitte"><div class="ch-log" id="ch-log"></div><button class="btn small ch-down hidden" id="ch-down"></button></div>
         <div class="ch-bar hidden" id="ch-bar"></div>
         <div class="ch-reply hidden" id="ch-reply"></div>
-        <div class="ch-write"><textarea id="ch-in" rows="1" maxlength="2000" placeholder="Nachricht" data-noac spellcheck="true" lang="de"></textarea><button class="btn primary" id="ch-send" title="Senden (Enter)">➤</button></div>
+        <div class="ch-write"><textarea id="ch-in" rows="1" placeholder="Nachricht" data-noac spellcheck="true" lang="de"></textarea><button class="btn primary" id="ch-send" title="Senden (Enter)">➤</button></div>
       </div>`;
     const inp = $('#ch-in'), log = $('#ch-log');
     const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(160, inp.scrollHeight + 2) + 'px'; };
@@ -78,9 +77,16 @@ const CHAT = {
       if (e.key === 'Escape' && this.reply) { e.stopPropagation(); this.setReply(null); }
     };
     this.grow = grow;
+    // Wächst das Eingabefeld oder klappt eine Leiste auf, bleibt das Ende des Verlaufs in Sicht
+    let high = 0;
+    new ResizeObserver(() => {
+      const h = log.clientHeight; if (!h) return;
+      if (high && h !== high && log.scrollHeight - log.scrollTop - high < 80) log.scrollTop = log.scrollHeight;
+      high = h;
+    }).observe(log);
     $('#ch-send').onclick = () => { this.send(); inp.focus(); };
     log.onscroll = () => {
-      if (log.scrollTop < 120 && this.view?.more && !this.loading && !this.past) this.older();
+      if (log.scrollTop < 120 && this.view?.more && !this.loading) this.older();
       if (this.atEnd()) { $('#ch-down').classList.add('hidden'); this.seen(); }
     };
     log.onclick = e => {
@@ -91,16 +97,21 @@ const CHAT = {
       if (b.dataset.a === 'del' && m) this.remove(m);
       if (b.dataset.a === 'goto') this.jumpTo(+b.dataset.to);
       if (b.dataset.a === 'again') this.resend(b.dataset.uuid);
-      if (b.dataset.a === 'edit') { const p = this.pending.find(x => x.uuid === b.dataset.uuid); this.pending = this.pending.filter(x => x !== p); inp.value = p.text; this.draft(p.text); grow(); inp.focus(); this.draw(true); }
-      if (b.dataset.a === 'drop') { this.pending = this.pending.filter(p => p.uuid !== b.dataset.uuid); this.draw(); }
+      if (b.dataset.a === 'edit') {
+        const p = this.pending.find(x => x.uuid === b.dataset.uuid); this.drop(p.uuid);
+        inp.value = [p.text, inp.value.trim()].filter(Boolean).join('\n'); this.draft(inp.value); grow(); inp.focus();
+        if (!this.reply) this.setReply(this.msgs.find(m => m.id === p.reply) || null);
+        this.draw(true);
+      }
+      if (b.dataset.a === 'drop') { this.drop(b.dataset.uuid); this.draw(); }
       if (b.dataset.a === 'first') this.act('first');
       if (b.dataset.a === 'retry') this.act('retry');
       if (b.dataset.a === 'skip') this.act('skip');
     };
-    $('#ch-down').onclick = () => { if (this.past) { this.past = false; this.view = null; this.poll(true); } else this.toEnd(); };
+    $('#ch-down').onclick = () => this.msgs.length > 200 ? this.reload() : this.toEnd();
     const find = $('#ch-find input');
     $('#ch-find button').onclick = () => this.find(false);
-    find.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); this.find(false); } };
+    $('#ch-find').onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); this.find(false); } };
     let wait; find.oninput = () => { clearTimeout(wait); wait = setTimeout(() => this.search(find.value), 200); };
   },
   avatar(name, pic) { return pic ? `<img class="ch-av" src="${esc(pic)}" alt="">` : `<span class="ch-av">${esc((name || '?')[0].toUpperCase())}</span>`; },
@@ -113,10 +124,11 @@ const CHAT = {
     $$('.ch-item', el).forEach(b => b.onclick = () => { if (b.dataset.k !== this.key) this.select(b.dataset.k); $('#ch-in').focus(); });
   },
   select(k) {
-    if (this.key !== k) { this.view = null; this.msgs = []; this.pending = []; this.reply = null; this.past = false; $('#ch-log').innerHTML = ''; $('#ch-log')._html = ''; this.find(false); }
+    if (this.key !== k) { this.view = null; this.msgs = []; this.reply = null; this.seenId = null; $('#ch-log').innerHTML = ''; $('#ch-log')._html = ''; this.find(false); }
+    if (this.key !== k) this.pending = this.unsent(k).map(p => ({ ...p, key: k, error: p.error || 'Noch nicht gesendet.' }));
     this.key = k; localStorage.setItem('wai-chat', k);
     const inp = $('#ch-in'); inp.value = this.draft(); this.grow(); this.setReply(this.reply);
-    if (!this.past) this.goEnd = true;  // ausgeblendet hat der Verlauf seine Stelle verloren
+    this.goEnd = true;  // ausgeblendet hat der Verlauf seine Stelle verloren
     this.drawList(); this.poll(true);
     if (!modalOpen()) inp.focus();
   },
@@ -126,35 +138,45 @@ const CHAT = {
     if (v) localStorage.setItem(id, v); else localStorage.removeItem(id);
   },
 
+  /* Noch nicht Angekommenes übersteht auch einen Neustart: Liste je Chat, change ändert sie */
+  unsent(k, change) {
+    const id = 'wai-chat-unsent-' + k;
+    let l = []; try { l = JSON.parse(localStorage.getItem(id)) || []; } catch { /* unlesbar: leer */ }
+    if (change) { l = change(l); if (l.length) localStorage.setItem(id, JSON.stringify(l)); else localStorage.removeItem(id); }
+    return l;
+  },
+  drop(uuid) { this.pending = this.pending.filter(p => p.uuid !== uuid); this.unsent(this.key, l => l.filter(p => p.uuid !== uuid)); },
+
   // -------------------------------------------- Neues holen
+  /* Verlauf neu aufbauen, ab der letzten Seite */
+  reload() { this.fresh = true; return this.poll(true); },
   async poll(now) {
     clearTimeout(this.timer);
     if (!this.key || !this.shown() || !$('#ch-main')) return;
     const gen = ++this.gen, k = this.key;
-    let v; try { v = await api(`/api/chat/c/${k}?tag=${encodeURIComponent(this.view?.tag || '')}`); this.lost = false; } catch (e) {
+    let v; try { v = await api(`/api/chat/c/${k}?tag=${encodeURIComponent(!this.fresh && this.view?.tag || '')}`); this.lost = false; } catch (e) {
       if (gen !== this.gen) return;
       if (e.status === 404) { this.key = null; localStorage.removeItem('wai-chat'); return this.open(); }
       this.lost = true; this.bar(); this.timer = setTimeout(() => this.poll(), 3000); return;
     }
     if (gen !== this.gen || k !== this.key) return;
-    const first = !this.view, old = this.view;
+    const first = !this.view || this.fresh, old = this.view; this.fresh = false;
     if (v.same) this.view = { ...old, ...v, messages: undefined };
     else {
       this.view = { ...v, messages: undefined };
-      if (!this.past) {
-        const end = first || this.goEnd || this.atEnd(), had = this.msgs.length ? this.msgs[this.msgs.length - 1].id : 0;
-        const from = v.messages.length ? v.messages[0].id : Infinity;  // schon geladene ältere Seiten behalten
-        const keep = first ? [] : this.msgs.filter(m => m.id < from);
-        this.msgs = [...keep, ...v.messages]; if (keep.length) this.view.more = this.more; this.more = this.view.more;
-        this.pending = this.pending.filter(p => !(p.id && this.msgs.some(m => m.id === p.id)));
-        this.draw(end);
-        const last = this.msgs[this.msgs.length - 1];
-        if (!end && last && last.id > had && !last.me) $('#ch-down').classList.remove('hidden');
-      }
+      const end = first || this.goEnd || this.atEnd(), had = this.msgs.length ? this.msgs[this.msgs.length - 1].id : 0;
+      const from = v.messages.length ? v.messages[0].id : -Infinity;  // schon geladene ältere Seiten behalten
+      const keep = first ? [] : this.msgs.filter(m => m.id < from);
+      this.msgs = [...keep, ...v.messages]; if (keep.length) this.view.more = this.more; this.more = this.view.more;
+      this.pending = this.pending.filter(p => !(p.id && this.msgs.some(m => m.id === p.id)));
+      this.draw(end);
+      const last = this.msgs[this.msgs.length - 1];
+      if (!end && last && last.id > had && !last.me) this.down('↓ Neue Nachrichten');
       this.list().then(() => { if (this.data) this.drawList(); });
     }
-    if (v.same && (old.typing !== v.typing || JSON.stringify(old.status) !== JSON.stringify(v.status))) this.draw(this.atEnd());
-    if (this.goEnd && !this.past) { this.goEnd = false; this.toEnd(); }
+    const day = x => new Date(x.clock.now * 1000).toDateString();  // um Mitternacht wird aus „Heute“ „Gestern“
+    if (v.same && (old.typing !== v.typing || JSON.stringify(old.status) !== JSON.stringify(v.status) || day(old) !== day(v))) this.draw(this.atEnd());
+    if (this.goEnd) { this.goEnd = false; this.toEnd(); }
     this.head(); this.bar(); this.seen();
     const fast = v.typing || v.status || Date.now() < this.busyUntil;
     this.timer = setTimeout(() => this.poll(), fast ? 600 : 2500);
@@ -169,9 +191,10 @@ const CHAT = {
     } catch (e) { toast(e.message, 'err'); } finally { this.loading = false; }
   },
   atEnd() { const l = $('#ch-log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 80; },
+  down(text) { const b = $('#ch-down'); b.textContent = text; b.classList.remove('hidden'); },
   toEnd() { const l = $('#ch-log'); l.scrollTop = l.scrollHeight; $('#ch-down').classList.add('hidden'); this.seen(); },
   seen() {
-    if (this.past || !this.view?.unread || !this.shown() || !document.hasFocus() || !this.atEnd()) return;
+    if (!this.view?.unread || !this.shown() || !document.hasFocus() || !this.atEnd()) return;
     const last = this.msgs[this.msgs.length - 1]; if (!last || this.seenId === last.id) return;
     this.seenId = last.id; this.view.unread = 0;
     post(`/api/chat/c/${this.key}/seen`, { id: last.id }).then(() => this.list()).then(() => this.drawList()).catch(() => { this.seenId = null; });
@@ -201,7 +224,7 @@ const CHAT = {
       + (p.error ? `<div class="ch-mid err">${esc(p.error)} <button class="btn tiny" data-a="${p.refused ? 'edit' : 'again'}" data-uuid="${p.uuid}">${p.refused ? 'Bearbeiten' : 'Nochmal senden'}</button> <button class="btn tiny" data-a="drop" data-uuid="${p.uuid}">Verwerfen</button></div>` : '');
     if (v.typing) h += '<div class="ch-row"><div class="ch-b ch-dots"><i></i><i></i><i></i></div></div>';
     if (v.status) h += `<div class="ch-mid ${v.status.state === 'fehler' ? 'err' : ''}">${esc(v.status.text)} ${v.status.again && v.status.state === 'fehler' ? '<button class="btn tiny" data-a="retry">Nochmal versuchen</button>' : ''} <button class="btn tiny" data-a="skip">${v.status.state === 'fehler' ? 'Ausblenden' : 'Nicht mehr warten'}</button></div>`;
-    if (!this.msgs.length && !this.pending.length && !v.typing) h += `<div class="ch-mid"><button class="btn small" data-a="first">${esc(v.person.name)} zuerst schreiben lassen</button></div>`;
+    if (!this.msgs.length && !this.pending.length && !v.typing && !v.status) h += `<div class="ch-mid"><button class="btn small" data-a="first">${esc(v.person.name)} zuerst schreiben lassen</button></div>`;
     // Nur bei Änderungen neu zeichnen: Jedes Verschieben schließt offene Menüs und hebt Markierungen auf
     if (log._html !== h) { const top = log.scrollTop; log._html = h; log.innerHTML = h; if (!end) log.scrollTop = top; }
     if (end && !this.atEnd()) log.scrollTop = log.scrollHeight;
@@ -219,12 +242,11 @@ const CHAT = {
   },
   bar() {
     const el = $('#ch-bar'), n = this.view?.undo;
-    const h = this.lost ? '<span class="err">Keine Verbindung zu WAI Studio. Ich versuche es weiter …</span>' : this.past ? '<span>Du siehst eine ältere Stelle.</span><button class="btn tiny" data-b="now">Zum Ende</button>'
+    const h = this.lost ? '<span class="err">Keine Verbindung zu WAI Studio. Ich versuche es weiter …</span>'
       : n ? `<span>${n === 1 ? 'Nachricht' : n + ' Nachrichten'} gelöscht. Nach zehn Minuten ist das endgültig.</span><button class="btn tiny" data-b="undo">Rückgängig</button>` : '';
     if (el.dataset.h !== h) {
       el.dataset.h = h; el.innerHTML = h; el.classList.toggle('hidden', !h);
-      const u = $('[data-b=undo]', el), w = $('[data-b=now]', el);
-      if (u) u.onclick = () => this.act('undo'); if (w) w.onclick = () => { this.past = false; this.view = null; this.poll(true); };
+      const u = $('[data-b=undo]', el); if (u) u.onclick = () => this.act('undo');
     }
   },
 
@@ -235,30 +257,37 @@ const CHAT = {
   },
   send() {
     const inp = $('#ch-in'), text = inp.value.trim(); if (!text || !this.key) return;
+    const n = [...text].length; if (n > 2000) return toast(`Die Nachricht ist zu lang: ${n} Zeichen, höchstens 2000 gehen.`, 'err');
     const p = { uuid: [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join(''), text, reply: this.reply?.id ?? null, key: this.key };
     inp.value = ''; this.draft(''); this.grow(); this.setReply(null); this.pending.push(p);
-    if (this.past) { this.past = false; this.view = null; this.poll(true); } else this.draw(true);
+    this.unsent(p.key, l => [...l, { uuid: p.uuid, text, reply: p.reply }]);
+    this.draw(true);
     this.deliver(p);
   },
   resend(uuid) { const p = this.pending.find(x => x.uuid === uuid); if (p) { p.error = null; this.draw(true); this.deliver(p); } },
   /* Nacheinander: Die Reihenfolge muss stimmen, auch wenn man schnell schreibt. Dieselbe Kennung zählt auf dem Server nur einmal. */
   deliver(p) {
     this.queue = (this.queue || Promise.resolve()).then(async () => {
-      try { p.id = (await post(`/api/chat/c/${p.key}/send`, { text: p.text, uuid: p.uuid, reply: p.reply })).id; this.busyUntil = Date.now() + 15000; if (p.key === this.key) await this.poll(true); }
-      catch (e) { p.refused = e.status === 400; p.error = e.status ? e.message : 'Nicht gesendet: keine Verbindung.'; if (p.key === this.key) this.draw(true); }
+      try { p.id = (await post(`/api/chat/c/${p.key}/send`, { text: p.text, uuid: p.uuid, reply: p.reply })).id;
+        this.unsent(p.key, l => l.filter(x => x.uuid !== p.uuid)); const q = this.pending.find(x => x.uuid === p.uuid); if (q) { q.id = p.id; q.error = null; }
+        this.busyUntil = Date.now() + 15000; if (p.key === this.key) await this.poll(true); }
+      catch (e) { p.refused = e.status === 400; p.error = e.status ? e.message : 'Nicht gesendet: keine Verbindung.';
+        this.unsent(p.key, l => l.map(x => x.uuid === p.uuid ? { ...x, refused: p.refused, error: p.error } : x)); if (p.key === this.key) this.draw(true); }
     });
   },
   async act(what, body = {}) {
-    try { await post(`/api/chat/c/${this.key}/${what}`, body); this.busyUntil = Date.now() + 8000; } catch (e) { toast(e.message, 'err'); }
+    try { await post(`/api/chat/c/${this.key}/${what}`, body); this.busyUntil = Date.now() + 8000; } catch (e) { toast(e.message, 'err'); what = ''; }
+    if (what === 'remove') this.msgs = this.msgs.filter(m => !body.ids.includes(m.id));  // ältere Seiten holt poll() nicht neu
+    if (what === 'undo') return this.reload();
     if (this.view) this.view.tag = ''; this.poll(true);
   },
   async remove(m) {
-    if (!await ask(`Diese Nachricht löschen?${m.me ? ` ${this.view.person.name} weiß dann auch nicht mehr, was darin stand.` : ''}`, { ok: 'Löschen', danger: true })) return;
-    this.act('remove', { ids: [m.id] });
+    const yes = await ask(`Diese Nachricht löschen?${m.me ? ` ${this.view.person.name} weiß dann auch nicht mehr, was darin stand.` : ''}`, { ok: 'Löschen', danger: true });
+    $('#ch-in').focus(); if (yes) this.act('remove', { ids: [m.id] });
   },
 
   // -------------------------------------------- suchen, vorspulen, Menü
-  find(on) { const el = $('#ch-find'); el.classList.toggle('hidden', !on); $('#ch-hits').innerHTML = ''; const i = $('input', el); i.value = ''; if (on) i.focus(); },
+  find(on) { const el = $('#ch-find'), open = !el.classList.contains('hidden'); el.classList.toggle('hidden', !on); $('#ch-hits').innerHTML = ''; const i = $('input', el); i.value = ''; if (on) i.focus(); else if (open && !modalOpen()) $('#ch-in').focus(); },
   async search(q) {
     const el = $('#ch-hits'); if (q.trim().length < 2) { el.innerHTML = ''; return; }
     let r; try { r = await api(`/api/chat/c/${this.key}/search?q=${encodeURIComponent(q)}`); } catch (e) { return toast(e.message, 'err'); }
@@ -270,15 +299,16 @@ const CHAT = {
     if (!id) return;
     if (!this.msgs.some(m => m.id === id)) {
       let v; try { v = await api(`/api/chat/c/${this.key}?around=${id}`); } catch (e) { return toast(e.message, 'err'); }
-      this.past = false; this.msgs = v.messages; this.view = { ...this.view, more: v.more }; this.more = v.more; this.draw();
+      this.msgs = v.messages; this.view = { ...this.view, more: v.more }; this.more = v.more; this.draw();
     }
     const el = $(`#ch-log [data-id="${id}"]`); if (!el) return toast('Diese Nachricht gibt es nicht mehr.');
     el.scrollIntoView({ block: 'center' }); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 1800);
+    if (!this.atEnd()) this.down('↓ Zum Ende');
   },
   pop(ev, items) { const r = ev.currentTarget.getBoundingClientRect(); CtxMenu.open(r.left, r.bottom + 4, items); },
   jumpMenu(ev) {
     const o = this.view.options || [];
-    this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); } })) : [{ label: 'Weiter als einen Tag geht es nicht voraus', off: true }]);
+    this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); $('#ch-in').focus(); } })) : [{ label: 'Weiter als einen Tag geht es nicht voraus', off: true }]);
   },
   menu(ev) {
     const w = this.data.worlds[0]?.id;
@@ -292,6 +322,7 @@ const CHAT = {
   },
   async leave(w, forever) {
     try { await post(`/api/chat/worlds/${w}/restart`, { forever }); } catch (e) { return toast(e.message, 'err'); }
+    for (const c of this.data.chats.filter(c => c.world === w)) for (const x of ['draft', 'unsent']) localStorage.removeItem(`wai-chat-${x}-${c.key}`);
     this.key = null; this.view = null; this.msgs = []; $('#chat-root').innerHTML = ''; this.open();
   },
 

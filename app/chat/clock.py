@@ -137,6 +137,27 @@ def long_label(t: float) -> str:
     return f"{DAYS[d.weekday()]}, {d.day}. {MONTHS[d.month - 1]}, {d:%H:%M}"
 
 
+def date_label(t: float) -> str:
+    """„27. Dezember“"""
+    d = local(t)
+    return f"{d.day}. {MONTHS[d.month - 1]}"
+
+
+def since(then: float, n: float) -> str:
+    """„seit drei Wochen“, für die Beschreibung, wie lange sich zwei schon schreiben"""
+    d = max(0, (n - then) / 86400)
+    num = ["", "einem", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf"]
+    if d < 2:
+        return "erst seit gestern"
+    if d < 12:
+        return "seit ein paar Tagen" if d < 7 else "seit gut einer Woche"
+    if d < 60:
+        return f"seit {num[round(d / 7)]} Wochen"
+    if d < 345:
+        return f"seit {num[min(11, round(d / 30.4))]} Monaten"
+    return "seit einem Jahr" if d < 550 else f"seit {num[min(11, round(d / 365))]} Jahren"
+
+
 def gap(before: float | None, after: float) -> str | None:
     """Zeitmarke zwischen zwei Nachrichten für das Sprachmodell: kurze Pausen bekommen keine."""
     if before is None:

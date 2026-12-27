@@ -134,10 +134,12 @@ def download(pid: str):
     with _lock:
         if installed(pid) or _dl.get(pid, {}).get("status") in ("startet", "lädt", "prüft", "entpackt"):
             return
-        need = _missing(pid) + PACKAGES[pid].get("disk", 0) + 1_000_000_000
+        busy = [q for q, d in _dl.items() if d["status"] in ("startet", "lädt", "prüft", "entpackt")]
+        need = sum(_missing(q) + PACKAGES[q].get("disk", 0) for q in [pid, *busy]) + 1_000_000_000
         free = shutil.disk_usage(MODELS_DIR).free
         if free < need:
-            raise ValueError(f"Zu wenig Platz auf dem Laufwerk: {free / 1e9:.1f} GB frei, gebraucht werden {need / 1e9:.1f} GB.")
+            raise ValueError(f"Zu wenig Platz auf dem Laufwerk: {free / 1e9:.1f} GB frei, gebraucht werden {need / 1e9:.1f} GB"
+                             + (" (mit den laufenden Downloads)." if busy else "."))
         _dl[pid] = {"status": "startet", "done": 0, "total": sum(f[2] for f in PACKAGES[pid]["files"]), "speed": 0,
                     "file": "", "error": None, "cancel": False}
     threading.Thread(target=_download, args=(pid,), daemon=True).start()

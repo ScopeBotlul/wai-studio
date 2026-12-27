@@ -12,7 +12,7 @@ import threading
 import time
 import uuid as uuidlib
 
-from ..engine import ENGINE
+from ..engine import ENGINE, is_chat
 from . import clock, db, digest, guard, jobs, llm, mind, packages, people, turn
 
 SETTLE = 1.2          # so lange nach der letzten Nachricht wartet die Antwort
@@ -24,6 +24,11 @@ UNDO = 600            # so lange lassen sich gelöschte Nachrichten zurückholen
 MAX_TEXT = 2000
 PAGE = 60
 BUSY_TEXT = "Die Antwort kommt, sobald auf der Grafikkarte Platz ist."
+# Mit einer kleinen Pause gespeicherte Nachrichten „tippt“ die Figur noch. at > jetzt: Die Windows-Uhr wurde zurückgestellt, das war längst zu sehen
+SHOWN, HIDDEN = "(visible <= ? OR at > ?)", "(visible > ? AND at <= ?)"  # je zweimal die jetzige Zeit
+_EMOJI = "\u2190-\u2bff\ufe0f\U0001f000-\U0001fbff"
+
+WORK = {"video": "das Video", "train": "das Training", "load": "das Laden des Bild-Modells"}
 
 _wake = threading.Event()
 _lock = threading.Lock()
@@ -34,6 +39,9 @@ _digests: dict[tuple, dict] = {}   # Chat -> {upto, at, tries}
 _typing: dict[tuple, float] = {}
 _warmed = 0.0
 _started = False
+_recovered: set[str] = set()       # Welten, deren unterbrochene Antworten nach dem Start schon wieder vorgemerkt sind
+_shelved: set[str] = set()         # abgelegte Welten, in denen nichts Gelöschtes mehr liegt
+_said = ""                         # letzte Meldung des Taktgebers, damit das Protokoll nicht vollläuft
 blocked: str | None = None         # Grund, warum der Chat nicht startet
 
 
@@ -74,11 +82,17 @@ def _partner(c, chat: int) -> int:
 
 
 # ------------------------------------------------------------------ schreiben
+def _clean(text: str) -> str:
+    """Unsichtbares und Steuerzeichen weg. Verbundene Emojis (🤷‍♂️) und solche, die Python noch nicht kennt, bleiben ganz."""
+    t = "".join(ch for ch in text if ch in "\n\u200d" or ch.isprintable() or 0x1F000 <= ord(ch) <= 0x1FBFF)
+    t = re.sub(rf"(?<![{_EMOJI}])\u200d|\u200d(?![{_EMOJI}])", "", t)
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[^\S\n]+", " ", t)).strip()
+
+
 def send(k: str, text: str, uid: str, reply: int | None = None) -> dict:
     """Nachricht des Nutzers. Dieselbe uid ein zweites Mal (schlechtes Netz) ändert nichts."""
     w, chat = find(k)
-    text = re.sub(r"[^\S\n]+", " ", str(text or "")).strip()
-    text = re.sub(r"\n{3,}", "\n\n", "".join(ch for ch in text if ch == "\n" or ch.isprintable()))
+    text = _clean(str(text or ""))
     if not text:
         raise ValueError("Die Nachricht ist leer.")
     if len(text) > MAX_TEXT:
@@ -97,13 +111,11 @@ def send(k: str, text: str, uid: str, reply: int | None = None) -> dict:
             raise ValueError("Die Welt ist angehalten. Lass sie zuerst weiterlaufen.")
         now, w_at, me = clock.real(), clock.touch(c), people.me(c)
         if reply:
-            q = c.execute("SELECT text, extra FROM message WHERE id = ? AND chat = ? AND deleted IS NULL AND kind = 'text' AND visible <= ?", (reply, chat, now)).fetchone()
-            if q and not json.loads(q["extra"]).get("schutz"):
-                extra["zitat"] = q["text"][:120]
-            else:
+            q = c.execute(f"SELECT extra FROM message WHERE id = ? AND chat = ? AND deleted IS NULL AND kind = 'text' AND {SHOWN}", (reply, chat, now, now)).fetchone()
+            if not q or not mind.usable(json.loads(q["extra"])):
                 reply = None
         # Was sie noch „tippt“, hat niemand gesehen: weg damit, sie überlegt neu
-        c.execute("DELETE FROM message WHERE chat = ? AND visible > ? AND sender != ?", (chat, now, me["id"]))
+        c.execute(f"DELETE FROM message WHERE chat = ? AND {HIDDEN} AND sender != ?", (chat, now, now, me["id"]))
         mid = db.insert(c, "message", chat=chat, sender=me["id"], text=text, uuid=uid, reply_to=reply, extra=extra, w_at=w_at, at=now, visible=now)
         c.execute("UPDATE chat_member SET seen = ? WHERE chat = ? AND person = ?", (mid, chat, me["id"]))
         c.execute("UPDATE chat SET rev = rev + 1, contact = 'offen' WHERE id = ?", (chat,))
@@ -146,6 +158,9 @@ def typing(k: str):
 def _warm(job: dict, cancelled):
     """Modell laden und den bisherigen Verlauf schon einmal lesen lassen: Dann dauert die erste Antwort nur halb so lang."""
     p = job["params"]
+    typed = _typing.get((p["welt"], p["chat"]))
+    if typed is None or time.monotonic() - typed > 30:
+        return  # inzwischen abgeschickt oder gegangen: Dafür kommt kein Bild-Modell von der Karte
     try:
         srv = jobs.load(turn.MODEL, cancelled)
     except llm.NoRoom:
@@ -193,8 +208,8 @@ def skip(k: str):
 
 
 # ------------------------------------------------------------------ Rückmeldungen des Auftrags
-def turn_failed(w: db.World, chat: int, rev: int, text: str, retry: bool = True):
-    _end(w, chat, rev, {"state": "fehler", "text": text, "again": retry})
+def turn_failed(w: db.World, chat: int, rev: int, text: str, retry: bool = True, mark: str | None = None):
+    _end(w, chat, rev, {"state": "fehler", "text": text, "again": retry}, mark)
 
 
 def _end(w: db.World, chat: int, rev: int, new: dict | None, mark: str | None = None):
@@ -210,8 +225,17 @@ def _turn_over(job: dict):
     p = job["params"]
     with _lock:
         _running.pop(p["mark"], None)
-    w = db.world(p["welt"])
-    if job["status"] == "fehler":
+    try:
+        w = db.world(p["welt"])
+    except KeyError:
+        return  # diese Welt wurde inzwischen gelöscht
+    if job["status"] == "fertig":  # Der Verlauf hat sich währenddessen geändert, ohne dass jemand neu geplant hat: noch einmal
+        with w.write() as c:
+            t = _turn(c, p["chat"])
+            if t and t["state"] == "läuft" and t.get("mark") == p["mark"]:
+                _plan(c, p["chat"], clock.real())
+        changed(w.id, p["chat"])
+    elif job["status"] == "fehler":
         _end(w, p["chat"], p["rev"], {"state": "fehler", "text": job["error"] or "Unbekannter Fehler", "again": True}, p["mark"])
     elif job["status"] == "abgebrochen":
         _end(w, p["chat"], p["rev"], None, p["mark"])
@@ -245,41 +269,53 @@ def start():
 
 
 def _loop():
-    fresh, bad = True, 0
     while True:
-        try:
-            wait = _round(fresh)
-            fresh, bad = False, 0
-        except Exception as e:  # noqa: BLE001 – der Taktgeber darf nie sterben
-            bad += 1
-            print("[Chat] Taktgeber:", type(e).__name__, e)
-            wait = min(60, 5 * bad)
-        _wake.wait(max(0.05, wait))
+        _wake.wait(max(0.05, _guarded(_round, 5.0)))
         _wake.clear()
 
 
-def _round(fresh: bool) -> float:
+def _guarded(f, wait: float, *a) -> float:
+    """Der Taktgeber darf nie sterben, und ein Fehler in einer Welt hält die anderen nicht auf."""
+    global _said
+    try:
+        return f(*a)
+    except Exception as e:  # noqa: BLE001
+        if (said := f"{type(e).__name__} {e}") != _said:
+            _said = said
+            print("[Chat] Taktgeber:", said)
+        return wait
+
+
+def _round() -> float:
     """Alles anstoßen, was fällig ist. Rückgabe: Sekunden bis zum nächsten Blick."""
     wait = 60.0
     for wid, _ in db.worlds():
-        w = db.world(wid)
-        if fresh:
-            with w.write() as c:  # beim letzten Beenden mitten in einer Antwort? Dann noch einmal von vorn
-                for r in c.execute("SELECT id FROM chat WHERE turn IS NOT NULL").fetchall():
-                    t = _turn(c, r["id"])
-                    if t["state"] == "läuft":
-                        _set_turn(c, r["id"], t | {"state": "geplant", "due": clock.real(), "mark": uuidlib.uuid4().hex[:12]})
-        with w.read() as c:
-            chats = c.execute("SELECT c.id, c.digested, (SELECT MAX(id) FROM message WHERE chat = c.id) AS last, (SELECT MAX(visible) FROM message WHERE chat = c.id) AS shown, "
-                              "c.turn FROM chat c WHERE c.archived = 0").fetchall()
-        for r in chats:
-            now = clock.real()
-            t = json.loads(r["turn"]) if r["turn"] else None
-            if t and t["state"] in ("geplant", "wartet"):
-                wait = min(wait, _start_turn(w, r["id"], t, now))
-            elif not t and r["last"]:
-                wait = min(wait, _start_digest(w, r, now))
-        wait = min(wait, _tidy(w))
+        wait = min(wait, _guarded(_look_after, 10.0, wid), _guarded(_tidy, 30.0, wid))
+    for wid, _ in db.worlds(archived=True):
+        if wid not in _shelved:
+            wait = min(wait, _guarded(_tidy, 30.0, wid, False))
+    return wait
+
+
+def _look_after(wid: str) -> float:
+    w, wait = db.world(wid), 60.0
+    if wid not in _recovered:
+        with w.write() as c:  # beim letzten Beenden mitten in einer Antwort? Dann noch einmal von vorn
+            for r in c.execute("SELECT id FROM chat WHERE turn IS NOT NULL").fetchall():
+                t = _turn(c, r["id"])
+                if t["state"] == "läuft" and t["mark"] not in _running:
+                    _set_turn(c, r["id"], t | {"state": "geplant", "due": clock.real(), "mark": uuidlib.uuid4().hex[:12]})
+        _recovered.add(wid)
+    with w.read() as c:
+        chats = c.execute("SELECT c.id, c.digested, (SELECT MAX(id) FROM message WHERE chat = c.id) AS last, (SELECT MAX(visible) FROM message WHERE chat = c.id) AS shown, "
+                          "c.turn FROM chat c WHERE c.archived = 0").fetchall()
+    for r in chats:
+        now = clock.real()
+        t = json.loads(r["turn"]) if r["turn"] else None
+        if t and t["state"] in ("geplant", "wartet"):
+            wait = min(wait, _start_turn(w, r["id"], t, now))
+        elif not t and r["last"]:
+            wait = min(wait, _start_digest(w, r, now))
     return wait
 
 
@@ -290,7 +326,7 @@ def _start_turn(w: db.World, chat: int, t: dict, now: float) -> float:
     if due > now:
         return min(due - now, 60)
     if not packages.ready():
-        return turn_failed(w, chat, t["rev"], "Das Sprachmodell ist noch nicht installiert (Update-Center → Chat).") or 60
+        return turn_failed(w, chat, t["rev"], "Das Sprachmodell ist noch nicht installiert (Update-Center → Chat).", mark=t["mark"]) or 60
     if t["state"] == "wartet" and not llm.LLM.alive():
         try:
             llm.plan(turn.MODEL, llm.vram_room(), llm.ram_free())
@@ -317,7 +353,7 @@ def _start_turn(w: db.World, chat: int, t: dict, now: float) -> float:
 
 
 def _start_digest(w: db.World, r, now: float) -> float:
-    k, idle = (w.id, r["id"]), now - r["shown"]
+    k, idle = (w.id, r["id"]), max(0, now - r["shown"])
     if idle < QUIET:
         return QUIET - idle
     d = _digests.get(k)
@@ -350,9 +386,9 @@ jobs.HANDLERS["notiz"] = _digest_job
 jobs.FINISHED["notiz"] = _digest_over
 
 
-def _tidy(w: db.World) -> float:
-    """Gelöschtes nach der Frist wirklich entfernen und einmal am Tag sichern."""
-    now = time.time()
+def _tidy(wid: str, active: bool = True) -> float:
+    """Gelöschtes nach der Frist wirklich entfernen (auch in abgelegten Welten) und einmal am Tag sichern."""
+    w, now = db.world(wid), time.time()
     with w.read() as c:
         first = c.execute("SELECT MIN(deleted) FROM message WHERE deleted IS NOT NULL").fetchone()[0]
         some = c.execute("SELECT 1 FROM message LIMIT 1").fetchone()
@@ -360,7 +396,10 @@ def _tidy(w: db.World) -> float:
     if (first and first < now - UNDO) or w.get("purge"):
         w.purge(now - UNDO)
         first = None
-    if some and done != today:
+    if not active:
+        if not first:
+            _shelved.add(wid)
+    elif some and done != today:
         w.backup()
         w.set("backup", today)
     return max(1.0, first + UNDO - now) if first else 60
@@ -372,6 +411,9 @@ def overview() -> dict:
     out = {"blocked": blocked or packages.blocked(), "ready": packages.ready(), "me": None, "chats": [], "worlds": [], "unread": 0}
     for wid, info in db.worlds():
         w, now = db.world(wid), clock.real()
+        note = w.dir / "hinweis.txt"
+        if "note" not in out and note.is_file():
+            out |= {"note": note.read_text(encoding="utf-8"), "note_world": wid}
         with w.read() as c:
             me = people.me(c)
             if me is None:
@@ -380,28 +422,39 @@ def overview() -> dict:
             out["worlds"].append({"id": wid, "kind": info["kind"], "clock": _clock(c), "options": clock.options(c)})
             for r in c.execute("SELECT * FROM chat WHERE archived = 0").fetchall():
                 fig = people.figure(c, _partner(c, r["id"]))
-                last = c.execute("SELECT text, kind, sender, visible FROM message WHERE chat = ? AND deleted IS NULL AND visible <= ? AND kind IN ('text', 'bild', 'video') ORDER BY id DESC LIMIT 1",
-                                 (r["id"], now)).fetchone()
+                last = c.execute(f"SELECT text, kind, sender, visible FROM message WHERE chat = ? AND deleted IS NULL AND {SHOWN} AND kind IN ('text', 'bild', 'video') ORDER BY id DESC LIMIT 1",
+                                 (r["id"], now, now)).fetchone()
                 n = _unread(c, r["id"], me["id"], now)
                 out["unread"] += n
                 out["chats"].append({"key": key(wid, r["id"]), "world": wid, "kind": r["kind"], "title": r["title"] or fig["name"], "about": people.fill(fig["card"]["kurz"], fig["tok"]),
                                      "picture": fig["picture"], "unread": n, "at": last["visible"] if last else r["created"], "typing": _is_typing(c, r["id"], now),
                                      "last": {"text": last["text"][:120], "me": last["sender"] == me["id"]} if last else None})
-        note = w.dir / "hinweis.txt"
-        if note.is_file():
-            out["note"] = note.read_text(encoding="utf-8")
     out["chats"].sort(key=lambda x: -x["at"])
     return out
 
 
 def _unread(c, chat: int, me: int, now: float) -> int:
-    return c.execute("SELECT COUNT(*) FROM message WHERE chat = ? AND sender != ? AND deleted IS NULL AND visible <= ? AND kind IN ('text', 'bild', 'video') "
-                     "AND id > (SELECT seen FROM chat_member WHERE chat = ? AND person = ?)", (chat, me, now, chat, me)).fetchone()[0]
+    return c.execute(f"SELECT COUNT(*) FROM message WHERE chat = ? AND sender != ? AND deleted IS NULL AND {SHOWN} AND kind IN ('text', 'bild', 'video') "
+                     "AND id > (SELECT seen FROM chat_member WHERE chat = ? AND person = ?)", (chat, me, now, now, chat, me)).fetchone()[0]
 
 
 def _is_typing(c, chat: int, now: float) -> bool:
     t = _turn(c, chat)
-    return bool(t and t["state"] == "läuft" or c.execute("SELECT 1 FROM message WHERE chat = ? AND visible > ?", (chat, now)).fetchone())
+    return bool(t and t["state"] == "läuft" and not _behind(t) or c.execute(f"SELECT 1 FROM message WHERE chat = ? AND {HIDDEN}", (chat, now, now)).fetchone())
+
+
+def _behind(t: dict) -> str | None:
+    """Steht die Antwort hinter einem Bild, Video oder Training an? Dann der Satz dazu statt „schreibt …“."""
+    with _lock:
+        jid = _running.get(t.get("mark", ""))
+    if not jid:
+        return None
+    with ENGINE._lock:
+        j, cur = ENGINE.jobs.get(jid), ENGINE._current
+        if not j or j["status"] != "wartet" or cur is None or is_chat(cur) or time.time() - j["created"] < 2:
+            return None
+        mode = cur["params"].get("mode")
+    return f"Die Antwort kommt, sobald {WORK.get(mode, 'das Bild')} fertig ist."
 
 
 def _clock(c) -> dict:
@@ -426,14 +479,17 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
     now = clock.real()
     with w.read() as c:
         me, who = people.me(c), _partner(c, chat)
-        t, last = _turn(c, chat), c.execute("SELECT COALESCE(MAX(id), 0) FROM message WHERE chat = ? AND visible <= ?", (chat, now)).fetchone()[0]
+        t, last = _turn(c, chat), c.execute(f"SELECT COALESCE(MAX(id), 0) FROM message WHERE chat = ? AND {SHOWN}", (chat, now, now)).fetchone()[0]
         seen = c.execute("SELECT seen FROM chat_member WHERE chat = ? AND person = ?", (chat, who)).fetchone()[0]
         new = f"{_boot}-{_versions.get((w.id, chat), 0)}-{last}-{seen}"
-        out = {"tag": new, "typing": _is_typing(c, chat, now), "seen": seen, "clock": _clock(c), "unread": _unread(c, chat, me["id"], now),
-               "status": {"state": t["state"], "text": t.get("text", ""), "again": t.get("again", True)} if t and t["state"] in ("wartet", "fehler") else None}
+        behind = _behind(t) if t and t["state"] == "läuft" else None
+        out = {"tag": new, "typing": _is_typing(c, chat, now), "seen": seen, "clock": _clock(c), "unread": _unread(c, chat, me["id"], now), "options": clock.options(c),
+               "undo": c.execute("SELECT COUNT(*) FROM message WHERE chat = ? AND deleted > ?", (chat, time.time() - UNDO)).fetchone()[0],
+               "status": {"state": "wartet", "text": behind, "again": False} if behind else
+               {"state": t["state"], "text": t.get("text", ""), "again": t.get("again", True)} if t and t["state"] in ("wartet", "fehler") else None}
         if tag == new and before is None and around is None:
             return out | {"same": True}
-        cond, args = "chat = ? AND deleted IS NULL AND visible <= ?", [chat, now]
+        cond, args = f"chat = ? AND deleted IS NULL AND {SHOWN}", [chat, now, now]
         if around is not None:
             mid = c.execute(f"SELECT id FROM message WHERE {cond} AND id <= ? ORDER BY id DESC LIMIT 1 OFFSET 20", (*args, around)).fetchone()
             rs = c.execute(f"SELECT * FROM message WHERE {cond} AND id >= ? ORDER BY id", (*args, mid[0] if mid else 0)).fetchall()
@@ -443,8 +499,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
         ids = {r["reply_to"] for r in rs if r["reply_to"]}
         replies = {r["id"]: r for r in c.execute(f"SELECT id, text, sender FROM message WHERE deleted IS NULL AND id IN ({','.join('?' * len(ids))})", tuple(ids))} if ids else {}
         fig = people.figure(c, who)
-        undo = c.execute("SELECT COUNT(*) FROM message WHERE chat = ? AND deleted > ?", (chat, time.time() - UNDO)).fetchone()[0]
-        return out | {"messages": [_message(r, me["id"], replies) for r in rs], "more": more, "options": clock.options(c), "undo": undo, "me": me["name"],
+        return out | {"messages": [_message(r, me["id"], replies) for r in rs], "more": more, "me": me["name"],
                       "person": {"id": who, "name": fig["name"], "about": people.fill(fig["card"]["kurz"], fig["tok"]), "picture": fig["picture"],
                                  "start": people.fill(fig["card"].get("anfang", {}).get("kurz", ""), me["tok"])}}
 
@@ -464,12 +519,12 @@ def search(k: str, q: str) -> list[dict]:
         return []
     with w.read() as c:
         me = people.me(c)["id"]
-        base = "SELECT m.id, m.text, m.sender, m.w_at FROM message m WHERE m.chat = ? AND m.deleted IS NULL AND m.visible <= ? AND m.kind = 'text' AND "
+        base = "SELECT m.id, m.text, m.sender, m.w_at FROM message m WHERE m.chat = ? AND m.deleted IS NULL AND (m.visible <= ? OR m.at > ?) AND m.kind = 'text' AND "
         if len(q) >= 3:
             sql, arg = base + "m.id IN (SELECT rowid FROM message_fts WHERE message_fts MATCH ?)", '"' + q.replace('"', '""') + '"'
         else:
             sql, arg = base + "m.text LIKE ? ESCAPE '\\'", "%" + re.sub(r"([\\%_])", r"\\\1", q) + "%"
-        rs = c.execute(sql + " ORDER BY m.id DESC LIMIT 60", (chat, clock.real(), arg)).fetchall()
+        rs = c.execute(sql + " ORDER BY m.id DESC LIMIT 60", (chat, clock.real(), clock.real(), arg)).fetchall()
         return [{"id": r["id"], "text": r["text"], "me": r["sender"] == me, "when": clock.long_label(r["w_at"])} for r in rs]
 
 
@@ -478,7 +533,8 @@ def remove(k: str, ids: list[int]) -> int:
     """Ausblenden. Zehn Minuten lang geht „Rückgängig“, danach ist es endgültig weg."""
     w, chat = find(k)
     with w.write() as c:
-        n = sum(c.execute("UPDATE message SET deleted = ? WHERE id = ? AND chat = ? AND deleted IS NULL AND visible <= ?", (time.time(), int(i), chat, clock.real())).rowcount for i in ids[:500])
+        now = clock.real()
+        n = sum(c.execute(f"UPDATE message SET deleted = ? WHERE id = ? AND chat = ? AND deleted IS NULL AND {SHOWN}", (time.time(), int(i), chat, now, now)).rowcount for i in ids[:500])
         if n:  # eine laufende Antwort bezieht sich vielleicht darauf
             c.execute("UPDATE chat SET rev = rev + 1 WHERE id = ?", (chat,))
             before = _turn(c, chat)
@@ -497,11 +553,20 @@ def remove(k: str, ids: list[int]) -> int:
 def undo(k: str) -> int:
     w, chat = find(k)
     with w.write() as c:
-        n = c.execute("UPDATE message SET deleted = NULL WHERE chat = ? AND deleted > ?", (chat, time.time() - UNDO)).rowcount
-        if n:
+        ids, before = [r[0] for r in c.execute("SELECT id FROM message WHERE chat = ? AND deleted > ?", (chat, time.time() - UNDO))], None
+        if ids:
+            c.executemany("UPDATE message SET deleted = NULL WHERE id = ?", [(i,) for i in ids])
             c.execute("UPDATE chat SET rev = rev + 1 WHERE id = ?", (chat,))
-    changed(w.id, chat)
-    return n
+            before = _turn(c, chat)
+            last = c.execute("SELECT id, sender FROM message WHERE chat = ? AND deleted IS NULL AND kind IN ('text', 'gelesen') ORDER BY id DESC LIMIT 1", (chat,)).fetchone()
+            if last["sender"] == people.me(c)["id"] and (before or last["id"] in ids):  # hat sie bewusst geschwiegen, steht dort „gelesen“
+                _plan(c, chat, clock.real() + SETTLE)
+            elif before:
+                _set_turn(c, chat, None)
+    if ids:
+        _stop_job(before)
+        changed(w.id, chat)
+    return len(ids)
 
 
 def jump(k: str, option: str) -> str:
@@ -511,7 +576,10 @@ def jump(k: str, option: str) -> str:
         o = next((o for o in clock.options(c) if o["id"] == option), None)
         if o is None:
             raise ValueError("So weit lässt sich die Zeit gerade nicht vorspulen.")
-        if _turn(c, chat) or c.execute("SELECT 1 FROM message WHERE chat = ? AND visible > ?", (chat, clock.real())).fetchone():
+        t, now = _turn(c, chat), clock.real()
+        if t and (t["state"] in ("wartet", "fehler") or _behind(t)):
+            raise ValueError("Eine Antwort steht noch aus. Lass sie zuerst kommen oder fallen.")
+        if t or c.execute(f"SELECT 1 FROM message WHERE chat = ? AND {HIDDEN}", (chat, now, now)).fetchone():
             raise ValueError("Es kommt gerade noch eine Antwort. Gleich noch einmal versuchen.")
         clock.jump(c, o["target"])
         n = clock.now(c)
@@ -532,7 +600,12 @@ def restart(wid: str, forever: bool = False):
     if forever:
         db.delete(wid)
     else:
+        try:
+            w.purge(time.time())  # Gelöschtes kommt nicht mit in die Ablage
+        except Exception as e:  # noqa: BLE001 – dann holt es der Taktgeber nach
+            print("[Chat] Aufräumen vor dem Ablegen:", type(e).__name__, e)
         db.archive(wid)
+        _shelved.discard(wid)
     _wake.set()
 
 
