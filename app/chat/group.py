@@ -54,7 +54,7 @@ def _facts(c, fig: dict, me: dict, chat: int, first: int, since: int, asks: str)
         out.append("SO WAREN EURE TREFFEN\n" + "\n".join("- " + t for t in dates))
     if mild := [f for f in private if f["slot"] in MILD][-8:]:
         out.append("WAS NUR DU ÜBER {me} WEISST (nicht aus der Gruppe; hier behältst du es für dich)\n" + "\n".join("- " + f["text"] for f in mild))
-    old = c.execute(f"SELECT text FROM summary WHERE chat = ? AND {db.SUMMARY} AND replaced IS NULL AND last < ? AND first > ? ORDER BY last", (chat, first, since)).fetchall()
+    old = c.execute(f"SELECT text FROM summary WHERE chat = ? AND {db.TOP} AND last < ? AND first > ? ORDER BY last", (chat, first, since)).fetchall()
     if old:
         out.append("WAS IN DER GRUPPE BISHER WAR\n" + "\n".join(r["text"] for r in old))
     names = check.topics(me["name"] + " " + fig["name"])
@@ -92,7 +92,8 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     busy = doing.startswith("Genau jetzt")
     s = [doing if own or busy else "Nebenbei, und nur wichtig, wenn jemand danach fragt: " + doing]
     if rel.get("conflict"):
-        s.append(f"Zwischen dir und {me['name']} ist noch Streit offen. Das klärst du nicht hier vor allen, aber man merkt es dir an.")
+        s.append(people.fill("Zwischen dir und {me} war Streit, {er} hat sich aber bei dir entschuldigt. Hier vor allen sagst du nichts dazu und gehst wieder normal mit {ihm} um.", me["tok"]) if rel.get("sorry") else
+                 f"Zwischen dir und {me['name']} ist noch Streit offen. Das klärst du nicht hier vor allen, aber man merkt es dir an.")
     if f := mind.feeling(c, who, n):
         s.append(f"Du bist gerade {f['text']}.")
     about = re.sub(rf"\b(?:{'|'.join(re.escape(x) for x in names.values())})s?\b", " ", last, flags=re.I)

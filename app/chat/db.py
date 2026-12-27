@@ -620,6 +620,10 @@ def live(table: str) -> str:
 # Zusammenfassungen, die gelten: nicht veraltet, und keine ihrer Nachrichten ist gerade gelöscht
 SUMMARY = "stale = 0 AND NOT EXISTS (SELECT 1 FROM message m WHERE m.chat = summary.chat AND m.deleted IS NOT NULL AND m.id BETWEEN summary.first AND summary.last)"
 
+# … und nicht in einer größeren aufgegangen, die selbst noch gilt
+TOP = SUMMARY + (" AND NOT EXISTS (SELECT 1 FROM summary p WHERE p.id = summary.replaced AND p.stale = 0 AND NOT EXISTS "
+                 "(SELECT 1 FROM message m WHERE m.chat = p.chat AND m.deleted IS NOT NULL AND m.id BETWEEN p.first AND p.last))")
+
 
 def open_conflict(c, a: int, b: int) -> str | None:
     """Worum es im offenen Streit geht: der jüngste Eintrag seit der letzten Versöhnung, der nicht nur aus Gelöschtem stammt."""

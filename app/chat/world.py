@@ -12,6 +12,7 @@ import json
 import math
 import random
 import re
+from calendar import isleap
 from datetime import date, timedelta
 
 from . import check, clock, db, people
@@ -396,8 +397,7 @@ def _special(c, chat: int, pid: int, me: int, n: float) -> tuple[bool, bool]:
         if crowd and f["slot"] != "geburtstag" and f["via"] != f"gruppe:{chat}":
             continue  # davon weiß nur sie
         if f["slot"] == "geburtstag":
-            d = _dates(f["text"], n)
-            birthday = birthday or bool(d) and (d.month, d.day) == (today.month, today.day)
+            birthday = birthday or _born(f["text"], today, n)
         elif d := _due(f):
             event = event or 0 <= (today - d).days <= 1 and not _done(c, chat, f"{'vor' if d == today else 'nach'}:{f['id']}", 30, n)
     return birthday, event
@@ -477,10 +477,16 @@ def _dates(text: str, n: float) -> date | None:
     try:
         d = date(int(m[4]) if m[4] else today.year, month, int(m[1]))
     except ValueError:
-        return None
+        return date(today.year, 2, 28) if (month, int(m[1])) == (2, 29) else None  # Schalttag
     if not m[4] and (d - today).days < -200:  # im Dezember vom Januar die Rede
         d = d.replace(year=d.year + 1) if (d.month, d.day) != (2, 29) else d
     return d
+
+
+def _born(text: str, today: date, n: float) -> bool:
+    """Ist heute dieser Geburtstag? Wer am 29. Februar geboren ist, feiert ohne Schalttag am 28."""
+    d = _dates(text, n)
+    return bool(d) and ((d.month, d.day) == (today.month, today.day) or (d.month, d.day) == (2, 29) and (today.month, today.day) == (2, 28) and not isleap(today.year))
 
 
 def _count(c, chat: int, key: str) -> int:
@@ -515,10 +521,10 @@ def reason(c, chat: int, fig: dict, me: dict, rel: dict, n: float, rng: random.R
     for f in know:
         if crowd and f["slot"] != "geburtstag" and f["via"] != f"gruppe:{chat}":
             continue
-        d = _dates(f["text"], n) if f["slot"] == "geburtstag" else _due(f)
-        if f["slot"] == "geburtstag" and d and (d.month, d.day) == (today.month, today.day) and not _done(c, chat, f"geburtstag:{today.year}", 300, n):
+        d = _due(f) if f["slot"] != "geburtstag" else None
+        if f["slot"] == "geburtstag" and _born(f["text"], today, n) and not _done(c, chat, f"geburtstag:{today.year}", 300, n):
             return {"key": f"geburtstag:{today.year}", "text": "{me} hat heute Geburtstag. Du gratulierst, auf deine Art."}
-        if d and f["slot"] != "geburtstag":
+        if d:
             gone = (today - d).days
             if gone == 0 and now.hour < 14 and not _done(c, chat, f"vor:{f['id']}", 30, n):
                 best.append((9, {"key": f"vor:{f['id']}", "text": f"Heute steht bei {{me}} an: {f['text']} Du denkst daran und schreibst kurz etwas dazu.", "thread": f["id"]}))

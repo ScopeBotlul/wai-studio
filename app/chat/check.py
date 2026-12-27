@@ -104,12 +104,19 @@ _BACK = re.compile(r"^\W*(?:(?:und|ja|ok|hm|na|puh|okay|äh)\W+)*was (?:genau )?
 _SORRY = re.compile(r"\b(?:tut mir|bedau[e]?re)\b.{0,20}\bleid\b|\bmein beileid\b", re.I)
 
 
-def tidy(msgs: list[str], loose: bool = False) -> list[str]:
+def label(names, t: str) -> re.Match | None:
+    """„Mara: …“ am Anfang einer Nachricht oder Zeile, wie in einem Drehbuch. Nur diese Namen zählen („wichtig: …“ nicht), und „mara :)“ ist ein Smiley."""
+    return re.search(rf"^[*\[\s„\"]*(?:{'|'.join(re.escape(n) for n in names if n)})[*\]]*\s*:\**(?:\s+|$)", t, re.I | re.M)
+
+
+def tidy(msgs: list[str], loose: bool = False, name: str = "") -> list[str]:
     """Kleinigkeiten ohne neuen Versuch bereinigen. loose: Die Figur schreibt klein und ohne Punkt am Ende. Was groß
     anfängt, bleibt aber, wie es ist: Mit ganzen, korrekten Sätzen zeigt sie, dass sie sauer ist."""
     out = []
     for m in msgs:
         m = re.sub(r"\s+", " ", m).strip().rstrip(",;")
+        if name and (k := label({name, name.split()[0]}, m)):  # ihr eigener Name davor
+            m = m[k.end():]
         if (k := sum(ch in _MARKS for ch in m)) == 1 or k == 2 and m[0] in _MARKS and m[-1] in _MARKS:  # ganz in Anführungszeichen oder ein einzelnes übrig
             m = "".join(ch for ch in m if ch not in _MARKS).strip().rstrip(",;")
         if not m or _DOTS.match(m) or (out and m.lower() == out[-1].lower()) or _SORRY.search(m) and len(m) < 60 and any(_SORRY.search(o) for o in out):
@@ -215,6 +222,8 @@ def hard(msgs: list[str], *, last: str, context: str, state: str, recent: list[s
         return "über sich in dritter Person"
     if me and re.search(rf"\b{re.escape(me)}\b (?:kommt|ist|hat|bringt|macht|will)\b", t):  # In Gruppen (me = None) redet man auch über andere
         return "über den Nutzer in dritter Person"
+    if me and label([me], t):
+        return "schreibt für andere"
     for rx, why in ((_PHONE, "erfundene Nummer"), (_LINK, "Link"), (PRICE, "erfundener Preis")):
         for m in rx.finditer(t):
             if not (rx is PRICE and haggle) and m.group(0).lower() not in context.lower():

@@ -49,7 +49,7 @@ _ITEM = _obj(zitat=_str(140), satz=_str(140))
 _FORM = _obj(**{k: {"type": "array", "maxItems": 1 if k in SINGLE else 3, "items": _ITEM} for k in FORM})
 _KINDS = ("ernst gemeint", "Witz oder Bluff", "nur gefragt oder vermutet", "steht so nicht da", "schon vorbei", "nur in diesem Moment")
 _VET = _obj(art={"type": "string", "enum": list(_KINDS)}, urteil={"type": "string", "enum": ["neu", "steht schon da", "widerspricht"]}, nummer=_line)
-_KEYS = {True: ("weiter offen", "entschuldigt", "beigelegt", "kein Thema"), False: ("keiner", "offen")}  # „beigelegt“ geht nur, wenn vorher Streit war
+_KEYS = {True: ("weiter offen", "entschuldigt", "beigelegt", "kein Thema"), False: ("keiner", "offen", "entschuldigt")}  # „beigelegt“ geht nur, wenn vorher Streit war
 _OPEN = ("offen", "weiter offen", "entschuldigt")
 
 
@@ -136,7 +136,7 @@ def _ask(srv, x: dict, cache: dict) -> dict:
         if p == me:
             cache[p] = forms[p]
     open_ = "\n".join(f"[{f['id']}] {f['text']}" for f in x["open"] + x["due"]) or "(nichts)"
-    plans = "\n".join(f"- {p['title']} ({clock.long_label(p['w_start'])}, {'ausgemacht' if p['status'] == 'angenommen' else 'nur vorgeschlagen'})" for p in x["plans"]) or "(keine)"
+    plans = "\n".join(f"- {p['title']} ({clock.long_label(p['w_start'])}, {'ausgemacht' if p['status'] == 'angenommen' else 'nur vorgeschlagen'})" for p in x["late"] + x["plans"]) or "(keine)"
     row = x["conflict"]
     q = (f"{head}Notiere, was zwischen {me} und {name} offen ist und wie es steht.{' Was nur die anderen betrifft, lässt du weg.' if crowd else ''} Meistens ist alles normal und die Listen sind leer.\n\nBISHER OFFEN\n{open_}\n\nBISHER VERABREDET\n{plans}\n\n"
          + (f"OFFENER STREIT VON VORHER\n{row}{f' {me} hat sich dafür schon entschuldigt.' if x['sorry'] else ''}\n\n" if row else "") +
@@ -153,7 +153,7 @@ def _ask(srv, x: dict, cache: dict) -> dict:
          + (f"streit: worum: ein kurzer Satz mit Namen, worum es geht. neu: wahr nur, wenn {me} {name} in diesem Chat noch einmal belogen, beleidigt oder versetzt hat; was vorher war, zählt nicht. "
             f"stand: „beigelegt“, wenn sie sich in diesem Chat ausgesprochen oder vertragen haben oder wieder ganz normal und freundlich miteinander schreiben; „entschuldigt“, wenn {me} sich hier ehrlich entschuldigt, den Fehler zugibt oder etwas wiedergutmacht, {name} aber noch kühl ist oder es abwehrt; "
             f"„kein Thema“, wenn der Streit hier gar nicht vorkommt; sonst „weiter offen“.\n" if row else
-            f"streit: worum: ein kurzer Satz mit Namen, sonst leer. stand: „offen“ nur, wenn {me} {name} ernsthaft verletzt oder belogen hat und das am Ende nicht geklärt ist, sonst „keiner“. Necken, Handeln, ein schlechter Witz, eine Absage vorher mit Grund oder eine abgewimmelte Bemerkung ist kein Streit.\n") +
+            f"streit: worum: ein kurzer Satz mit Namen, sonst leer. stand: „offen“ nur, wenn {me} {name} ernsthaft verletzt oder belogen hat und das am Ende nicht geklärt ist; „entschuldigt“, wenn das so war, {me} sich dafür aber hier schon ehrlich entschuldigt hat und {name} noch kühl ist; sonst „keiner“. Necken, Handeln, ein schlechter Witz, eine Absage vorher mit Grund oder eine abgewimmelte Bemerkung ist kein Streit.\n") +
          f"vertrauen: grund: ein kurzer Satz mit Namen, sonst leer. stand: „gestiegen“, wenn {me} {name} etwas Persönliches anvertraut oder geholfen hat; „gesunken“, wenn {me} {'in diesem Chat noch einmal' if row else 'in diesem Chat'} gelogen oder {name} im Stich gelassen hat{' (der alte Streit zählt nicht noch einmal)' if row else ', vorher mit Grund absagen zählt nicht'}; sonst „gleich“.\n"
          "zeile: Nummer der Nachricht, auf die es ankommt.")
     bond = x["spoke"] and x["wrote"] and _json(srv, q, _bond(bool(row)), 900) or {"treffen": [], "versprochen": [], "nachfragen": [], "erledigt": [], "gefühl": {"grund": "", "wie": "nichts Besonderes", "stärke": 1, "zeile": 0},
@@ -177,8 +177,8 @@ def _candidates(x: dict, d: dict) -> list[dict]:
                     out.append({"kind": "fakt" if about == me["id"] else "eigen", "slot": area, "about": about, "text": f["satz"], "quote": f["zitat"], "m": m})
     if not any(c["slot"] == "geburtstag" and c["about"] == me["id"] for c in out):
         out += _birthday(x)
-    for f in d["versprochen"] + d["nachfragen"]:
-        m = _proof(f["zitat"], x["new"], None)
+    for f, by in [(f, None) for f in d["versprochen"]] + [(f, me["id"]) for f in d["nachfragen"]]:  # Was in seinem Leben ansteht, weiß nur er: Ihre eigene Frage ist kein Beleg
+        m = _proof(f["zitat"], x["new"], by)
         if m and me["name"] in f["satz"]:
             out.append({"kind": "faden", "slot": "", "about": me["id"], "text": f["satz"], "quote": f["zitat"], "m": m})
     out = [c for i, c in enumerate(out) if not any(_same(c["text"], o["text"]) for o in out[:i])]
@@ -337,7 +337,7 @@ def _view(c, ch, me: dict, who: int, ctx: list[dict], ms: list[dict], home: int)
     rel = people.relation(c, who, me["id"])
     return {"conflict": rel["conflict"], "sorry": rel["sorry"], "own": own, "chat": chat, "me": me, "fig": fig, "ms": ctx + ms, "new": ms, "digested": ch["digested"], "upto": ms[-1]["id"], "known": known, "open": mind.open_threads(c, who, me["id"]),
             "due": [f for f in facts if f["slot"] == "vorhaben"][-8:],
-            "plans": mind.plans(c, home, who, clock.now(c))}
+            "plans": (ps := mind.plans(c, home, who, clock.now(c))), "late": [p for p in mind.plans(c, home, who, min(clock.now(c), ms[0]["w_at"]), mind.LATE) if p not in ps and p["status"] == "angenommen"]}
 
 
 def _store(w: db.World, x: dict, d: dict, allowed: set[str], done: bool = True) -> bool:
@@ -422,11 +422,11 @@ def _brief(what: str, where: str) -> str:
 def _meetings(c, x: dict, items: list[dict], n: int):
     """Verabredungen der beiden. Eine neue löst die alte ab, wenn es um denselben Tag oder dieselbe Sache geht; wird sie nur
     noch einmal erwähnt, bleibt sie, wie sie ist."""
-    who, old = x["fig"]["id"], list(x["plans"])
+    who, old, late = x["fig"]["id"], list(x["plans"]), list(x["late"])
 
     def drop(p: dict, by: int | None = None):
         db.replace(c, "plan", p["id"], m["ids"], by, status="abgelehnt")
-        old.remove(p)
+        (old if p in old else late).remove(p)
 
     def known(start: int) -> bool:
         """Läuft das Treffen um diese Zeit schon, oder steht nach dieser Nachricht ein Eintrag „Treffen“ (auch ausgefallen)? Dann ist es keine neue Verabredung."""
@@ -449,9 +449,13 @@ def _meetings(c, x: dict, items: list[dict], n: int):
         what, fixed = _matter(f["was"]) - names, bool(start) and f["stand"] == "ausgemacht"
         near = [p for p in old if (clock.local(p["w_start"]).date() == day if day else True)]
         if f["stand"] == "abgesagt":
-            hit = [p for p in old if _matter(p["title"]) & what]
-            if c.execute("SELECT 1 FROM replaced r JOIN plan p ON p.id = r.row WHERE r.tbl = 'plan' AND r.undone = 0 AND r.by IS NULL AND p.person = ? AND p.status = 'abgelehnt' AND r.message BETWEEN ? AND ?", (who, x["new"][0]["id"], x["new"][-1]["id"])).fetchone():
-                near = hit  # Diese Absage gilt schon (turn.called_off). Eine andere Verabredung darf sie nicht mitnehmen
+            pool = old + late  # auch, was gerade erst angefangen hat: „ich schaffs nicht mehr“
+            hit, near = [p for p in pool if _matter(p["title"]) & what], [p for p in pool if clock.local(p["w_start"]).date() == day] if day else old
+            off = c.execute("SELECT DISTINCT p.title, p.w_start FROM replaced r JOIN plan p ON p.id = r.row WHERE r.tbl = 'plan' AND r.undone = 0 AND r.by IS NULL AND p.person = ? AND p.status = 'abgelehnt' AND r.message BETWEEN ? AND ?",
+                            (who, x["new"][0]["id"], x["new"][-1]["id"])).fetchall()
+            if off:  # Diese Absage gilt schon (turn.called_off). Eine andere Verabredung darf sie nicht mitnehmen, auch keine gleicher Art an einem anderen Tag
+                same = [clock.local(r["w_start"]).date() for r in off if _matter(r["title"]) & what]
+                near = [p for p in hit if p in near and day and day not in same] if same else hit
             else:
                 near = near or hit or old  # das Datum der Absage stimmt oft nicht
             for p in near if len(near) < 2 else [p for p in near if _matter(p["title"]) & what]:
@@ -499,11 +503,11 @@ def _relation(c, x: dict, d: dict, by_nr: dict, n: int, _clean):
         known = [r[0] for r in c.execute("SELECT cause FROM relation_log WHERE a = ? AND b = ? AND what IN ('Streit', 'Vertrauen gesunken') AND id > (SELECT COALESCE(MAX(id), 0) FROM relation_log WHERE a = ? AND b = ? AND what IN ('Streit beigelegt', 'Streit vorbei')) "
                                          "ORDER BY id", (who, uid, who, uid))]
         fell = fell and bool(s.get("neu")) and s["stand"] == "weiter offen" and len(known) < 6 and not _repeated(v["grund"], known, x)
-    if s["stand"] in _OPEN and s["worum"] and _clean(s["worum"]) and (not was and s["stand"] == "offen" or was and fell):
-        note("Streit", s["worum"], s["zeile"])
+    if s["stand"] in _OPEN and s["worum"] and _clean(s["worum"]) and (not was and s["stand"] in ("offen", "entschuldigt") or was and fell):
+        note("Streit", s["worum"], v["zeile"] if s["stand"] == "entschuldigt" and fell else s["zeile"])
         c.execute("UPDATE relation SET conflict = ? WHERE a = ? AND b = ?", (s["worum"], who, uid))
         rel["conflict"] = s["worum"]
-    elif s["stand"] == "entschuldigt" and was:
+    if s["stand"] == "entschuldigt" and rel["conflict"]:
         if not rel["sorry"]:
             his = [m["id"] for m in x["new"] if m["sender"] == uid and m["kind"] == "text"]
             m = by_nr.get(s["zeile"])
@@ -670,13 +674,14 @@ def work(w: db.World, chat: int, load):
     xs = _load(w, chat)
     if not xs and not needs_compress(w, chat):
         return
-    srv = load()
+    srv, asked = load(), set()
     while xs:
         x = xs[0]
         # Was der Schutz noch nicht entschieden hat, zuerst: Es darf sonst in keinen Prompt
         own = [m for m in x["ms"] if m["kind"] == "text" and (m["sender"] == x["me"]["id"] or m["extra"].get("geändert"))]
-        ids, new = [m["id"] for m in own if m["extra"].get("schutz") == "prüfen"], [m["id"] for m in own if "schutz" not in m["extra"]]
+        ids, new = [m["id"] for m in own if m["extra"].get("schutz") == "prüfen" and m["id"] not in asked], [m["id"] for m in own if "schutz" not in m["extra"]]
         if ids or new:
+            asked |= {*ids, *new}  # Ohne brauchbare Antwort bleibt es bei „prüfen“ und damit entfernt. Hier wird nicht ewig gefragt
             turn.clear_up(srv, w, x | {"check_ids": ids, "fresh": new})
             xs = _load(w, chat)
             continue

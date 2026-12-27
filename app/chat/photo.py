@@ -629,7 +629,7 @@ def wish(w: db.World, c, x: dict | None) -> dict | None:
     # Nur bei Streit entscheidet sie ganz frei, und wenn es schon um etwas anderes geht
     fresh = sum(m["id"] > x["last_mine"] for m in rows)
     asked = max((i - fresh + 1 for i, m in enumerate(rows) if i >= fresh and wants(m["text"]) and x["now"] - m["w_at"] < OPEN), default=0)  # so oft hat er seit der ersten Bitte geschrieben
-    odds = (0.35 if x.get("stage") == "fremd" else 0.6, 0.6, 1.0, 1.0 if new else 0.0)[asked]
+    odds = (0.35 if x.get("stage") == "fremd" else 0.6, 0.6, 1.0, 1.0 if new else 0.0)[min(asked, 3)]
     easy = not (x.get("rel") or {}).get("conflict") and random.Random(f"{db.meta(c, 'seed')}:{rows[0]['id']}:foto").random() < odds
     x["gern"] = easy
     x["extra"].append(people.fill((_FINE if asked else _YES) if easy else _HINT if new else _LATER, me["tok"]))
@@ -750,13 +750,15 @@ def after(srv, w: db.World, x: dict, msgs: list[str], cancelled=lambda: False):
         b = _book(c)
         if any(o.get("chat") == x["chat"] for o in b["auftrag"].values()):
             return
-        mine = c.execute("SELECT MAX(id) FROM message WHERE chat = ? AND sender = ? AND kind = 'text' AND deleted IS NULL", (x["chat"], x["who"])).fetchone()[0]
+        # An eine Nachricht dieser Antwort, die schon zu sehen ist: Was sie noch „tippt“, verschwindet, sobald er weiterschreibt (chats.send)
+        mine = c.execute("SELECT id FROM message WHERE chat = ?1 AND sender = ?2 AND kind = 'text' AND deleted IS NULL AND turn IS (SELECT turn FROM message WHERE chat = ?1 AND sender = ?2 AND kind = 'text' AND deleted IS NULL ORDER BY id DESC LIMIT 1) "
+                         "ORDER BY visible > ?3, id DESC LIMIT 1", (x["chat"], x["who"], clock.real())).fetchone()
         if mine is None:
             return
         n = clock.now(c)
         if how == "selbst":
             b["selbst"] = clock.day(n)
-        mark = _order(w, {"art": "foto", "chat": x["chat"], "who": x["who"], "msg": mine} | got | studio.setting(c, x["fig"], x["me"], n), how == "selbst", b, c)
+        mark = _order(w, {"art": "foto", "chat": x["chat"], "who": x["who"], "msg": mine["id"]} | got | studio.setting(c, x["fig"], x["me"], n), how == "selbst", b, c)
     _go(w, mark, how == "selbst")
     _changed(w, {"chat": x["chat"]})
 

@@ -121,7 +121,7 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
             except ValueError:
                 d = {}
             raw, mood = d.get("nachrichten"), d.get("haltung")
-            msgs = check.tidy(raw or [], loose)
+            msgs = check.tidy(raw or [], loose, name)
             w = sum(len(m.split()) for m in msgs)
             why = ("ungültiges Format" if raw is None else "nur Punkte" if raw and not msgs else
                    "zu lang" if (mood not in a["stark"] and (len(msgs) > count + (count < 3 and w <= words) or w > words * 1.4)) or w > 60 else problem(msgs))
@@ -191,7 +191,7 @@ def clear_up(srv, w: db.World, x: dict) -> bool:
                     c.execute("UPDATE message SET extra = ? WHERE id = ?", (json.dumps(json.loads(r["extra"]) | more, ensure_ascii=False), i))
 
     def mark(ids: set[int], v: guard.Verdict):
-        note(ids, {"schutz": "ok" if v.level == "ok" else v.kind})
+        note(ids, {"schutz": "ok" if v.level == "ok" else v.kind or "prüfen"})  # keine brauchbare Antwort: verborgen, der nächste Zug fragt noch einmal
     there = {m["id"] for m in ms}  # ohne gerade Gelöschtes
     ask, new = ask & there, new & there
     if new:
@@ -235,7 +235,7 @@ def called_off(srv, w: db.World, x: dict) -> bool:
     if not x["new"] or not _OFF.search(x["last"]):
         return False
     with w.read() as c:
-        ps = mind.plans(c, x["chat"], x["who"], x["now"])[:6]
+        ps = [p for p in mind.plans(c, x["chat"], x["who"], x["now"], mind.LATE) if p["w_start"] > x["now"] or p["status"] == "angenommen"][:6]
     if not ps:
         return False
     me = x["me"]["name"]
@@ -249,11 +249,13 @@ def called_off(srv, w: db.World, x: dict) -> bool:
         return False
     p = ps[d["nummer"] - 1]
     with w.write() as c:
-        if c.execute("SELECT 1 FROM message WHERE id = ? AND deleted IS NULL", (x["last_id"],)).fetchone() is None:
+        if c.execute("SELECT rev FROM chat WHERE id = ?", (x["chat"],)).fetchone()[0] != x["rev"]:  # inzwischen gelöscht oder etwas Neues geschrieben: Der nächste Zug fragt noch einmal
             return False
+        # Sie hängt an der Nachricht mit der Absage, nicht am „sorry!!“ danach
+        said = next((r["id"] for r in c.execute("SELECT id, text FROM message WHERE chat = ? AND sender = ? AND id > ? AND id <= ? AND kind = 'text' AND deleted IS NULL ORDER BY id DESC", (x["chat"], x["me"]["id"], x["last_mine"], x["last_id"])) if _OFF.search(r["text"])), x["last_id"])
         # In einer Gruppe steht sie bei jeder Figur: Abgesagt ist sie für alle
         for (i,) in c.execute(f"SELECT id FROM plan WHERE chat = ? AND kind = 'treffen' AND status IN ('vorgeschlagen', 'angenommen') AND (id = ? OR ABS(w_start - ?) < 1800) AND {db.live('plan')}", (p["chat"], p["id"], p["w_start"])).fetchall():
-            db.replace(c, "plan", i, x["last_id"], status="abgelehnt")
+            db.replace(c, "plan", i, said, status="abgelehnt")
     from . import chats
     chats.changed(w.id, x["chat"])
     return True
