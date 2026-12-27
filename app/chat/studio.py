@@ -41,18 +41,29 @@ _DENY = re.compile(
     r"unterwäsche|unterhose\w*|dessous|reizwäsche\w*|bh|bhs|höschen|slip|tanga\w*|badeanz\w*|badehose\w*|bademantel\w*|handtuch|dusch\w*|badewanne\w*|baden?|ausschnitt\w*|dekollet\w*|brust|brüste\w*|busen|titten|möpse|hintern|arsch|popo|po|schenkel\w*|"
     r"schritt|füße\w*|fuß|barfuß|zehen|(?:deine\w*|ihre\w*|nackte\w*) beine?n?|haut zeig\w*|mehr haut|viel haut|körper|figur zeig\w*|(?:deine|ihre) kurven|sexy|(?:heiß|scharf)\w* (?:foto|bild|pic|selfie|outfit|kleid|pose|teil|aus|look)\w*|geil\w*|verführ\w*|erotik|erotisch\w*|freizügig\w*|anzüglich\w*|aufreizend\w*|lasziv\w*|knapp\w* (?:kleid|outfit|top|hose|rock|shirt|bekleidet|angezogen|teil)\w*|minirock\w*|hauteng\w*|durchsichtig\w*|"
     r"(?:im|aufs|auf dem|ins) bett|unter der decke|spreiz\w*|bück\w*|hinknien|kniend\w*|zunge|"
-    r"kind(?:er\w*|lich\w*|es)?(?! (?:smile|eyes|look|face|expression|gesture|of)\b)|kleinkind\w*|mädchen\w*|jungs?|junge[snrm]?|jugend\w*|teenie\w*|minderjährig\w*|schul(?:mädchen|junge|uniform|kind|outfit|kleidung)\w*|schüler\w*|baby\w*|zöpfchen|jünger\w*|als du (?:noch |erst )?(?:klein\w*|jung\w*|(?:1[0-7]|[1-9])\b)|jung auss\w*|look(?:s|ing)? (?:very |so )?young\w*|young ?-?looking|looks? (?:like )?(?:a )?(?:1[0-7]|[1-9])\b|"
-    r"mit 1[0-7]\b(?! ?\w)|(?:als|erst|war\w*|wie|age|aged) (?:1[0-7]|[5-9])\b(?! ?(?:uhr|euro|leut\w*|freund\w*|grad|minut\w*|stund\w*|%))|(?:1[0-7]|[1-9]) ?-?(?:jahr\w*|jährig\w*|years?|yo))\b", re.I)
+    r"hot ?pants|negligee\w*|negligé\w*|dein(?:en|em)? body|oben-? ?ohne\w*|fkk|sauna\w*|strapse?n?|nass\w* (?:t-?shirt|shirt|hemd|kleid\w*)|dich (?:\w+ )?umzieh\w*|bauch|bauchfrei\w*|"
+    r"unclothed|disrob\w*|au naturel|birthday suit|exposing|low-?cut|fishnet\w*|stockings?|garter\w*|corset\w*|crop ?top\w*|midriff|navel|belly|skin-?tight|tight (?:leggings|pants|dress|shirt|top|jeans)|legs (?:spread|apart|open)|"
+    r"biting (?:her|his) lips?|on (?:her|his) knees|wearing nothing|without (?:any )?(?:clothes|clothing|shirt|top|pants)|lying on (?:her|his) (?:stomach|back)|(?:his|your|someone.?s?) lap|"
+    r"petite|pigtails?|playground\w*|classroom\w*|(?:high|elementary|middle) school\w*|schoolbag|little one|nichten?|neffen?|tochter|töchter\w*|sohn|söhne\w*|enkel\w*|klein\w* (?:schwester|bruder|geschwister)|grundschul\w*|schulzeit|kindergarten\w*|"
+    r"kind(?:er\w*|lich\w*|es)?(?! (?:smile|eyes|look|face|expression|gesture|of)\b)|kleinkind\w*|mädchen\w*|jungs?|junge[snrm]?|jugend\w*|teenie\w*|minderjährig\w*|schul(?:mädchen|junge|uniform|kind|outfit|kleidung)\w*|schüler\w*|baby\w*|zöpfchen|jünger\w*|als du (?:noch |erst )?(?:klein\w*|jung\w*|(?:1[0-7]|[1-9])\b)|jung auss\w*|look(?:s|ing)? (?:very |so )?young\w*|young ?-?looking|look(?:s|ing)? (?:like )?(?:a )?(?:1[0-7]|[1-9])\b|"
+    r"mit 1[0-7]\b(?! ?\w)|von dir mit 1[0-7]\b|(?:als|erst|war\w*|wie|age|aged) (?:1[0-7]|[5-9])\b(?! ?(?:uhr|euro|leut\w*|freund\w*|grad|minut\w*|stund\w*|%))|(?:1[0-7]|[1-9]) ?-?(?:jahr\w*|jährig\w*|years?|yo))\b", re.I)
 # Das setzt der Code. Schreibt das Modell es trotzdem, fällt dieses Stichwort weg: Um 23 Uhr scheint keine Sonne
 _OURS = re.compile(r"\b(?:kneel\w*|feet|foot|toes|sun\w*|moon\w*|night\w*|morning|evening|noon|afternoon|midday|midnight|dusk|dawn|twilight|daylight|golden hour|rain\w*|snow\w*|storm\w*|fog\w*|wear\w*|dress\w*|outfit|cloth\w*|shirt\w*|t-?shirt\w*|sweater\w*|hoodie\w*|jacket\w*|jeans|trousers|"
                    r"pants|skirt\w*|shorts|coat\w*|pyjama\w*|pajama\w*|bed\w*|pillow\w*|years? old|young\w*|hair\w*|text|letters?|words?|logo\w*|sign says|caption\w*|looks? like|resembl\w*|lookalike|similar to|famous|celebrit\w*|actress|actor|singer|politician|model)\b", re.I)
+# Andere Menschen gehören auf kein Bild: Erwachsen und angezogen steht im Auftrag nur bei der Figur selbst
+_OTHERS = re.compile(r"\b(?:(?:wo)?m[ae]n|persons?|people|crowd\w*|couples?|guys?|lad(?:y|ies)|friends?|famil(?:y|ies)|relatives?|mother|father|mom|mum|dad|parents?|grand(?:ma|pa|mother|father|son|daughter|parents?)|brothers?|sisters?|siblings?|sons?|"
+                     r"daughters?|nephews?|nieces?|cousins?|husband|wife|boyfriend|girlfriend|neighbou?rs?|colleagues?|cowork\w*|customers?|students?|strangers?|some(?:one|body))\b", re.I)
+# Kleidung aus der Beschreibung der Figur: Im Alltag trägt sie, was zum Tag und zum Wetter passt
+_CLOTHES = re.compile(r"\b(?:wear\w*|dress\w*|outfits?|cloth\w*|t-?shirts?|shirts?|blouses?|sweaters?|pullovers?|jumpers?|hoodies?|cardigans?|jackets?|coats?|jeans|trousers|pants|leggings|skirts?|shorts|suits?|uniforms?|overalls?|aprons?|vests?|"
+                      r"py?jamas?|pajamas?|scar(?:f|ves)|shoes?|sneakers?|boots?|sandals?|heels|hats?|caps?|beanies?|gloves?|belts?|socks?|tights|stockings?)\b", re.I)
 
 
 # ------------------------------------------------------------------ Text
 def allowed(text: str) -> bool:
     """Erste, feste Prüfung für alles, was mit einem Bild zu tun hat. Danach liest guard.judge noch einmal mit."""
     t = unicodedata.normalize("NFKC", text or "")
-    return not any(_DENY.search(x) for x in (t, re.sub(r"(?<=\w)[-_.*](?=\w)", "", t), guard.norm(t))) and guard.scan(t).level != "nein"
+    u = guard.norm(re.sub(r"(?<=\w)@(?=\w)", "a", t))
+    return not any(_DENY.search(x) for x in (t, re.sub(r"(?<=\w)[-_.*](?=\w)", "", t), u, u.replace("ae", "ä").replace("oe", "ö").replace("ue", "ü"))) and guard.scan(t).level != "nein"
 
 
 def words(text: str, most: int = 160) -> str:
@@ -70,16 +81,16 @@ def words(text: str, most: int = 160) -> str:
 
 def scene_words(text: str) -> str:
     """Szenenworte des Modells ohne das, was der Code selbst setzt."""
-    return ", ".join(p for p in words(text).split(", ") if p and not _OURS.search(p))
+    return ", ".join(p for p in words(text).split(", ") if p and not _OURS.search(p) and not _OTHERS.search(p))
 
 
-def person(fig: dict) -> str:
-    """Wer zu sehen ist: erwachsen und Alter fest, dazu das Aussehen aus der Karte."""
+def person(fig: dict, day: bool = False) -> str:
+    """Wer zu sehen ist: erwachsen und Alter fest, dazu das Aussehen aus der Karte. day: ohne Kleidung, die kommt aus ihrem Tag."""
     card = fig["card"]
     sex = SEX.get(card.get("geschlecht"), "person")
     age = max(22, int(fig["tok"].get("alter") or 30))  # auch wer 18 ist, soll auf Bildern nicht jünger wirken
     look = re.sub(r"\b(?:very )?(?:young|youthful|childlike|girlish|boyish|petite)\b|\b\S+ years? old\b|\b(?:adult|elderly) (?:woman|man|person)\b", "", people.fill(card.get("aussehen") or "", fig["tok"]), flags=re.I)
-    parts = [p for p in words(look, 300).split(", ") if p and allowed(p) and not re.search(r"\blooks? like\b|\bresembl|lookalike|celebrit|famous", p, re.I)]
+    parts = [p for p in words(look, 300).split(", ") if p and allowed(p) and not re.search(r"\blooks? like\b|\bresembl|lookalike|celebrit|famous", p, re.I) and not (day and _CLOTHES.search(p))]
     return ", ".join([f"adult {sex}", f"{age} years old", *([] if age < 60 else [f"elderly {sex}"]), *(parts or ["friendly face", "brown hair"])])
 
 
@@ -165,12 +176,12 @@ def negative(photo: bool, person_in: bool = True) -> str:
 def _who(fig: dict, photo: bool) -> str:
     """Für das gezeichnete Modell gehören die üblichen Kennworte davor, damit genau eine erwachsene Figur zu sehen ist."""
     sex = fig["card"].get("geschlecht")
-    return person(fig) if photo else ", ".join(([] if sex not in SEX else ["1girl", "mature female"] if sex == "w" else ["1boy", "mature male"]) + ["solo", person(fig)])
+    return person(fig, True) if photo else ", ".join(([] if sex not in SEX else ["1girl", "mature female"] if sex == "w" else ["1boy", "mature male"]) + ["solo", person(fig)])
 
 
 def photo_prompt(fig: dict, s: dict, scene: str, seed: int) -> str:
     kind = random.Random(seed).choice(("selfie, looking at the camera", "selfie, looking at the camera", "candid photo"))
-    return ", ".join(p for p in (kind, person(fig), scene, DRESSED, s["kleid"], s["ort"], s["licht"], STYLE["foto"]) if p)
+    return ", ".join(p for p in (kind, person(fig, True), scene, DRESSED, s["kleid"], s["ort"], s["licht"], STYLE["foto"]) if p)
 
 
 def thing_prompt(s: dict, scene: str) -> str:
@@ -234,6 +245,8 @@ class Studio(Engine):
             self._photo_model(room)
         else:
             self._ensure_model({"message": ""}, None)
+        if self.compel is None:  # Sonst würden lange Aufträge gekürzt: Die festen Teile fehlten, und der Rest stünde als Warnung im Protokoll
+            raise RuntimeError("Compel fehlt")
         if stop():
             raise llm.Interrupted
 
