@@ -17,7 +17,7 @@ import wave
 from .config import ROOT, load_config
 
 DEFAULTS = {"on": True, "popup": True, "sound": "ping", "volume": 60, "background_only": True, "min_seconds": 20,
-            "images": True, "video": True, "train": True, "download": True, "errors": True}
+            "images": True, "video": True, "train": True, "download": True, "errors": True, "chat": True}
 SOUNDS = ("off", "ping", "glocke", "melodie")
 QUIET = 4.0  # so lange muss Ruhe sein, bevor eine Reihe als fertig gilt
 TITLE = "WAI Studio"
@@ -161,6 +161,13 @@ def _report(items: list, secs: float):
     if m:
         from . import mobile
         mobile.pc_finished(*m)
+
+
+def chat(name: str):
+    """Neue Nachricht im Charakter-Chat: nur, wer schreibt, nie was."""
+    s = settings()
+    if s["on"] and s["chat"] and not (s["background_only"] and in_front()):
+        show(f"{name} hat dir geschrieben", "WAI Studio → Chat", s)
 
 
 def show(title: str, text: str, s: dict):

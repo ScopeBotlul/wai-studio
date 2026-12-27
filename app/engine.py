@@ -452,6 +452,7 @@ def is_chat(job: dict) -> bool:
 class Engine:
     def __init__(self):
         self.pipe = None
+        self.worked = 0.0  # wann zuletzt ein Auftrag fertig wurde, der nicht zum Chat gehört
         self.ckpt_name: str | None = None
         self.device = "cpu"
         self.dtype = None
@@ -597,7 +598,9 @@ class Engine:
         for k in ("ip", "controlnet"):
             if isinstance(pp.get(k), dict):
                 pp[k] = {kk: vv for kk, vv in pp[k].items() if kk not in ("images", "image")}
-        if is_chat(job):  # Ergebnis steht in der Datenbank des Chats
+        if not is_chat(job):
+            self.worked = time.time()  # solange an Bildern gearbeitet wird, melden sich die Figuren im Chat nicht
+        else:  # Ergebnis steht in der Datenbank des Chats
             with self._lock:
                 self.jobs.pop(job["id"], None)
                 if job["id"] in self.order:

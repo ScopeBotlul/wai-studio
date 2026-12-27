@@ -52,6 +52,7 @@ DEFAULTS = {
     "fav_creators": [],  # Lieblings-Ersteller auf Civitai
     "low_vram": False,
     "mac_save": None,  # Mac-Sparmodus: None = automatisch (bis 16 GB Arbeitsspeicher), True/False = an/aus
+    "chat": {},        # Charakter-Chat: {"when": "frei" | "immer"}, wann Figuren sich von selbst melden
     "notify": {},      # Benachrichtigungen – Vorgaben und Prüfung in notify.py
     "mobile": {},      # Handy-Zugang (mobile.py): Passwort-Hash und angemeldete Geräte – nie an die Oberfläche
     "vae_fp16_fix": True,

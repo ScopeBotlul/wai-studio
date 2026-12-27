@@ -2,6 +2,7 @@
  "name": "Mara",
  "alter": 23,
  "geschlecht": "w",
+ "leben": "leben_mara",
  "beruf": "Buchhalterin",
  "berufswort": "buchhalt",
  "wohnort": "Düren",

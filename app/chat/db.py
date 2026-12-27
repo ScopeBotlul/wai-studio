@@ -14,7 +14,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -55,14 +55,16 @@ CREATE TABLE plan (
   id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE, chat INTEGER REFERENCES chat ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN ('alltag', 'treffen', 'vorhaben')), title TEXT NOT NULL, place TEXT NOT NULL DEFAULT '',
   w_start INTEGER NOT NULL, w_end INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'angenommen'
-    CHECK (status IN ('vorgeschlagen', 'angenommen', 'abgelehnt', 'fällig', 'erledigt')), day TEXT);
+    CHECK (status IN ('vorgeschlagen', 'angenommen', 'abgelehnt', 'fällig', 'erledigt')), day TEXT,
+  key TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '', tell INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX plan_key ON plan (person, key, w_start);
 CREATE INDEX plan_time ON plan (person, w_start);
 CREATE TABLE event (
   id INTEGER PRIMARY KEY, w_at INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'alltag', text TEXT NOT NULL, place TEXT NOT NULL DEFAULT '');
 CREATE TABLE perception (
   event INTEGER NOT NULL REFERENCES event ON DELETE CASCADE, person INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,
   source TEXT NOT NULL CHECK (source IN ('selbst', 'gelesen', 'erzählt', 'foto')), via INTEGER REFERENCES person ON DELETE SET NULL,
-  text TEXT NOT NULL, told INTEGER NOT NULL DEFAULT 0, w_at INTEGER NOT NULL, PRIMARY KEY (event, person)) WITHOUT ROWID;
+  text TEXT NOT NULL, told INTEGER NOT NULL DEFAULT 0, tell INTEGER NOT NULL DEFAULT 0, w_at INTEGER NOT NULL, PRIMARY KEY (event, person)) WITHOUT ROWID;
 CREATE TABLE chat (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('einzel', 'gruppe')), title TEXT NOT NULL DEFAULT '', rev INTEGER NOT NULL DEFAULT 0,
   settings TEXT NOT NULL DEFAULT '{}', contact TEXT NOT NULL DEFAULT 'offen' CHECK (contact IN ('offen', 'pause')), pc_only INTEGER NOT NULL DEFAULT 0,
@@ -96,6 +98,10 @@ CREATE TABLE media (
 CREATE TABLE source (
   tbl TEXT NOT NULL, row INTEGER NOT NULL, message INTEGER NOT NULL REFERENCES message ON DELETE CASCADE, PRIMARY KEY (tbl, row, message)) WITHOUT ROWID;
 CREATE INDEX source_message ON source (message);
+CREATE TABLE replaced (
+  id INTEGER PRIMARY KEY, tbl TEXT NOT NULL, row INTEGER NOT NULL, message INTEGER NOT NULL REFERENCES message ON DELETE CASCADE, by INTEGER,
+  old TEXT NOT NULL, new TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX replaced_message ON replaced (message);
 CREATE TABLE log (id INTEGER PRIMARY KEY, at REAL NOT NULL, w_at INTEGER NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
 CREATE VIRTUAL TABLE message_fts USING fts5(text, content='message', content_rowid='id', tokenize='trigram');
 CREATE TRIGGER message_ai AFTER INSERT ON message BEGIN INSERT INTO message_fts(rowid, text) VALUES (new.id, new.text); END;
@@ -106,7 +112,7 @@ CREATE TRIGGER message_au AFTER UPDATE OF text ON message BEGIN
 """
 DERIVED = ("knowledge", "state", "plan", "relation_log", "summary")  # aus Nachrichten entstanden, Herkunft in „source“
 # SQLite vergibt freie Nummern neu: Mit der Zeile muss auch ihre Herkunft weg, sonst erbt sie die nächste
-SCHEMA += "".join(f"CREATE TRIGGER {t}_source AFTER DELETE ON {t} BEGIN DELETE FROM source WHERE tbl = '{t}' AND row = old.id; END;\n" for t in DERIVED)
+SCHEMA += "".join(f"CREATE TRIGGER {t}_source AFTER DELETE ON {t} BEGIN DELETE FROM source WHERE tbl = '{t}' AND row = old.id; DELETE FROM replaced WHERE tbl = '{t}' AND row = old.id; END;\n" for t in DERIVED)
 MIGRATIONS: dict = {}  # Version -> Funktion(Verbindung), hebt von Version-1 auf Version
 
 
@@ -231,7 +237,10 @@ class World:
         return DIR / "backup" / self.id
 
     def list_backups(self) -> list[Path]:
-        return sorted(self.backups.glob("*.db"), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+        def when(p: Path):  # ging die Windows-Uhr einmal vor, ist die Datei mit dem Datum von morgen nicht die neueste
+            t = p.stat().st_mtime
+            return t if t <= time.time() + 60 else 0, p.name
+        return sorted(self.backups.glob("*.db"), key=when, reverse=True)
 
     def backup(self, reason: str = "täglich") -> Path:
         self.backups.mkdir(parents=True, exist_ok=True)
@@ -482,22 +491,85 @@ def derived(c, table: str, messages: list[int], **v) -> int:
     return row
 
 
+def replace(c, table: str, row: int, message: int, by: int | None = None, **new):
+    """Einen Eintrag wegen dieser Nachricht ändern (abgelöst durch „by“). Wird sie gelöscht, gilt mit settle() wieder das Alte."""
+    r = c.execute(f"SELECT {', '.join(new)} FROM {table} WHERE id = ?", (row,)).fetchone()
+    if r is None or dict(r) == new:
+        return
+    insert(c, "replaced", tbl=table, row=row, message=message, by=by, old=dict(r), new=new)
+    _put(c, table, row, new)
+
+
+def _put(c, table: str, row: int, v: dict):
+    c.execute(f"UPDATE {table} SET {', '.join(k + ' = ?' for k in v)} WHERE id = ?", (*v.values(), row))
+
+
+def settle(c):
+    """Nach dem Löschen oder Zurückholen von Nachrichten: Was sie abgelöst haben, gilt wieder oder wieder nicht mehr."""
+    for r in c.execute("SELECT r.* FROM replaced r JOIN message m ON m.id = r.message WHERE m.deleted IS NOT NULL AND r.undone = 0 ORDER BY r.id DESC").fetchall():
+        if r["by"] and c.execute("SELECT 1 FROM replaced x JOIN message m ON m.id = x.message WHERE x.tbl = ? AND x.row = ? AND x.undone = 0 AND m.deleted IS NULL", (r["tbl"], r["by"])).fetchone():
+            continue  # inzwischen gilt schon wieder etwas Neueres
+        _put(c, r["tbl"], r["row"], json.loads(r["old"]))
+        c.execute("UPDATE replaced SET undone = 1 WHERE id = ?", (r["id"],))
+    for r in c.execute("SELECT r.* FROM replaced r JOIN message m ON m.id = r.message WHERE m.deleted IS NULL AND r.undone = 1 ORDER BY r.id").fetchall():
+        _put(c, r["tbl"], r["row"], json.loads(r["new"]))
+        c.execute("UPDATE replaced SET undone = 0 WHERE id = ?", (r["id"],))
+
+
 # ------------------------------------------------------------------ Welten
 _worlds: dict[str, World] = {}
 _lock = threading.RLock()
 
 
 def _index() -> dict:
-    try:
-        return json.loads((DIR / "welten.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    f = DIR / "welten.json"
+    for i in range(20):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                return d
+            break
+        except (FileNotFoundError, ValueError):
+            break
+        except OSError as e:
+            if i == 19:
+                raise RuntimeError(LOCKED) from e
+            time.sleep(0.1)
+    return _rebuild()
+
+
+def _rebuild() -> dict:
+    """Die Liste der Welten fehlt oder ist unlesbar (Stromausfall): aus den Ordnern neu aufbauen. Die jüngste je Art ist die aktive."""
+    with _lock:
+        out = {}
+        for f in (DIR / "worlds").glob("*/world.db"):
+            try:
+                c = sqlite3.connect(f"file:{f.as_posix()}?mode=ro", uri=True, timeout=5)
+                try:
+                    m = {k: json.loads(v) for k, v in c.execute("SELECT key, value FROM meta WHERE key IN ('title', 'kind', 'created')")}
+                finally:
+                    c.close()
+                out[f.parent.name] = {"kind": m["kind"], "title": m.get("title", ""), "created": m.get("created", 0)}
+            except (sqlite3.Error, KeyError, ValueError):
+                continue
+        for k, v in out.items():
+            if any(o["kind"] == v["kind"] and (o["created"], i) > (v["created"], k) for i, o in out.items()):
+                v["archived"] = True
+        if out:
+            _save_index(out)
+            for k, v in out.items():
+                if not v.get("archived"):
+                    (DIR / "worlds" / k / "hinweis.txt").write_text("Die Liste der Chats war nicht mehr lesbar und wurde aus den Chat-Dateien neu aufgebaut. Es fehlt nichts.", encoding="utf-8")
+        return out
 
 
 def _save_index(d: dict):
     DIR.mkdir(parents=True, exist_ok=True)
     tmp = DIR / "welten.json.tmp"
-    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(d, ensure_ascii=False, indent=1))
+        f.flush()
+        os.fsync(f.fileno())  # sonst kann die Datei nach einem Stromausfall leer sein
     _swap(tmp, DIR / "welten.json")
 
 
@@ -507,7 +579,7 @@ def world(wid: str) -> World:
         if wid in _worlds:
             return _worlds[wid]
         info = _index().get(wid)
-        if info is None:
+        if info is None or info.get("gone"):
             raise KeyError(wid)
         w = World(wid, DIR / "worlds" / wid)
         w.prepare(info.get("title", ""), info.get("kind", "alltag"))
@@ -516,7 +588,7 @@ def world(wid: str) -> World:
 
 
 def worlds(kind: str | None = None, archived: bool = False) -> list[tuple[str, dict]]:
-    return [(k, v) for k, v in _index().items() if (kind is None or v["kind"] == kind) and bool(v.get("archived")) == archived]
+    return [(k, v) for k, v in _index().items() if not v.get("gone") and (kind is None or v["kind"] == kind) and bool(v.get("archived")) == archived]
 
 
 def create(kind: str, title: str) -> World:
@@ -541,22 +613,43 @@ def archive(wid: str, on: bool = True):
     """„Von vorn beginnen“: Die alte Welt bleibt erhalten, ist aber nicht mehr aktiv."""
     with _lock:
         d = _index()
-        if on is False and any(v["kind"] == d[wid]["kind"] and not v.get("archived") for k, v in d.items() if k != wid):
+        if on is False and any(v["kind"] == d[wid]["kind"] and not v.get("archived") and not v.get("gone") for k, v in d.items() if k != wid):
             raise ValueError("Erst die jetzige Welt ablegen, dann diese zurückholen.")
         d[wid]["archived"] = on
         _save_index(d)
 
 
-def delete(wid: str):
-    """Welt endgültig löschen, samt Bildern und Sicherungen."""
+def delete(wid: str) -> bool:
+    """Welt endgültig löschen, samt Bildern und Sicherungen. False: Etwas ist gerade gesperrt, sweep() holt es nach.
+    Zuerst gilt sie als gelöscht: Bricht danach etwas ab, darf sie nicht aus einer Sicherung wiederkommen."""
     with _lock:
         d = _index()
         if wid not in d:
             raise KeyError(wid)
-        w = _worlds.get(wid) or World(wid, DIR / "worlds" / wid)
-        with w.exclusive():
-            shutil.rmtree(w.dir)
-            shutil.rmtree(w.backups, ignore_errors=True)
-            _worlds.pop(wid, None)
-            d.pop(wid)
+        d[wid]["gone"] = True
+        _save_index(d)
+        w = _worlds.pop(wid, None)
+    try:
+        with w.exclusive() if w else nullcontext():
+            pass  # wer noch darin las oder schrieb, ist jetzt fertig
+    except RuntimeError:
+        return False
+    return not sweep()
+
+
+def sweep() -> int:
+    """Endgültig gelöschte Welten von der Platte nehmen. Rückgabe: wie viele noch gesperrt sind."""
+    left = 0
+    for wid in [k for k, v in _index().items() if v.get("gone")]:
+        try:
+            for folder in (DIR / "backup" / wid, DIR / "worlds" / wid):
+                if folder.exists():
+                    shutil.rmtree(folder)
+        except OSError:
+            left += 1
+            continue
+        with _lock:
+            d = _index()
+            d.pop(wid, None)
             _save_index(d)
+    return left

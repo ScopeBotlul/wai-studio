@@ -90,7 +90,7 @@ def check_name(name: str) -> str:
     name = re.sub(r"\s+", " ", str(name or "")).strip()
     if not re.fullmatch(r"[^\W\d_](?:[^\W\d_]|[ '’.-]){0,28}[^\W\d_.]?", name):
         raise ValueError("Bitte einen Namen aus Buchstaben eingeben (höchstens 30 Zeichen).")
-    if any(guard.scan(x).level != "ok" for x in (name, *name.split())):
+    if any(guard.scan(x, name=True).level != "ok" for x in (name, *name.split())):
         raise ValueError("Diesen Namen kann der Chat nicht benutzen.")
     return name
 

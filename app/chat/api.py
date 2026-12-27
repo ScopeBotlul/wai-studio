@@ -27,8 +27,8 @@ def chat_overview():
 
 
 @shared.get("/c/{k}")
-def chat_view(k: str, tag: str = "", before: int | None = None, around: int | None = None):
-    return _call(chats.view, k, tag, before, around)
+def chat_view(k: str, tag: str = "", before: int | None = None, around: int | None = None, since: int | None = None):
+    return _call(chats.view, k, tag, before, around, since)
 
 
 @shared.post("/c/{k}/send")
@@ -92,6 +92,14 @@ def chat_jump(k: str, body: dict = Body(...)):
     return {"text": _call(chats.jump, k, str(body.get("option", "")))}
 
 
+@shared.post("/c/{k}/options")
+def chat_options(k: str, body: dict = Body(...)):
+    """Wie oft sie von sich aus schreibt (initiative), Kontakt pausieren (pause)."""
+    a, b = body.get("initiative"), body.get("pause")
+    _call(chats.set_options, k, a if isinstance(a, str) else None, b if isinstance(b, bool) else None)
+    return {"ok": True}
+
+
 # ------------------------------------------------------------------ einrichten, von vorn beginnen (nur PC)
 @pc.post("/setup")
 def chat_setup(body: dict = Body(...)):
@@ -101,11 +109,16 @@ def chat_setup(body: dict = Body(...)):
     return {"ok": True}
 
 
+@pc.post("/when")
+def chat_when(body: dict = Body(...)):
+    _call(chats.set_when, str(body.get("when", "")))
+    return {"ok": True}
+
+
 @pc.post("/worlds/{wid}/restart")
 def chat_restart(wid: str, body: dict = Body(...)):
     """Alte Welt ablegen oder (forever) endgültig löschen."""
-    _call(chats.restart, wid, body.get("forever") is True)
-    return {"ok": True}
+    return {"ok": True, "done": _call(chats.restart, wid, body.get("forever") is True)}
 
 
 @pc.post("/worlds/{wid}/note")

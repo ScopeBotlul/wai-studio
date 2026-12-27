@@ -4117,6 +4117,8 @@ const STATUS = {
 // ============================================================ Start
 (async function boot() {
   OPTIONS = await api('/api/options');
+  // Antwortet der Server schneller, als die übrigen Skripte geladen sind, gäbe es deren Teile noch nicht
+  if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
   await SET.init();
   initGenPanel('t2i', $('#t2i-controls'));
   initOutput('t2i', $('#t2i-output'), () => ({ ...collectParams('t2i'), mode: 'txt2img' }));

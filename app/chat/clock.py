@@ -162,6 +162,8 @@ def gap(before: float | None, after: float) -> str | None:
     """Zeitmarke zwischen zwei Nachrichten für das Sprachmodell: kurze Pausen bekommen keine."""
     if before is None:
         return f"({long_label(after)})"
+    if after < before:  # die Uhr ging einmal vor
+        return f"({long_label(after)})" if before - after > 3600 else None
     a, b = local(before), local(after)
     days = (b.date() - a.date()).days
     if days == 0 or (days == 1 and b.hour < 4 and after - before < 4 * 3600):

@@ -124,10 +124,11 @@ const CHAT = {
     $$('.ch-item', el).forEach(b => b.onclick = () => { if (b.dataset.k !== this.key) this.select(b.dataset.k); $('#ch-in').focus(); });
   },
   select(k) {
+    const other = this.key !== k;
     if (this.key !== k) { this.view = null; this.msgs = []; this.reply = null; this.seenId = null; $('#ch-log').innerHTML = ''; $('#ch-log')._html = ''; this.find(false); }
     if (this.key !== k) this.pending = this.unsent(k).map(p => ({ ...p, key: k, error: p.error || 'Noch nicht gesendet.' }));
     this.key = k; localStorage.setItem('wai-chat', k);
-    const inp = $('#ch-in'); inp.value = this.draft(); this.grow(); this.setReply(this.reply);
+    const inp = $('#ch-in'); if (other || !inp.value) inp.value = this.draft(); else this.draft(inp.value); this.grow(); this.setReply(this.reply);
     this.goEnd = true;  // ausgeblendet hat der Verlauf seine Stelle verloren
     this.drawList(); this.poll(true);
     if (!modalOpen()) inp.focus();
@@ -154,7 +155,8 @@ const CHAT = {
     clearTimeout(this.timer);
     if (!this.key || !this.shown() || !$('#ch-main')) return;
     const gen = ++this.gen, k = this.key;
-    let v; try { v = await api(`/api/chat/c/${k}?tag=${encodeURIComponent(!this.fresh && this.view?.tag || '')}`); this.lost = false; } catch (e) {
+    const end0 = !!$('#ch-log').offsetParent && this.atEnd(), since = !this.fresh && this.msgs.length && !(end0 && this.msgs.length > 200) ? this.msgs[0].id : '';
+    let v; try { v = await api(`/api/chat/c/${k}?tag=${encodeURIComponent(!this.fresh && this.view?.tag || '')}${since ? '&since=' + since : ''}`); this.lost = false; } catch (e) {
       if (gen !== this.gen) return;
       if (e.status === 404) { this.key = null; localStorage.removeItem('wai-chat'); return this.open(); }
       this.lost = true; this.bar(); this.timer = setTimeout(() => this.poll(), 3000); return;
@@ -165,17 +167,17 @@ const CHAT = {
     else {
       this.view = { ...v, messages: undefined };
       const end = first || this.goEnd || this.atEnd(), had = this.msgs.length ? this.msgs[this.msgs.length - 1].id : 0;
-      const from = v.messages.length ? v.messages[0].id : -Infinity;  // schon geladene ältere Seiten behalten
-      const keep = first ? [] : this.msgs.filter(m => m.id < from);
-      this.msgs = [...keep, ...v.messages]; if (keep.length) this.view.more = this.more; this.more = this.view.more;
-      this.pending = this.pending.filter(p => !(p.id && this.msgs.some(m => m.id === p.id)));
+      this.msgs = v.messages; this.more = v.more;
+      const there = new Set(v.messages.map(m => m.uuid));  // angekommen, auch wenn die Bestätigung verloren ging
+      for (const p of this.pending.filter(p => there.has(p.uuid))) this.drop(p.uuid);
+      if (this.reply && this.reply.id >= (this.msgs[0]?.id ?? 0) && !this.msgs.some(m => m.id === this.reply.id)) this.setReply(null);  // gelöscht
       this.draw(end);
       const last = this.msgs[this.msgs.length - 1];
       if (!end && last && last.id > had && !last.me) this.down('↓ Neue Nachrichten');
       this.list().then(() => { if (this.data) this.drawList(); });
     }
     const day = x => new Date(x.clock.now * 1000).toDateString();  // um Mitternacht wird aus „Heute“ „Gestern“
-    if (v.same && (old.typing !== v.typing || JSON.stringify(old.status) !== JSON.stringify(v.status) || day(old) !== day(v))) this.draw(this.atEnd());
+    if (v.same && (old.typing !== v.typing || JSON.stringify(old.status) !== JSON.stringify(v.status) || day(old) !== day(v))) { this.draw(this.atEnd()); this.list().then(() => { if (this.data) this.drawList(); }); }
     if (this.goEnd) { this.goEnd = false; this.toEnd(); }
     this.head(); this.bar(); this.seen();
     const fast = v.typing || v.status || Date.now() < this.busyUntil;
@@ -184,10 +186,10 @@ const CHAT = {
   async older() {
     if (!this.msgs.length) return;
     this.loading = true;
-    const k = this.key, log = $('#ch-log'), h = log.scrollHeight - log.scrollTop;
+    const k = this.key, log = $('#ch-log'), h = log.scrollHeight - log.scrollTop, first = this.msgs[0].id;
     try {
-      const v = await api(`/api/chat/c/${k}?before=${this.msgs[0].id}`);
-      if (k === this.key) { this.msgs = [...v.messages, ...this.msgs]; this.view.more = this.more = v.more; this.draw(); log.scrollTop = log.scrollHeight - h; }
+      const v = await api(`/api/chat/c/${k}?before=${first}`);
+      if (k === this.key && this.msgs[0]?.id === first) { this.msgs = [...v.messages, ...this.msgs]; this.view.more = this.more = v.more; this.draw(); log.scrollTop = log.scrollHeight - h; }
     } catch (e) { toast(e.message, 'err'); } finally { this.loading = false; }
   },
   atEnd() { const l = $('#ch-log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 80; },
@@ -224,10 +226,10 @@ const CHAT = {
       + (p.error ? `<div class="ch-mid err">${esc(p.error)} <button class="btn tiny" data-a="${p.refused ? 'edit' : 'again'}" data-uuid="${p.uuid}">${p.refused ? 'Bearbeiten' : 'Nochmal senden'}</button> <button class="btn tiny" data-a="drop" data-uuid="${p.uuid}">Verwerfen</button></div>` : '');
     if (v.typing) h += '<div class="ch-row"><div class="ch-b ch-dots"><i></i><i></i><i></i></div></div>';
     if (v.status) h += `<div class="ch-mid ${v.status.state === 'fehler' ? 'err' : ''}">${esc(v.status.text)} ${v.status.again && v.status.state === 'fehler' ? '<button class="btn tiny" data-a="retry">Nochmal versuchen</button>' : ''} <button class="btn tiny" data-a="skip">${v.status.state === 'fehler' ? 'Ausblenden' : 'Nicht mehr warten'}</button></div>`;
-    if (!this.msgs.length && !this.pending.length && !v.typing && !v.status) h += `<div class="ch-mid"><button class="btn small" data-a="first">${esc(v.person.name)} zuerst schreiben lassen</button></div>`;
+    if (!this.msgs.some(m => !['zeit', 'gelesen'].includes(m.kind)) && !this.pending.length && !v.typing && !v.status) h += `<div class="ch-mid"><button class="btn small" data-a="first">${esc(v.person.name)} zuerst schreiben lassen</button></div>`;
     // Nur bei Änderungen neu zeichnen: Jedes Verschieben schließt offene Menüs und hebt Markierungen auf
     if (log._html !== h) { const top = log.scrollTop; log._html = h; log.innerHTML = h; if (!end) log.scrollTop = top; }
-    if (end && !this.atEnd()) log.scrollTop = log.scrollHeight;
+    if (end) log.scrollTop = log.scrollHeight;
   },
   head() {
     const v = this.view, el = $('#ch-head'); if (!v) return;
@@ -243,10 +245,12 @@ const CHAT = {
   bar() {
     const el = $('#ch-bar'), n = this.view?.undo;
     const h = this.lost ? '<span class="err">Keine Verbindung zu WAI Studio. Ich versuche es weiter …</span>'
-      : n ? `<span>${n === 1 ? 'Nachricht' : n + ' Nachrichten'} gelöscht. Nach zehn Minuten ist das endgültig.</span><button class="btn tiny" data-b="undo">Rückgängig</button>` : '';
+      : n ? `<span>${n === 1 ? 'Nachricht' : n + ' Nachrichten'} gelöscht. Nach zehn Minuten ist das endgültig.</span><button class="btn tiny" data-b="undo">Rückgängig</button>`
+      : this.view?.paused ? `<span>Kontakt pausiert. ${esc(this.view.person.name)} schreibt dir erst wieder, wenn du schreibst.</span><button class="btn tiny" data-b="resume">Rückgängig</button>` : '';
     if (el.dataset.h !== h) {
       el.dataset.h = h; el.innerHTML = h; el.classList.toggle('hidden', !h);
       const u = $('[data-b=undo]', el); if (u) u.onclick = () => this.act('undo');
+      const r = $('[data-b=resume]', el); if (r) r.onclick = () => this.act('options', { pause: false });
     }
   },
 
@@ -264,7 +268,7 @@ const CHAT = {
     this.draw(true);
     this.deliver(p);
   },
-  resend(uuid) { const p = this.pending.find(x => x.uuid === uuid); if (p) { p.error = null; this.draw(true); this.deliver(p); } },
+  resend(uuid) { if (this.view) this.view.tag = ''; const p = this.pending.find(x => x.uuid === uuid); if (p) { p.error = null; this.draw(true); this.deliver(p); } },
   /* Nacheinander: Die Reihenfolge muss stimmen, auch wenn man schnell schreibt. Dieselbe Kennung zählt auf dem Server nur einmal. */
   deliver(p) {
     this.queue = (this.queue || Promise.resolve()).then(async () => {
@@ -277,8 +281,6 @@ const CHAT = {
   },
   async act(what, body = {}) {
     try { await post(`/api/chat/c/${this.key}/${what}`, body); this.busyUntil = Date.now() + 8000; } catch (e) { toast(e.message, 'err'); what = ''; }
-    if (what === 'remove') this.msgs = this.msgs.filter(m => !body.ids.includes(m.id));  // ältere Seiten holt poll() nicht neu
-    if (what === 'undo') return this.reload();
     if (this.view) this.view.tag = ''; this.poll(true);
   },
   async remove(m) {
@@ -310,9 +312,24 @@ const CHAT = {
     const o = this.view.options || [];
     this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); $('#ch-in').focus(); } })) : [{ label: 'Weiter als einen Tag geht es nicht voraus', off: true }]);
   },
+  /* Wie oft und wann sie von sich aus schreibt */
+  options() {
+    const v = this.view, name = esc(v.person.name), opt = (l, on) => l.map(([k, t]) => `<option value="${k}"${k === on ? ' selected' : ''}>${t}</option>`).join('');
+    const el = modal(`<h2>${name}</h2>
+      <div class="srow"><span><b>Schreibt von sich aus</b><span class="hint">Am Anfang seltener, wenn ihr euch gut kennt, öfter. Antwortest du nicht, lässt sie dich in Ruhe.</span></span>
+        <select id="ch-o-often">${opt([['aus', 'Nie'], ['selten', 'Selten, etwa zweimal die Woche'], ['normal', 'Normal, etwa einmal am Tag'], ['oft', 'Oft, mehrmals am Tag']], v.initiative)}</select></div>
+      <div class="srow"><span><b>Wann</b><span class="hint">Zum Schreiben braucht sie die Grafikkarte. Beim Spielen kommt nur, was vorher schon geschrieben war oder noch Platz findet. Gilt für alle Figuren.</span></span>
+        <select id="ch-o-when">${opt([['frei', 'Nur, wenn der PC frei ist'], ['immer', 'Immer, auch beim Spielen']], v.when)}</select></div>
+      <label class="srow"><span><b>Kontakt pausieren</b><span class="hint">${name} schreibt erst wieder, wenn du schreibst. Das passiert auch, wenn du „lass mich in Ruhe“ schreibst.</span></span>
+        <input type="checkbox" class="tgl" id="ch-o-pause"${v.paused ? ' checked' : ''}></label>
+      <p class="hint">WAI Studio muss dafür laufen, zum Beispiel neben der Uhr. Meldungen stellst du unter Einstellungen → Benachrichtigungen ein.</p>`);
+    $('#ch-o-often', el).onchange = e => this.act('options', { initiative: e.target.value });
+    $('#ch-o-pause', el).onchange = e => this.act('options', { pause: e.target.checked });
+    $('#ch-o-when', el).onchange = async e => { try { await post('/api/chat/when', { when: e.target.value }); this.view.tag = ''; this.poll(true); } catch (x) { toast(x.message, 'err'); } };
+  },
   menu(ev) {
     const w = this.data.worlds[0]?.id;
-    this.pop(ev, [{ label: '↺ Von vorn beginnen …', act: async () => {
+    this.pop(ev, [{ label: '⚙ Wann sie schreibt …', act: () => this.options() }, { label: '↺ Von vorn beginnen …', act: async () => {
       if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
       this.leave(w, false);
     } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {
@@ -321,7 +338,7 @@ const CHAT = {
     } }]);
   },
   async leave(w, forever) {
-    try { await post(`/api/chat/worlds/${w}/restart`, { forever }); } catch (e) { return toast(e.message, 'err'); }
+    try { if (!(await post(`/api/chat/worlds/${w}/restart`, { forever })).done) toast('Ein anderes Programm hält noch Dateien des Chats fest. Sie werden gelöscht, sobald es geht.'); } catch (e) { return toast(e.message, 'err'); }
     for (const c of this.data.chats.filter(c => c.world === w)) for (const x of ['draft', 'unsent']) localStorage.removeItem(`wai-chat-${x}-${c.key}`);
     this.key = null; this.view = null; this.msgs = []; $('#chat-root').innerHTML = ''; this.open();
   },

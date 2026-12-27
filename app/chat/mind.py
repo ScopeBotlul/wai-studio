@@ -9,7 +9,7 @@ import json
 import re
 from functools import lru_cache
 
-from . import check, clock, db, people
+from . import check, clock, db, people, world
 
 HISTORY = 7000       # so viele Tokens (geschätzt) darf der Verlauf haben
 SILENT = 15          # höchstens einmal in so vielen Zügen liest sie nur
@@ -163,13 +163,16 @@ def _dated(f: dict) -> str:
     return f["text"] + (f" (gesagt am {clock.date_label(f['w_at'])})" if f["slot"] == "vorhaben" else "")
 
 
-def _facts_block(c, fig: dict, me: dict, stage: str, chat: int, first_id: int) -> tuple[str, list[dict], set[int]]:
+NEW = 6  # so viele Antworten lang steht der erste Abend in der Lage, danach reitet sie sonst auf ihm herum
+
+
+def _facts_block(c, fig: dict, me: dict, stage: str, chat: int, first_id: int, new: bool) -> tuple[str, list[dict], set[int]]:
     """Fester Teil über den Nutzer: das Wichtigste, das sie weiß, und was früher war."""
     fs = facts_about(c, fig["id"], me["id"])
     core = [f for f in fs if f["slot"] in CORE]
     pick = sorted((core[-8:] + [f for f in fs if f not in core][-8:]), key=lambda f: f["id"])
     out, a, met = [], fig["card"].get("anfang"), _met(c, fig["id"])
-    if a and met and stage != "fremd":  # Am Anfang steht es in der Lage. Später bleibt nur, woher ihr euch kennt
+    if a and met and not new:  # Am Anfang steht es in der Lage. Später bleibt nur, woher ihr euch kennt
         out.append("SO HABT IHR EUCH KENNENGELERNT\n" + people.fill(a["text"], me["tok"] | {"Wann": "Am " + clock.date_label(met)}))
     if pick:
         out.append("WAS DU ÜBER {me} WEISST\n" + "\n".join("- " + _dated(f) for f in pick))
@@ -223,23 +226,24 @@ def search_old(c, chat: int, me: dict, fig: dict, query: str, first_id: int, n: 
 
 
 # ------------------------------------------------------------------ Lage
-def _situation(c, fig: dict, me: dict, rel: dict, facts: list, stage: str, n: float) -> tuple[str, str]:
-    """(Lage für den Schluss, davon der Teil, auf dem sie nicht herumreiten soll)"""
+def _situation(c, fig: dict, me: dict, rel: dict, facts: list, new: bool, own: bool, n: float) -> tuple[str, str, str]:
+    """(Lage für den Schluss, Text, auf dessen Themen sie nicht herumreiten soll, was sie gerade tut)"""
     tok = me["tok"] | fig["tok"]
     s, calm = [], []
-    if stage == "fremd":
-        a = fig["card"].get("anfang")
-        if a and (met := _met(c, fig["id"])):
-            when = clock.ago(met, n)
-            calm.append(people.fill(a["text"] + ("" if facts else " " + a["leer"]), tok | {"Wann": when[0].upper() + when[1:]}))
-    calm.append(people.doing(fig["card"], f"{fig['id']}", n))
-    s += calm
+    a = fig["card"].get("anfang")
+    if a and rel["stage"] == "fremd" and (met := _met(c, fig["id"])):
+        when = clock.ago(met, n)
+        calm.append(people.fill(a["text"], tok | {"Wann": when[0].upper() + when[1:]}))
+        if new:
+            s.append(calm[0] + ("" if facts else " " + people.fill(a["leer"], tok)))
+    calm.append(world.doing(c, fig, me, n))
+    s.append(calm[-1] if own or calm[-1].startswith("Genau jetzt") else people.fill("Nebenbei, und nur wichtig, wenn {me} danach fragt: ", tok) + calm[-1])
     if rel.get("conflict"):
         s.append(f"Zwischen euch ist noch Streit offen: {rel['conflict'].rstrip('.')}.")
     f = c.execute(f"SELECT text, cause, strength FROM state WHERE person = ? AND kind = 'gefühl' AND w_until > ? AND {db.live('state')} ORDER BY strength DESC, w_at DESC LIMIT 1", (fig["id"], n)).fetchone()
     if f and f["strength"] >= 2:
         s.append(f"Du bist {'sehr ' if f['strength'] == 3 else ''}{f['text']}" + (f": {f['cause'].rstrip('.')}." if f["cause"] else "."))
-    return " ".join(s), " ".join(calm)
+    return " ".join(s), " ".join(calm), "" if calm[-1].startswith("Genau jetzt") else calm[-1]
 
 
 def threads(c, fig: dict, me: dict, query: str, away: float, n: float) -> dict | None:
@@ -267,17 +271,19 @@ def meeting(c, chat: int, who: int, query: str, n: float) -> str | None:
     return f"Ihr seid verabredet: {r['title']} Das ist {clock.label(r['w_start'])}." if r["status"] == "angenommen" else f"Noch nicht fest ausgemacht: {r['title']}"
 
 
-def look(c, chat: int, who: int) -> dict:
-    """Alles, was die Figur für diesen Zug braucht, aus einem Stand der Datenbank."""
+def look(c, chat: int, who: int, own: dict | None = None, at: float | None = None) -> dict:
+    """Alles, was die Figur für diesen Zug braucht, aus einem Stand der Datenbank.
+    own: Anlass, aus dem sie von sich aus schreibt (world.reason), at: für diesen Zeitpunkt statt für jetzt."""
     ch, me = c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone(), people.me(c)
-    fig, n = people.figure(c, who), clock.now(c)
+    fig, n = people.figure(c, who), at or clock.now(c)
     rel = people.relation(c, who, me["id"])
     fig["tok"] = fig["tok"] | {"seit": clock.since(rel["w_since"] or n, n)}
     cut = c.execute("SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND stale = 0", (chat,)).fetchone()[0]
     ms = [m for m in _fit(rows(c, chat, cut)) if m["kind"] in ("text", "gelesen")]
     turns, used = to_turns(ms, me, who, n)
     first = used[0] if used else cut + 1
-    facts_text, facts, ids = _facts_block(c, fig, me, rel["stage"], chat, first)
+    start = rel["stage"] == "fremd" and c.execute("SELECT COUNT(DISTINCT turn) FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL", (chat, who)).fetchone()[0] < NEW
+    facts_text, facts, ids = _facts_block(c, fig, me, rel["stage"], chat, first, start)
     new = []  # Nachrichten des Nutzers seit ihrer letzten Antwort
     for w, t in reversed(turns):
         if w == "sie":
@@ -290,19 +296,26 @@ def look(c, chat: int, who: int) -> dict:
     after = [m for m in ms if m["sender"] == me["id"] and (not mine or m["id"] > mine[-1]["id"])]
     away = (after[0]["w_at"] if after else n) - seen[-1]["w_at"] if seen else 0
     query = "\n".join(new)
-    state, calm = _situation(c, fig, me, rel, facts, rel["stage"], n)
-    extra = [people.fill(t, me["tok"]) for t in recall(c, fig, me, rel["stage"], query, facts, ids, chat, first, n)]
-    if mt := meeting(c, chat, who, query, n):
+    about = re.sub(rf"\b(?:{re.escape(me['name'])}|{re.escape(fig['name'])})s?\b", " ", query, flags=re.I)  # „gute nacht mara“ erinnert sie nicht an alles, worin ihr Name vorkommt
+    state, calm, doing = _situation(c, fig, me, rel, facts, start, bool(own), n)
+    extra = [people.fill(t, me["tok"]) for t in recall(c, fig, me, rel["stage"], about, facts, ids, chat, first, n)]
+    life, lived = world.lines(c, fig, about, n)
+    extra += life
+    if mt := meeting(c, chat, who, about, n):
         extra.append(mt)
-    if th := threads(c, fig, me, query, away, n):
+    if own and own.get("event"):
+        lived = [own["event"]]
+    if th := None if own else threads(c, fig, me, about, away, n):
         extra.append(f"Noch offen zwischen euch (Stand {clock.ago(th['w_at'], n)}): {th['text']}")
     knows = {f["slot"]: f["text"] for f in facts if f["slot"] in ("beruf", "alter", "wohnort")}
     said = "\n".join(t for w, t in turns if w == "ich")
     hers = [t for w, t in turns if w == "sie"]
     return {"chat": chat, "who": who, "rev": ch["rev"], "me": me, "fig": fig, "stage": rel["stage"], "rel": rel, "turns": turns, "new": new, "last_id": last_id,
-            "system": system(fig, rel["stage"], me, facts_text), "state": state, "calm": calm, "extra": extra, "knows": knows, "said": said, "now": n, "thread": th and th["id"],
-            "told": "\n".join([facts_text, *extra, *(t for w, t in turns[:len(turns) - len(new)] if w == "ich")]),
-            "may_be_silent": bool(new) and "?" not in query and len(hers) >= 3 and [] not in hers[-SILENT:],
+            "system": system(fig, rel["stage"], me, facts_text), "state": state, "calm": calm, "doing": doing, "extra": extra, "knows": knows, "said": said, "now": n, "thread": own.get("thread") if own else th and th["id"], "lived": lived,
+            "own": people.fill(own["text"], me["tok"] | fig["tok"]) if own else None,
+            "told": "\n".join([facts_text, *(f["text"] for f in facts), *(t for w, t in turns[:len(turns) - len(new)] if w == "ich")]),
+            "may_be_silent": bool(own) and own["key"] == "nachtrag" or bool(new) and "?" not in query and len(hers) >= 3 and [] not in hers[-SILENT:],
+            "fresh": [m["id"] for m in after if m["kind"] == "text" and "schutz" not in m["extra"]],
             "check_ids": [m["id"] for m in ms if m["sender"] == me["id"] and m["extra"].get("schutz") == "prüfen"],
             "last_mine": mine[-1]["id"] if mine else 0}
 
@@ -317,6 +330,8 @@ def tail(x: dict, hint: str) -> str:
             t += " " + x["knows"][slot].rstrip(".") + "."
         elif slot in check.unknown(query, x["knows"], x["said"]):
             t += " " + people.fill(check.unknown_text(slot), me["tok"])
+    if x["own"]:
+        t += f" Du schreibst {me['name']} jetzt von dir aus. Anlass: {x['own']} Fang direkt damit an, ohne Begrüßungsfloskel, und erklär nicht, warum du schreibst."
     if (w := check.never_told(query, x["told"])):
         t += f" Von „{w}“ hat {me['name']} dir nie etwas erzählt, das kannst du nicht wissen."
     return t + hint + "]"

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import re
 from datetime import date, timedelta
-from difflib import SequenceMatcher
 
 from . import check, clock, db, guard, jobs, mind, people, turn
 from .turn import MODEL
@@ -23,9 +22,12 @@ FORM = {"beruf": "Arbeit, Ausbildung oder Studium", "alter": "Alter in Jahren", 
         "abneigung": "was {x} nicht mag, nicht kann oder fürchtet", "gesundheit": "Krankheiten, Allergien, Verletzungen", "besitz": "Fahrzeug, Instrument, etwas Besonderes, das {x} gehört",
         "vorhaben": "Pläne mit Wochentag oder Datum, aber nichts mit {y}", "erlebnis": "ein großes Ereignis, an das man sich nach Monaten noch erinnert"}
 _NOW = re.compile(r"\b(?:gerade|jetzt|heute|momentan|im moment|wieder zu ?hause|gerne? nach hause)\b", re.I)  # Augenblicke sind keine Tatsachen
+_SINCE = re.compile(r"\s*\b(?:gerade|jetzt|heute|momentan|im moment|mittlerweile|inzwischen|neuerdings)\b", re.I)  # „wohnt jetzt in Bonn“ bleibt aber wahr: nur das Wort muss weg
+LASTING = ("beruf", "alter", "wohnort", "haustier", "besitz")
 _LEARN = re.compile(r"\b(?:lern|studier|übt\b|mach\w* \w+ (?:ausbildung|führerschein|kurs))", re.I)  # „lernt gerade Gitarre“ gilt länger
 _BORN = re.compile(r"\b([0-3]?\d)\. ?(?:(" + "|".join(m[:3].lower() for m in clock.MONTHS) + r")[a-zä]*|(1[0-2]|0?[1-9])\.)", re.I)
-_OTHERS = re.compile(r"\b(?:mutter|mama|mutti|vater|papa|schwester|bruder|oma|opa|freund\w*|kolleg\w*|kater|katze|hund|sohn|tochter|sie|er|ihr\w*|sein\w*|du|dein\w*)\b|\?", re.I)
+_OTHERS = re.compile(r"\bmein\w* (?!geburtstag)|\b(?:mutter|mama|mutti|vater|papa|schwester|bruder|oma|opa|freund\w*|kolleg\w*|kater|katze|hund|sohn|tochter|sie|er|ihr\w*|sein\w*|du|dein\w*|wir)\b|\?", re.I)
+_SELF = re.compile(r"\bmein(?:en|em)? geburtstag\b|\b(?:ich|hab|habe)\b[^.!?]{0,40}\bgeburtstag\b|\bgeburtstag\b[^.!?]{0,20}\b(?:hab|habe) ich\b|\bgeboren\b", re.I)
 _GONE = re.compile(r"\b(?:kein\w*|nicht|nie)\b.*\bmehr\b|\b(?:verkauft|gestorben|gekündigt|getrennt|aufgehört)\b", re.I)
 SINGLE = ("alter", "geburtstag", "wohnort")  # davon gibt es immer nur eine Angabe, die neue löst die alte ab
 # Stufe → (Tage seit dem Kennenlernen, aktive Tage, Nachrichten, Vertrauen), alles muss erreicht sein
@@ -152,7 +154,7 @@ def _candidates(x: dict, d: dict) -> list[dict]:
                 continue  # ihren Beruf und ihr Alter kennt die Figur aus ihrer Karte
             for f in items:
                 m = _proof(f["zitat"], x["new"], about)
-                if m and person in f["satz"] and not other.search(f["satz"]) and (area in ("vorhaben", "erlebnis", "familie", "gesundheit") or not _NOW.search(f["satz"]) or _LEARN.search(f["satz"])) and not (about == fig["id"] and _borrowed(x, f["satz"], m)):
+                if m and person in f["satz"] and not other.search(f["satz"]) and (area in ("vorhaben", "erlebnis", "familie", "gesundheit") or area in LASTING and "hause" not in f["satz"].lower() or not _NOW.search(f["satz"]) or _LEARN.search(f["satz"])) and not (about == fig["id"] and _borrowed(x, f["satz"], m)):
                     out.append({"kind": "fakt" if about == me["id"] else "eigen", "slot": area, "about": about, "text": f["satz"], "quote": f["zitat"], "m": m})
     if not any(c["slot"] == "geburtstag" and c["about"] == me["id"] for c in out):
         out += _birthday(x)
@@ -162,7 +164,7 @@ def _candidates(x: dict, d: dict) -> list[dict]:
             out.append({"kind": "faden", "slot": "", "about": me["id"], "text": f["satz"], "quote": f["zitat"], "m": m})
     out = [c for i, c in enumerate(out) if not any(_same(c["text"], o["text"]) for o in out[:i])]
     says = lambda c: {t for t in check.topics(c["text"]) if t not in ("besitzt", "gehört")}  # noqa: E731 – „Tom hat eine Allergie“ neben „… gegen Haselnüsse“ ist überflüssig
-    return [c for c in out if not any(o is not c and o["about"] == c["about"] and o["kind"] == c["kind"] != "faden" and says(c) < says(o) and _exact(c["text"]) == _exact(o["text"]) for o in out)]
+    return [c for c in out if not any(o is not c and o["about"] == c["about"] and o["kind"] == c["kind"] != "faden" and says(c) < says(o) and _core(c["text"]) - _bare(c["text"]) == _core(o["text"]) - _bare(o["text"]) for o in out)]
 
 
 def _borrowed(x: dict, text: str, m: dict) -> bool:
@@ -185,24 +187,44 @@ def _birthday(x: dict) -> list[dict]:
         d = _BORN.search(m["text"]) if m["kind"] == "text" and m["sender"] == me["id"] and m in x["new"] else None
         if not d or _OTHERS.search(m["text"]) or m["extra"].get("schutz") in ("sexuell", "minderjährig"):
             continue
-        if not re.search(r"geburtstag|geboren", " ".join(r["text"] for r in x["ms"][max(0, k - 3):k + 1]), re.I) or not (re.search(r"\b(?:ich|mein\w*)\b", m["text"], re.I) or len(m["text"].split()) < 5):
-            continue
+        if not _SELF.search(m["text"]):  # dann nur als kurze Antwort, wenn gerade davon die Rede war und noch keiner bekannt ist
+            if len(m["text"].split()) > 6 or not re.search(r"geburtstag|geboren", " ".join(r["text"] for r in x["ms"][max(0, k - 3):k]), re.I) or any(f["slot"] == "geburtstag" for f in x["known"]):
+                continue
         month = int(d[3]) if d[3] else [n[:3].lower() for n in clock.MONTHS].index(d[2].lower()) + 1
         return [{"kind": "fakt", "slot": "geburtstag", "about": me["id"], "text": f"{me['name']} hat am {int(d[1])}. {clock.MONTHS[month - 1]} Geburtstag.", "quote": d[0], "m": m}]
     return []
 
 
-def _exact(t: str) -> tuple:
-    """Zahlen und Verneinung: Unterscheiden sich zwei ähnliche Sätze nur darin, sagen sie trotzdem etwas anderes."""
-    return tuple(re.findall(r"\d+|\b(?:eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\b", t.lower())), bool(re.search(r"\b(?:kein\w*|nicht|nie|nichts|ohne)\b", t.lower()))
+_FILL = set("""ein eine einen einem einer der die das den dem und in im am an zu zum zur ist sind hat haben heißt namens gern gerne sehr total auch ganz sein seine seinen ihr ihre er sie es mit als bei von
+ besitzt gehört ihm""".split())
+_NO = re.compile(r"kein\w*|nicht|nie|nichts|ohne|niemals")
+_NUMBER = re.compile(r"\d+|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn")
 
 
-def _alike(a: str, b: str) -> bool:
-    return SequenceMatcher(None, _norm(a), _norm(b)).ratio() > 0.82
+def _core(t: str) -> set[str]:
+    """Was der Satz sagt: seine Wörter ohne Füllwörter und Endungen. Jede Verneinung wird zu „¬“."""
+    return {"¬" if _NO.fullmatch(w) else "wohnt" if w in ("lebt", "leben", "wohnen") else (w if len(w) < 4 else w.rstrip("s")[:7]) for w in _norm(t).split() if w not in _FILL}
+
+
+def _bare(t: str) -> set[str]:
+    return {w for w in _core(t) if w != "¬" and not _NUMBER.fullmatch(w)}
 
 
 def _same(a: str, b: str) -> bool:
-    return _alike(a, b) and _exact(a) == _exact(b)
+    return _core(a) == _core(b)
+
+
+def _replaces(new: dict, olds: list[dict], names: set[str]) -> int | None:
+    """Die alte Notiz, die der neue Satz sicher ablöst: derselbe mit anderer Zahl oder Verneinung, einer, der ganz im neuen steckt, oder (bei „… mehr“, „gestorben“) der eine passende."""
+    core, bare = _core(new["text"]), _bare(new["text"])
+    for f in olds:
+        if (_bare(f["text"]) == bare and len(bare - names) > 0) or f["slot"] == new["slot"] and len(_core(f["text"]) - names) > 1 and _core(f["text"]) < core and ("¬" in core) == ("¬" in _core(f["text"])):
+            return f["id"]
+    if new["kind"] == "faden" or not _GONE.search(new["text"]):
+        return None
+    hits = sorted(((len(_bare(f["text"]) & bare - names), f["id"]) for f in olds if f["slot"] == new["slot"] and not _GONE.search(f["text"])
+                   and not (f["slot"] in ("haustier", "familie", "freunde") and {_norm(w) for w in re.findall(r"\b[A-ZÄÖÜ]\w+", f["text"])} - {_norm(w) for w in re.findall(r"\w+", new["text"])} - names)), reverse=True)
+    return hits[0][1] if hits and hits[0][0] and (len(hits) == 1 or hits[1][0] < hits[0][0]) else None
 
 
 def _vet(srv, x: dict, cand: list[dict], row: str = "") -> list[dict]:
@@ -234,18 +256,15 @@ def _vet(srv, x: dict, cand: list[dict], row: str = "") -> list[dict]:
         v = d.get(k) or {"art": _KINDS[0], "urteil": "neu", "nummer": 0}
         if v["art"] != _KINDS[0]:
             continue
+        if c["slot"] in LASTING:
+            c = c | {"text": _SINCE.sub("", c["text"])}
         mine = [f for f in x["known"] + x["open"] if f["kind"] in {"faden": ("faden",), "eigen": ("eigen",)}.get(c["kind"], ("fakt", "glaube"))]
-        if any(_same(c["text"], t) for _, t in notes):
-            continue
         old = notes[v["nummer"] - 1] if 0 < v["nummer"] <= len(notes) else None
-        if old and v["urteil"] == "steht schon da" and _exact(old[1])[1] == _exact(c["text"])[1]:
+        if any(_same(c["text"], t) for _, t in notes) or old and v["urteil"] == "steht schon da" and ("¬" in _core(old[1])) == ("¬" in _core(c["text"])):
             continue
-        ids = {f["id"] for f in mine}
-        swap = old[0] if old and v["urteil"] == "widerspricht" and old[0] in ids else None
-        if swap is None:  # fast derselbe Satz mit anderer Zahl oder Verneinung, oder der alte steckt ganz im neuen
-            new = check.topics(c["text"])
-            swap = next((f["id"] for f in mine if _alike(f["text"], c["text"]) or (f["slot"] == c["slot"] and len(check.topics(f["text"])) > 1 and check.topics(f["text"]) < new)
-                         or (f["slot"] == c["slot"] and _GONE.search(c["text"]) and not _GONE.search(f["text"]) and (check.topics(f["text"]) & new) - check.topics(me + " " + people.genitive(me) + " " + name))), None)
+        swap = old[0] if old and v["urteil"] == "widerspricht" and old[0] in {f["id"] for f in mine} else None
+        if swap is None:
+            swap = _replaces(c, mine, _core(f"{me} {people.genitive(me)} {name} {people.genitive(name)}"))
         out.append(c | {"swap": swap})
     return out
 
@@ -279,16 +298,16 @@ def _store(w: db.World, x: dict, d: dict, allowed: set[str]):
         for f in d["neu"]:
             if not _clean(f["text"], f["quote"]):
                 continue
-            if f["swap"]:
-                c.execute("UPDATE knowledge SET status = 'korrigiert', w_until = ? WHERE id = ? AND owner = ? AND via != 'vorlage'", (n, f["swap"], who))
-            if f["slot"] in SINGLE:
-                c.execute("UPDATE knowledge SET status = 'korrigiert', w_until = ? WHERE owner = ? AND about = ? AND slot = ? AND via != 'vorlage' AND status != 'korrigiert'", (n, who, f["about"], f["slot"]))
+            old = {r[0] for r in c.execute("SELECT id FROM knowledge WHERE owner = ? AND via != 'vorlage' AND status != 'korrigiert' AND (id = ? OR about = ? AND slot = ? AND ?)",
+                                           (who, f["swap"] or 0, f["about"], f["slot"], f["slot"] in SINGLE))}
             faden = f["kind"] == "faden"
-            db.derived(c, "knowledge", [f["m"]["id"]], owner=who, about=f["about"], kind=f["kind"], slot=f["slot"], text=f["text"], status="offen" if faden else "bestätigt",
-                       via="selbst" if f["kind"] == "eigen" else "gelesen", quote=f["quote"], w_at=f["m"]["w_at"], w_until=n + 21 * 86400 if faden or f["slot"] == "vorhaben" else None)
+            new = db.derived(c, "knowledge", [f["m"]["id"]], owner=who, about=f["about"], kind=f["kind"], slot=f["slot"], text=f["text"], status="offen" if faden else "bestätigt",
+                       via="selbst" if f["kind"] == "eigen" else "gelesen", quote=f["quote"], w_at=f["m"]["w_at"], w_until=_until(f["text"], n) if faden or f["slot"] == "vorhaben" else None)
+            for i in old:
+                db.replace(c, "knowledge", i, f["m"]["id"], new, status="korrigiert", w_until=n)
         for e in d["erledigt"]:
-            if e["nummer"] in open_ids and _proof(e["zitat"], x["new"], None):
-                c.execute("UPDATE knowledge SET status = 'erledigt', w_until = ? WHERE id = ?", (n, e["nummer"]))
+            if e["nummer"] in open_ids and (m := _proof(e["zitat"], x["new"], None)):
+                db.replace(c, "knowledge", e["nummer"], m["id"], status="erledigt", w_until=n)
         _meetings(c, x, [f for f in d["treffen"] if _clean(f["satz"], f["zitat"], f["was"], f["ort"])], n)
         g, last = d["gefühl"], x["new"][-1]
         if g["wie"] == "genervt" and d["streit"]["stand"] not in ("offen", "weiter offen"):
@@ -302,13 +321,37 @@ def _store(w: db.World, x: dict, d: dict, allowed: set[str]):
         c.execute("UPDATE chat SET digested = MAX(digested, ?) WHERE id = ?", (x["upto"], x["chat"]))
 
 
+def _until(text: str, n: int) -> int:
+    """Wie lange ein Vorhaben oder etwas Offenes gilt: drei Wochen, mit genanntem Tag bis kurz danach."""
+    out = n + 21 * 86400
+    if d := _BORN.search(text):
+        month = int(d[3]) if d[3] else [m[:3].lower() for m in clock.MONTHS].index(d[2].lower()) + 1
+        today = clock.local(n).date()
+        for year in (today.year, today.year + 1):
+            try:
+                day = date(year, month, int(d[1]))
+            except ValueError:
+                break
+            if day >= today:
+                return max(out, clock.stamp(day, 12) + 2 * 86400)
+    return out
+
+
+def _matter(t: str) -> set[str]:
+    """Worum es bei einer Verabredung geht („Eis“, „Kino“), ohne Namen, Tage und Wörter, die überall stehen."""
+    return {w[:5] for w in re.findall(r"[a-zäöüß]{3,}", t.lower()) if w not in check.STOP and w not in _EVERY}
+
+
+_EVERY = {w.lower() for w in (*clock.DAYS, *clock.MONTHS)} | set("treffen treff sich zusammen gemeinsam uhr abend abends morgens mittag mittags nachmittag nachmittags wochenende gehen essen".split()) - {"essen"}
+
+
 def _meetings(c, x: dict, items: list[dict], n: int):
     """Verabredungen der beiden. Eine neue löst die alte ab, wenn es um denselben Tag oder dieselbe Sache geht; wird sie nur
     noch einmal erwähnt, bleibt sie, wie sie ist."""
     who, old = x["fig"]["id"], list(x["plans"])
 
-    def drop(p: dict):
-        c.execute("UPDATE plan SET status = 'abgelehnt' WHERE id = ?", (p["id"],))
+    def drop(p: dict, by: int | None = None):
+        db.replace(c, "plan", p["id"], m["id"], by, status="abgelehnt")
         old.remove(p)
     for f in sorted(items, key=lambda f: f["stand"] != "abgesagt"):  # Absagen zuerst: Sie gelten nur für schon Verabredetes
         m = _proof(f["zitat"], x["new"], None)
@@ -322,21 +365,30 @@ def _meetings(c, x: dict, items: list[dict], n: int):
             start = clock.stamp(day, *map(int, f["uhrzeit"].split(":"))) if day and f["uhrzeit"] else 0
         except (ValueError, TypeError):
             start = 0
-        what = check.topics(f["was"] + " " + f["satz"])
+        names = _matter(x["me"]["name"] + " " + x["fig"]["name"])
+        what, fixed = _matter(f["was"]) - names, bool(start) and f["stand"] == "ausgemacht"
         near = [p for p in old if (clock.local(p["w_start"]).date() == day if day else True)]
         if f["stand"] == "abgesagt":
-            for p in near if day or len(near) < 2 else [p for p in near if check.topics(p["title"]) & check.topics(f["was"])]:
+            near = near or [p for p in old if _matter(p["title"]) & what] or old  # das Datum der Absage stimmt oft nicht
+            for p in near if len(near) < 2 else [p for p in near if _matter(p["title"]) & what]:
                 drop(p)
             continue
         if not start and near:
             continue  # „freu mich auf samstag“ ist keine neue Verabredung
         if day and (start or clock.stamp(day, 23, 59)) < m["w_at"] or start > n + 60 * 86400:
             continue
-        for p in [p for p in old if p in near and day or p["status"] == "vorgeschlagen" or check.topics(p["title"]) & what - check.topics(x["me"]["name"] + " " + x["fig"]["name"] + " treffen " + " ".join(clock.DAYS))]:
-            drop(p)
+        if not fixed and any(p["status"] == "angenommen" and abs(p["w_start"] - start) < 1800 for p in near):
+            continue  # „steht samstag 15 uhr noch?“
+        gone = []
+        for p in [p for p in old if p in x["plans"]]:  # nur Früheres: Aus einem Gespräch können zwei Treffen an einem Tag kommen
+            same = bool(_matter(p["title"]) & what) or p in near and start and abs(p["w_start"] - start) < 2 * 3600
+            if p["status"] == "vorgeschlagen" and (fixed or same) or fixed and same:  # Ein bloßer Vorschlag löst nie etwas Ausgemachtes ab
+                gone.append(p)
         end = start or (clock.stamp(day, 23, 59) if day else n + 7 * 86400)
-        status = "angenommen" if start and f["stand"] == "ausgemacht" else "vorgeschlagen"
+        status = "angenommen" if fixed else "vorgeschlagen"
         pid = db.derived(c, "plan", [m["id"]], person=who, chat=x["chat"], kind="treffen", title=f["satz"], place=f["ort"], w_start=end, w_end=end + (2 * 3600 if start else 0), status=status)
+        for p in gone:
+            drop(p, pid)
         old.append({"id": pid, "title": f["satz"], "status": status, "w_start": end})
 
 
@@ -392,7 +444,7 @@ def _write(srv, me: str, name: str, text: str, words: int) -> str:
     for seed in (1, 2, 3):  # ohne Zusammenfassung wäre dieser Teil des Gesprächs für sie verloren
         t = srv.ask_json([{"role": "user", "content": q}], _obj(zusammenfassung=_str(words * 9)), n=words * 4, temp=0.2 * seed, seed=seed)
         t = re.sub(r"\s+", " ", (t or {}).get("zusammenfassung", "")).strip()
-        if len(t) > 20 and guard.judge(srv, t).level == "ok":
+        if len(t) > 20 and (t := guard.clean(srv, t)):
             return t
     return ""
 
