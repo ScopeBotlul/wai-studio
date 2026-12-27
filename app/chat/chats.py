@@ -645,7 +645,9 @@ def _digest_over(job: dict):
 
 def _images_lately() -> bool:
     """Wer gerade Bilder macht, dem nimmt niemand zwischen zwei Bildern das Bild-Modell von der Karte."""
-    return ENGINE.waiting("mode") or time.time() - ENGINE.worked < 600
+    with ENGINE._lock:  # der eigene Auftrag und andere des Chats zählen nicht
+        busy = any(j["status"] in ("wartet", "läuft") and not j.get("cancel") and not is_chat(j) for j in ENGINE.jobs.values())
+    return busy or time.time() - ENGINE.worked < 600
 
 
 def _digest_job(job: dict, cancelled):
