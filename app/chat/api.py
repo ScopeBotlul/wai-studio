@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException
 
-from . import chats, packages, people
+from . import chats, packages, people, roles
 
 shared = APIRouter(prefix="/api/chat")
 pc = APIRouter(prefix="/api/chat")
@@ -18,6 +18,12 @@ def _call(f, *a):
         raise HTTPException(400, str(e)) from e
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
+
+
+def _number(body: dict, key: str) -> int:
+    if not isinstance(body.get(key), int) or isinstance(body[key], bool):
+        raise HTTPException(400, "Nummer fehlt")
+    return body[key]
 
 
 # ------------------------------------------------------------------ Chats (PC und Handy)
@@ -98,6 +104,64 @@ def chat_options(k: str, body: dict = Body(...)):
     a, b = body.get("initiative"), body.get("pause")
     _call(chats.set_options, k, a if isinstance(a, str) else None, b if isinstance(b, bool) else None)
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ Rollenspiel
+@shared.get("/roles")
+def role_cast():
+    return _call(roles.cast)
+
+
+@shared.post("/roles/start")
+def role_start(body: dict = Body(...)):
+    figures = body.get("figures")
+    if not isinstance(figures, list):
+        raise HTTPException(400, "Figuren fehlen")
+    if chats.blocked or not packages.ready():
+        raise HTTPException(409, chats.blocked or "Das Sprachmodell ist noch nicht installiert (Update-Center → Chat).")
+    return {"key": _call(roles.start, figures, body.get("scene", ""), str(body.get("length", "mittel")), body.get("role", ""), body.get("title", ""))}
+
+
+@shared.post("/c/{k}/on")
+def role_on(k: str, body: dict = Body(...)):
+    """Weiterschreiben lassen: who (diese Figur) und n (so viele Beiträge)."""
+    who, n = body.get("who"), body.get("n", 1)
+    _call(roles.go_on, k, who if isinstance(who, int) else None, n if isinstance(n, int) else 1)
+    return {"ok": True}
+
+
+@shared.post("/c/{k}/again")
+def role_again(k: str):
+    _call(roles.again, k)
+    return {"ok": True}
+
+
+@shared.post("/c/{k}/version")
+def role_version(k: str, body: dict = Body(...)):
+    _call(roles.version, k, _number(body, "id"), _number(body, "n"))
+    return {"ok": True}
+
+
+@shared.post("/c/{k}/edit")
+def role_edit(k: str, body: dict = Body(...)):
+    _call(roles.edit, k, _number(body, "id"), body.get("text", ""))
+    return {"ok": True}
+
+
+@shared.post("/c/{k}/rewind")
+def role_rewind(k: str, body: dict = Body(...)):
+    return {"removed": _call(roles.rewind, k, _number(body, "id"))}
+
+
+@shared.post("/c/{k}/story")
+def role_story(k: str, body: dict = Body(...)):
+    _call(roles.story, k, body.get("scene"), body.get("length"), body.get("role"), body.get("title"))
+    return {"ok": True}
+
+
+@shared.delete("/c/{k}")
+def role_drop(k: str):
+    return {"ok": True, "done": _call(roles.drop, k)}
 
 
 # ------------------------------------------------------------------ einrichten, von vorn beginnen (nur PC)

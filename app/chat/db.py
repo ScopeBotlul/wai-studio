@@ -168,7 +168,7 @@ class Row(sqlite3.Row):
 
 class World:
     def __init__(self, wid: str, folder: Path):
-        self.id, self.dir = wid, folder
+        self.id, self.dir, self.kind = wid, folder, "alltag"
         self.file, self.media = folder / "world.db", folder / "media"
         self._gate, self._wlock, self._mine = _Gate(), threading.RLock(), threading.local()
 
@@ -368,6 +368,13 @@ class World:
                 self._remove(c, ids)
         self._finish_purge()  # auch ohne Neues: Vielleicht blieb beim letzten Mal etwas liegen
         return len(ids)
+
+    def drop_chat(self, chat: int):
+        """Einen ganzen Chat endgültig löschen, auch aus den Sicherungen."""
+        with self.write() as c:
+            self._remove(c, [r[0] for r in c.execute("SELECT id FROM message WHERE chat = ?", (chat,))])
+            c.execute("DELETE FROM chat WHERE id = ?", (chat,))
+        self._finish_purge()
 
     def _remove(self, c, ids: list[int]):
         c.execute("CREATE TEMP TABLE weg (id INTEGER PRIMARY KEY)")
@@ -583,6 +590,7 @@ def world(wid: str) -> World:
             raise KeyError(wid)
         w = World(wid, DIR / "worlds" / wid)
         w.prepare(info.get("title", ""), info.get("kind", "alltag"))
+        w.kind = info.get("kind", "alltag")
         _worlds[wid] = w
         return w
 

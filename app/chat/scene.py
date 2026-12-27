@@ -10,10 +10,10 @@ import random
 import re
 from difflib import SequenceMatcher
 
-from . import check, db, guard, jobs, mind, packages, people
+from . import check, clock, db, guard, jobs, mind, packages, people, turn
 
-HISTORY = 7000   # so viele Tokens (geschätzt) darf der Verlauf haben
 TRIES = 4
+ROUND = 2        # so viele Figuren antworten in einer Gruppe höchstens hintereinander
 FADE = "Die Szene blendet hier ab."
 NOTE = "({me} wollte etwas Sexuelles. Das passiert hier nicht, die Szene geht anders weiter.)"
 MORE = "(Erzähl weiter. {me} wartet ab.)"
@@ -30,20 +30,46 @@ def model() -> str:
 
 
 # ------------------------------------------------------------------ lesen
-def look(c, chat: int, who: int) -> dict:
-    """Alles für den nächsten Beitrag dieser Figur. Nur lesen."""
+def told(c, chat: int, until: int | None = None) -> tuple[int, list[str]]:
+    """(bis wohin zusammengefasst ist, die Zusammenfassungen). Eine, aus deren Stelle etwas gelöscht wurde, gilt sofort nicht mehr:
+    Wer zurückspult, will nicht, dass sich die Figuren an das Verworfene erinnern."""
+    rs = [dict(r) for r in c.execute("SELECT * FROM summary WHERE chat = ? AND stale = 0 AND last < ? AND NOT EXISTS (SELECT 1 FROM message m WHERE m.chat = summary.chat AND m.deleted IS NOT NULL "
+                                     "AND m.id BETWEEN summary.first AND summary.last) ORDER BY last", (chat, until or 1 << 60))]
+    ids = {r["id"] for r in rs}
+    rs = [r for r in rs if r["replaced"] not in ids]
+    return max((r["last"] for r in rs), default=0), [r["text"] for r in rs]
+
+
+def look(c, chat: int, who: int, until: int | None = None) -> dict:
+    """Alles für den nächsten Beitrag dieser Figur. until: Dieser Beitrag (und alles danach) wird neu geschrieben. Nur lesen."""
     ch, me = c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone(), people.me(c)
     s = json.loads(ch["settings"])
     figs = {r["person"]: people.figure(c, r["person"]) for r in c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ? ORDER BY joined, person", (chat, me["id"])).fetchall()}
-    cut = c.execute("SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND stale = 0", (chat,)).fetchone()[0]
-    ms = [m for m in mind.rows(c, chat, cut) if m["kind"] in ("text", "hinweis")]
-    ms = mind._fit(ms)
-    old = [r["text"] for r in c.execute("SELECT text FROM summary WHERE chat = ? AND stale = 0 AND replaced IS NULL AND last < ? ORDER BY last", (chat, ms[0]["id"] if ms else 1 << 60))]
+    me["rolle"] = s.get("rolle", "")
+    cut, old = told(c, chat, until)
+    ms = mind._fit([m for m in mind.rows(c, chat, cut, until and until - 1) if m["kind"] in ("text", "hinweis")])
     mine = [m for m in ms if m["sender"] != me["id"]]
     return {"chat": chat, "who": who, "rev": ch["rev"], "me": me, "fig": figs[who], "figs": figs, "ms": ms, "old": old, "scene": s.get("szene") or figs[who]["card"].get("szene", ""),
             "length": s.get("länge") if s.get("länge") in ("kurz", "mittel", "lang") else "mittel", "last_id": max((m["id"] for m in ms), default=0),
             "fresh": [m["id"] for m in ms if (m["sender"] == me["id"] or m["extra"].get("geändert")) and m["kind"] == "text" and "schutz" not in m["extra"]],
             "check_ids": [m["id"] for m in ms if m["extra"].get("schutz") == "prüfen"], "last_mine": mine[-1]["id"] if mine else 0}
+
+
+def speaker(c, chat: int, t: dict) -> int:
+    """Wer ist dran? Angeklickt → mit Namen angesprochen → wer gern redet und länger still war. Nie zweimal dieselbe Figur hintereinander."""
+    if t.get("wer"):
+        return t["wer"]
+    me = people.me(c)["id"]
+    figs = [people.figure(c, r[0]) for r in c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ? ORDER BY joined, person", (chat, me)).fetchall()]
+    ms = [dict(r) for r in c.execute("SELECT id, sender, text FROM message WHERE chat = ? AND deleted IS NULL AND kind = 'text' ORDER BY id DESC LIMIT 12", (chat,))]
+    last, rng = ms[0] if ms else None, random.Random(f"{chat}:{ms[0]['id'] if ms else 0}:{t.get('mark')}")
+    free = [f for f in figs if not last or f["id"] != last["sender"]] or figs
+
+    def score(f: dict) -> float:
+        quiet = next((i for i, m in enumerate(ms) if m["sender"] == f["id"]), len(ms) + 1)
+        call = last and re.search(rf"\b(?:{'|'.join(re.escape(n) for n in f['name'].split() if len(n) > 2)})\b", last["text"], re.I)
+        return float(f["card"].get("redselig", 0.5)) + 0.06 * quiet - (0.6 if quiet == 1 else 0) + (0 if not call else 2 if last["sender"] == me else 0.9) + rng.random() * 0.35
+    return max(free, key=score)["id"]
 
 
 def _text(x: dict, m: dict) -> str | None:
@@ -177,3 +203,76 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
     if spare:
         return {"text": min(spare)[1], "drafts": got}
     return {"text": None, "fade": limit, "drafts": got}
+
+
+# ------------------------------------------------------------------ Auftrag
+def run(job: dict, cancelled):
+    """Auftrag „szene“: params welt, chat, person, rev. In chat.turn stehen dazu rest (so viele Figuren kommen noch dran) und
+    neu (dieser Beitrag wird neu geschrieben, der alte bleibt als Fassung erhalten)."""
+    from . import chats
+    from .llm import Interrupted
+    p = job["params"]
+    w = db.world(p["welt"])
+
+    def read():
+        with w.read() as c:
+            if not turn._still(c, p):
+                return None
+            t = json.loads(c.execute("SELECT turn FROM chat WHERE id = ?", (p["chat"],)).fetchone()[0])
+            return look(c, p["chat"], p["person"], t.get("neu")), t
+    if (got := read()) is None:
+        return
+    srv = jobs.load(model(), cancelled)
+    if turn.clear_up(srv, w, got[0]) and (got := read()) is None:
+        return
+    x, t = got
+    last = next((m for m in reversed(x["ms"]) if m["kind"] == "text"), None)
+    with w.read() as c:
+        seed = random.Random(f"{db.meta(c, 'seed')}:{p['chat']}:{p['rev']}:{p['mark']}").randrange(2 ** 24)
+    if last and last["extra"].get("schutz") == "minderjährig":
+        return chats.turn_failed(w, p["chat"], p["rev"], "So geht es nicht weiter: Alle Figuren sind erwachsen. Ändere oder lösche deinen Beitrag.", False, p["mark"])
+    r = compose(srv, x, seed, cancelled)
+    if cancelled():
+        raise Interrupted
+    if r["text"] is None and not r["fade"]:
+        print("[Chat] Rollenspiel, kein brauchbarer Entwurf:", ", ".join(sorted({why or "?" for why, _ in r["drafts"]})))
+        return chats.turn_failed(w, p["chat"], p["rev"], "Keine passende Antwort gefunden.", mark=p["mark"])
+    commit(w, x, r["text"], t, job)
+
+
+def commit(w: db.World, x: dict, text: str | None, t: dict, job: dict) -> bool:
+    """Beitrag speichern und, wenn noch jemand dran ist, gleich den nächsten vormerken."""
+    from . import chats
+    p, now = job["params"], clock.real()
+    with w.write() as c:
+        if not turn._still(c, p):
+            return False
+        n, rest = clock.now(c), (t.get("rest") or 1) - 1
+        old = c.execute("SELECT * FROM message WHERE id = ? AND deleted IS NULL", (t["neu"],)).fetchone() if t.get("neu") else None
+        if text is None:  # Es ging nur noch in eine Richtung, die es hier nicht gibt
+            if old is None:
+                db.insert(c, "message", chat=x["chat"], kind="hinweis", text=FADE, turn=job["id"], w_at=n, at=now, visible=now, pushed=1)
+            rest = 0
+        elif old is not None:
+            version(c, old, text)
+        else:
+            db.insert(c, "message", chat=x["chat"], sender=x["who"], text=text, turn=job["id"], w_at=n, at=now, visible=now)
+        c.execute("UPDATE chat SET turn = NULL WHERE id = ?", (x["chat"],))
+        if rest > 0:
+            chats._plan(c, x["chat"], now + 0.2, rest=rest)
+    chats.changed(w.id, x["chat"])
+    return True
+
+
+def version(c, m, text: str):
+    """Neue Fassung eines Beitrags. Die bisherigen bleiben zum Zurückblättern."""
+    if not c.execute("SELECT 1 FROM variant WHERE message = ?", (m["id"],)).fetchone():
+        c.execute("INSERT INTO variant VALUES (?, 1, ?)", (m["id"], m["text"]))
+    n = c.execute("SELECT MAX(n) FROM variant WHERE message = ?", (m["id"],)).fetchone()[0] + 1
+    c.execute("INSERT INTO variant VALUES (?, ?, ?)", (m["id"], n, text))
+    show(c, m, n, text)
+
+
+def show(c, m, n: int, text: str):
+    extra = {k: v for k, v in json.loads(m["extra"]).items() if k not in ("schutz", "geändert")} | {"fassung": n}
+    c.execute("UPDATE message SET text = ?, extra = ? WHERE id = ?", (text, json.dumps(extra, ensure_ascii=False), m["id"]))

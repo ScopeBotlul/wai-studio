@@ -72,9 +72,11 @@ def figure_tokens(born: str | None, n: float) -> dict:
 
 
 def _template(ref: str) -> dict:
-    """„mara“ oder „mara/Lena“ (jemand aus Maras Umfeld)."""
+    """„mara“, „mara/Lena“ (jemand aus Maras Umfeld) oder „rollen/runa“ (Beispielfigur fürs Rollenspiel)."""
     name, _, sub = ref.partition("/")
     t = asset(name)
+    if name == "rollen":
+        return next(f for f in t["figuren"] if f["id"] == sub)
     return next(u for u in t["umfeld"] if u["name"] == sub) if sub else t
 
 
@@ -111,6 +113,18 @@ def begin(name: str, pron: str, adult: bool) -> db.World:
             raise ValueError("Der Chat ist schon eingerichtet.")
         db.insert(c, "person", kind="ich", name=name, card={"pron": pron, "volljährig": True}, created=int(clock.real()))
         add_template(c, "mara")
+    stage(name, pron)
+    return w
+
+
+def stage(name: str, pron: str) -> db.World:
+    """Die Welt der Rollenspiele: getrennt vom Alltag, hier lebt niemand weiter. Der Nutzer heißt in beiden gleich."""
+    w = db.main("rollenspiel")
+    with w.write() as c:
+        if i := me(c):
+            c.execute("UPDATE person SET name = ?, card = ? WHERE id = ?", (name, json.dumps({"pron": pron, "volljährig": True}, ensure_ascii=False), i["id"]))
+        else:
+            db.insert(c, "person", kind="ich", name=name, card={"pron": pron, "volljährig": True}, created=int(clock.real()))
     return w
 
 

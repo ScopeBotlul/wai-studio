@@ -15,13 +15,14 @@ import uuid as uuidlib
 
 from .. import config, notify, nvml
 from ..engine import ENGINE, is_chat
-from . import clock, db, digest, guard, jobs, llm, mind, packages, people, turn, world
+from . import clock, db, digest, guard, jobs, llm, mind, packages, people, scene, turn, world
 
 SETTLE = 1.2          # so lange nach der letzten Nachricht wartet die Antwort
 SETTLE_TYPING = 2.5   # … wenn der Nutzer gerade weiterschreibt
 SETTLE_MAX = 12
 RETRY = 15            # Grafikkarte belegt: so oft wieder nachsehen
 QUIET = 180           # nach so vielen ruhigen Sekunden wird das Gespräch ausgewertet
+QUIET_TALE = 20       # … beim Rollenspiel: Dort wird nur zusammengefasst, und eine lange Szene kennt keine Pausen
 UNDO = 600            # so lange lassen sich gelöschte Nachrichten zurückholen
 MAX_TEXT = 2000
 PAGE = 60
@@ -83,6 +84,14 @@ def _set_turn(c, chat: int, t: dict | None):
     c.execute("UPDATE chat SET turn = ? WHERE id = ?", (json.dumps(t, ensure_ascii=False) if t else None, chat))
 
 
+def _members(c, chat: int) -> list[int]:
+    return [r[0] for r in c.execute("SELECT m.person FROM chat_member m JOIN person p ON p.id = m.person WHERE m.chat = ? AND p.kind != 'ich' ORDER BY m.joined, m.person", (chat,)).fetchall()]
+
+
+def _model(w: db.World) -> str:
+    return scene.model() if w.kind == "rollenspiel" else turn.MODEL
+
+
 def _partner(c, chat: int) -> int:
     return c.execute("SELECT m.person FROM chat_member m JOIN person p ON p.id = m.person WHERE m.chat = ? AND p.kind != 'ich'", (chat,)).fetchone()[0]
 
@@ -129,8 +138,8 @@ def send(k: str, text: str, uid: str, reply: int | None = None) -> dict:
         c.execute(f"DELETE FROM message WHERE chat = ? AND {HIDDEN} AND sender != ?", (chat, now, now, me["id"]))
         mid = db.insert(c, "message", chat=chat, sender=me["id"], text=text, uuid=uid, reply_to=reply, extra=extra, w_at=w_at, at=now, visible=now, pushed=1)
         c.execute("UPDATE chat_member SET seen = ? WHERE chat = ? AND person = ?", (mid, chat, me["id"]))
-        c.execute("UPDATE chat SET rev = rev + 1, contact = ? WHERE id = ?", ("pause" if _LEAVE.search(text) and "?" not in text else "offen", chat))
-        before = _plan(c, chat, now + SETTLE, first=now)
+        c.execute("UPDATE chat SET rev = rev + 1, contact = ? WHERE id = ?", ("pause" if w.kind == "alltag" and _LEAVE.search(text) and "?" not in text else "offen", chat))
+        before = _plan(c, chat, now + SETTLE, first=now, **({"rest": min(scene.ROUND, len(_members(c, chat)))} if w.kind == "rollenspiel" else {}))
     _typing.pop((w.id, chat), None)
     _stop_job(before)
     changed(w.id, chat)
@@ -173,10 +182,15 @@ def _warm(job: dict, cancelled):
     if typed is None or time.monotonic() - typed > 30:
         return  # inzwischen abgeschickt oder gegangen: Dafür kommt kein Bild-Modell von der Karte
     try:
-        srv = jobs.load(turn.MODEL, cancelled)
+        srv = jobs.load(_model(w := db.world(p["welt"])), cancelled)
     except llm.NoRoom:
         return  # dann eben nicht
-    with db.world(p["welt"]).read() as c:
+    if w.kind == "rollenspiel":
+        with w.read() as c:
+            x = scene.look(c, p["chat"], p["person"])
+        srv.complete(srv.prompt(scene.messages(x, "")), n=1, temp=0)
+        return
+    with w.read() as c:
         x = mind.look(c, p["chat"], p["person"])
     srv.complete(srv.prompt(mind.messages(x["system"], x["turns"], "")), n=1, temp=0)
 
@@ -243,7 +257,7 @@ def _turn_over(job: dict):
         with w.write() as c:
             t = _turn(c, p["chat"])
             if t and t["state"] == "läuft" and t.get("mark") == p["mark"]:
-                _plan(c, p["chat"], clock.real())
+                _plan(c, p["chat"], clock.real(), **{k: t[k] for k in ("rest", "wer", "neu") if k in t})
         changed(w.id, p["chat"])
     elif job["status"] == "fehler":
         _end(w, p["chat"], p["rev"], {"state": "fehler", "text": job["error"] or "Unbekannter Fehler", "again": True}, p["mark"])
@@ -254,13 +268,13 @@ def _turn_over(job: dict):
 def _turn_job(job: dict, cancelled):
     p = job["params"]
     try:
-        turn.run(job, cancelled)
+        (scene if p["kind"] == "szene" else turn).run(job, cancelled)
     except llm.NoRoom:
         _end(db.world(p["welt"]), p["chat"], p["rev"], {"state": "wartet", "due": clock.real() + RETRY, "text": BUSY_TEXT}, p["mark"])
 
 
-jobs.HANDLERS["zug"] = _turn_job
-jobs.FINISHED["zug"] = _turn_over
+for _k in ("zug", "szene"):
+    jobs.HANDLERS[_k], jobs.FINISHED[_k] = _turn_job, _turn_over
 
 
 # ------------------------------------------------------------------ Taktgeber
@@ -319,7 +333,7 @@ def _look_after(wid: str) -> float:
                     _set_turn(c, r["id"], t | {"state": "geplant", "due": clock.real(), "mark": uuidlib.uuid4().hex[:12]})
             c.execute("UPDATE impulse SET state = 'offen' WHERE state = 'eingereiht'")
         _recovered.add(wid)
-    if w.get("kind", "alltag") == "alltag":
+    if w.kind == "alltag":
         wait = min(wait, _guarded(_live, 30.0, w))
     wait = min(wait, _guarded(_announce, 10.0, w))
     with w.read() as c:
@@ -351,7 +365,7 @@ def _start_turn(w: db.World, chat: int, t: dict, now: float) -> float:
         return turn_failed(w, chat, t["rev"], "Das Sprachmodell ist noch nicht installiert (Update-Center → Chat).", mark=t["mark"]) or 60
     if t["state"] == "wartet" and not llm.LLM.alive():
         try:
-            llm.plan(turn.MODEL, llm.vram_room(), llm.ram_free())
+            llm.plan(_model(w), llm.vram_room(), llm.ram_free())
         except llm.NoRoom:  # noch nicht: gar nicht erst einen Auftrag anlegen
             with w.write() as c:
                 if (n := _turn(c, chat)) and n.get("mark") == t["mark"]:
@@ -361,11 +375,11 @@ def _start_turn(w: db.World, chat: int, t: dict, now: float) -> float:
         n = _turn(c, chat)
         if not n or n.get("mark") != t["mark"]:
             return 0.05
-        _set_turn(c, chat, n | {"state": "läuft"})
-        who = _partner(c, chat)
+        kind, who = ("szene", scene.speaker(c, chat, n)) if w.kind == "rollenspiel" else ("zug", _partner(c, chat))
+        _set_turn(c, chat, n | {"state": "läuft", "wer": who})
     # Die Datenbank ist hier wieder frei: nie die Engine rufen, solange man schreibt
     with _lock:
-        _running[t["mark"]] = jid = jobs.submit("zug", welt=w.id, chat=chat, person=who, rev=t["rev"], versuch=t.get("try", 0), mark=t["mark"])
+        _running[t["mark"]] = jid = jobs.submit(kind, welt=w.id, chat=chat, person=who, rev=t["rev"], versuch=t.get("try", 0), mark=t["mark"])
     with w.read() as c:
         n = _turn(c, chat)
     if n is None or n.get("mark") != t["mark"]:  # genau dazwischen kam eine neue Nachricht
@@ -553,14 +567,15 @@ def set_when(value: str):
 # ------------------------------------------------------------------ auswerten
 def _start_digest(w: db.World, r, now: float) -> float:
     k, idle = (w.id, r["id"]), max(0, now - r["shown"])
-    if idle < QUIET:
-        return QUIET - idle
+    quiet = QUIET_TALE if w.kind == "rollenspiel" else QUIET
+    if idle < quiet:
+        return quiet - idle
     if r["gone"] and now - r["gone"] < UNDO:  # Was noch zurückkommen kann, fehlte sonst für immer in der Auswertung
         return min(60, UNDO - now + r["gone"])
     d = _digests.get(k)
     if d and d["upto"] == r["last"] and (d["done"] or d["tries"] >= 3 or now - d["at"] < 900):
         return 60
-    if r["digested"] >= r["last"] and not digest.needs_compress(w, r["id"]):
+    if (r["digested"] >= r["last"] or w.kind == "rollenspiel") and not digest.needs_compress(w, r["id"]):
         _digests[k] = {"upto": r["last"], "at": now, "tries": 0, "done": True}
         return 60
     if not packages.ready() or (not llm.LLM.alive() and (llm.fullscreen() or _images_lately())):
@@ -634,17 +649,19 @@ def overview() -> dict:
             me = people.me(c)
             if me is None:
                 continue
-            out["me"] = {"name": me["name"], "pron": me["pron"]}
+            if w.kind == "alltag":
+                out["me"] = {"name": me["name"], "pron": me["pron"]}
             out["worlds"].append({"id": wid, "kind": info["kind"], "clock": _clock(c), "options": clock.options(c)})
             for r in c.execute("SELECT * FROM chat WHERE archived = 0").fetchall():
-                fig = people.figure(c, _partner(c, r["id"]))
+                figs = [people.figure(c, i) for i in _members(c, r["id"])]
+                fig, names = figs[0], ", ".join(f["name"].split()[0] for f in figs)
                 last = c.execute(f"SELECT text, kind, sender, visible FROM message WHERE chat = ? AND deleted IS NULL AND {SHOWN} AND kind IN ('text', 'bild', 'video') ORDER BY id DESC LIMIT 1",
                                  (r["id"], now, now)).fetchone()
                 n = _unread(c, r["id"], me["id"], now)
                 out["unread"] += n
-                out["chats"].append({"key": key(wid, r["id"]), "world": wid, "kind": r["kind"], "title": r["title"] or fig["name"], "about": people.fill(fig["card"]["kurz"], fig["tok"]),
-                                     "picture": fig["picture"], "unread": n, "at": last["visible"] if last else r["created"], "typing": _is_typing(c, r["id"], now),
-                                     "last": {"text": last["text"][:120], "me": last["sender"] == me["id"]} if last else None})
+                out["chats"].append({"key": key(wid, r["id"]), "world": wid, "kind": r["kind"], "mode": w.kind, "title": r["title"] or (fig["name"] if len(figs) == 1 else names),
+                                     "about": people.fill(fig["card"]["kurz"], fig["tok"]) if len(figs) == 1 else names, "names": [f["name"] for f in figs], "picture": fig["picture"], "unread": n, "at": last["visible"] if last else r["created"], "typing": _is_typing(c, r["id"], now),
+                                     "last": {"text": last["text"][:120], "me": last["sender"] == me["id"], "who": next((f["name"].split()[0] for f in figs if f["id"] == last["sender"]), "")} if last else None})
     out["chats"].sort(key=lambda x: -x["at"])
     return out
 
@@ -680,7 +697,7 @@ def _clock(c) -> dict:
 
 def _message(r, me: int, replies: dict) -> dict:
     x = json.loads(r["extra"])
-    d = {"id": r["id"], "me": r["sender"] == me, "kind": r["kind"], "text": r["text"], "at": r["w_at"]}
+    d = {"id": r["id"], "me": r["sender"] == me, "who": r["sender"], "kind": r["kind"], "text": r["text"], "at": r["w_at"]}
     if r["reply_to"]:
         q = replies.get(r["reply_to"])
         d["reply"] = {"id": r["reply_to"], "text": q["text"][:120], "me": q["sender"] == me} if q else {"id": 0, "text": "Gelöschte Nachricht", "me": False}
@@ -688,6 +705,8 @@ def _message(r, me: int, replies: dict) -> dict:
         d["uuid"] = r["uuid"]
     if x.get("schutz") == "minderjährig":
         d["blocked"] = True
+    if x.get("geändert"):
+        d["edited"] = True
     return d
 
 
@@ -705,6 +724,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
         out = {"tag": new, "typing": _is_typing(c, chat, now), "seen": seen, "clock": _clock(c), "unread": _unread(c, chat, me["id"], now), "options": clock.options(c),
                "paused": c.execute("SELECT contact FROM chat WHERE id = ?", (chat,)).fetchone()[0] == "pause", "initiative": world.settings(c, chat)["initiative"], "when": when(),
                "undo": c.execute("SELECT COUNT(*) FROM message WHERE chat = ? AND deleted > ?", (chat, time.time() - UNDO)).fetchone()[0],
+               "busy": {"who": t.get("wer"), "again": t.get("neu")} if t and t["state"] in ("geplant", "läuft") else None,
                "status": {"state": "wartet", "text": behind, "again": False} if behind else
                {"state": t["state"], "text": t.get("text", ""), "again": t.get("again", True)} if t and t["state"] in ("wartet", "fehler") else None}
         if tag == new and before is None and around is None:
@@ -720,10 +740,20 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
         more = bool(rs) and c.execute(f"SELECT 1 FROM message WHERE {cond} AND id < ?", (*args, rs[0]["id"])).fetchone() is not None
         ids = {r["reply_to"] for r in rs if r["reply_to"]}
         replies = {r["id"]: r for r in c.execute(f"SELECT id, text, sender FROM message WHERE deleted IS NULL AND id IN ({','.join('?' * len(ids))})", tuple(ids))} if ids else {}
-        fig = people.figure(c, who)
+        fig, ch = people.figure(c, who), c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone()
+        out |= {"mode": w.kind, "group": ch["kind"] == "gruppe", "title": ch["title"]}
+        if w.kind == "rollenspiel" or out["group"]:
+            out["people"] = [{"id": f["id"], "name": f["name"], "about": people.fill(f["card"]["kurz"], f["tok"]), "picture": f["picture"]} for f in (people.figure(c, i) for i in _members(c, chat))]
+        if w.kind == "rollenspiel":
+            s = json.loads(ch["settings"])
+            out |= {"scene": s.get("szene", ""), "length": s.get("länge", "mittel"), "role": s.get("rolle", "")}
+            v = c.execute("SELECT message, MAX(n) AS n FROM variant WHERE message = (SELECT MAX(id) FROM message WHERE chat = ? AND deleted IS NULL AND kind = 'text') GROUP BY message", (chat,)).fetchone()
+            if v:
+                now_at = json.loads(c.execute("SELECT extra FROM message WHERE id = ?", (v["message"],)).fetchone()[0]).get("fassung", 1)
+                out["versions"] = {"id": v["message"], "n": now_at, "of": v["n"]}
         return out | {"messages": [_message(r, me["id"], replies) for r in rs], "more": more, "me": me["name"],
                       "person": {"id": who, "name": fig["name"], "about": people.fill(fig["card"]["kurz"], fig["tok"]), "picture": fig["picture"],
-                                 "start": people.fill(fig["card"].get("anfang", {}).get("kurz", ""), me["tok"])}}
+                                 "start": "" if w.kind == "rollenspiel" else people.fill(fig["card"].get("anfang", {}).get("kurz", ""), me["tok"])}}
 
 
 def seen(k: str, mid: int):

@@ -449,6 +449,36 @@ def _write(srv, me: str, name: str, text: str, words: int) -> str:
     return ""
 
 
+def _tale(srv, me: str, text: str, words: int) -> str:
+    q = (f"Fasse zusammen, was in dieser Geschichte bisher passiert ist. Höchstens {words} Wörter, einfache Sätze in der Vergangenheit, in zeitlicher Reihenfolge, alle mit Namen, auch {me}. Wichtig sind Ereignisse, "
+         "Entscheidungen, Versprechen, Verletzungen, Gegenstände, wer jetzt was weiß und wie die Figuren zueinander stehen. Lass Stimmung und Wortwechsel weg, deute nichts und erfinde nichts.\n\n" + text)
+    for seed in (1, 2, 3):
+        t = srv.ask_json([{"role": "user", "content": q}], _obj(zusammenfassung=_str(words * 9)), n=words * 4, temp=0.2 * seed, seed=seed)
+        t = re.sub(r"\s+", " ", (t or {}).get("zusammenfassung", "")).strip()
+        if len(t) > 20 and (t := guard.clean(srv, t)):
+            return t
+    return ""
+
+
+def _teller(c, w: db.World, chat: int) -> tuple:
+    """→ (Person, für die zusammengefasst wird, oder None; Funktion Nachrichten → (Text, verwendete Nummern); Funktion zum Schreiben)"""
+    me = people.me(c)
+    figs = {r[0]: people.figure(c, r[0]) for r in c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ?", (chat, me["id"])).fetchall()}
+    if w.kind == "rollenspiel":  # eine Geschichte, für alle dieselbe
+        names = {i: f["name"] for i, f in figs.items()} | {me["id"]: me["name"]}
+
+        def tale(ms):
+            keep = [m for m in ms if m["kind"] == "text" and mind.usable(m["extra"])]
+            return "\n\n".join(f"{names.get(m['sender'], '–')}: {m['text']}" for m in keep), [m["id"] for m in keep]
+        return None, tale, lambda srv, text, words: _tale(srv, me["name"], text, words)
+    fig = next(iter(figs.values()))
+
+    def talk(ms):
+        turns, used = mind.to_turns([m for m in ms if m["extra"].get("schutz") != "sexuell"], me, fig["id"])  # Abgewimmeltes muss sie sich nicht merken
+        return "\n".join(f"{me['name']}: {t}" if a == "ich" else f"{fig['name']}: " + (" / ".join(t) or "(keine Antwort)") if a == "sie" else t for a, t in turns), used
+    return fig["id"], talk, lambda srv, text, words: _write(srv, me["name"], fig["name"], text, words)
+
+
 def _compress(srv, w: db.World, chat: int):
     with w.write() as c:
         # Ist eine zusammengelegte Zusammenfassung veraltet, gelten wieder die Teile, aus denen sie entstand
@@ -465,8 +495,7 @@ def _compress(srv, w: db.World, chat: int):
 def _section(srv, w: db.World, chat: int, stale: dict | None) -> bool:
     """Einen veralteten Abschnitt neu schreiben oder die ältere Hälfte des Verlaufs zusammenfassen. True: Ein Stück ist geschafft."""
     with w.read() as c:
-        me = people.me(c)
-        fig = people.figure(c, c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ?", (chat, me["id"])).fetchone()[0])
+        person, log, write = _teller(c, w, chat)
         done = c.execute("SELECT digested FROM chat WHERE id = ?", (chat,)).fetchone()[0]
         cut, half = c.execute("SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ?", (chat,)).fetchone()[0], 0
         if stale:
@@ -482,15 +511,15 @@ def _section(srv, w: db.World, chat: int, stale: dict | None) -> bool:
                     half, k = half + cost[k], k + 1
                 ms = ms[:k]
         span = (stale["first"], stale["last"]) if stale else (ms[0]["id"], ms[-1]["id"]) if ms else None
-        turns, used = mind.to_turns([m for m in ms if m["extra"].get("schutz") != "sexuell"], me, fig["id"])  # Abgewimmeltes muss sie sich nicht merken
+        said, used = log(ms)
     if used and (stale or half > LEAST):
-        text = _write(srv, me["name"], fig["name"], "\n".join(f"{me['name']}: {t}" if a == "ich" else f"{fig['name']}: " + (" / ".join(t) or "(keine Antwort)") if a == "sie" else t for a, t in turns), 130)
+        text = write(srv, said, 130)
         if not text:
             return False
         with w.write() as c:
             if stale:
                 c.execute("DELETE FROM summary WHERE id = ?", (stale["id"],))
-            db.derived(c, "summary", used, chat=chat, person=fig["id"], first=span[0], last=span[1], text=text, w_at=clock.now(c))
+            db.derived(c, "summary", used, chat=chat, person=person, first=span[0], last=span[1], text=text, w_at=clock.now(c))
     elif stale:  # von diesem Abschnitt ist nichts mehr da
         with w.write() as c:
             c.execute("DELETE FROM summary WHERE id = ?", (stale["id"],))
@@ -501,22 +530,28 @@ def _section(srv, w: db.World, chat: int, stale: dict | None) -> bool:
 
 def _merge(srv, w: db.World, chat: int):
     with w.read() as c:
-        me = people.me(c)
-        fig = people.figure(c, c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ?", (chat, me["id"])).fetchone()[0])
+        person, _, write = _teller(c, w, chat)
         olds = [dict(r) for r in c.execute("SELECT * FROM summary WHERE chat = ? AND stale = 0 AND replaced IS NULL ORDER BY last", (chat,))]
     if len(olds) > 2 and sum(mind.tokens(s["text"]) for s in olds) > MERGE:
         part = olds[:-1]
-        text = _write(srv, me["name"], fig["name"], "\n".join(s["text"] for s in part), 200)
+        text = write(srv, "\n".join(s["text"] for s in part), 200)
         if text:
             with w.write() as c:
                 ids = [r[0] for s in part for r in c.execute("SELECT message FROM source WHERE tbl = 'summary' AND row = ?", (s["id"],))]
-                new = db.derived(c, "summary", ids, chat=chat, person=fig["id"], first=part[0]["first"], last=part[-1]["last"], text=text, w_at=clock.now(c))
+                new = db.derived(c, "summary", ids, chat=chat, person=person, first=part[0]["first"], last=part[-1]["last"], text=text, w_at=clock.now(c))
                 c.executemany("UPDATE summary SET replaced = ? WHERE id = ?", [(new, s["id"]) for s in part])
 
 
 def run(job: dict, cancelled):
     """Auftrag „notiz“: params welt, chat. Läuft im Hintergrund und weicht jeder Antwort und jedem Bild."""
     w, chat = db.world(job["params"]["welt"]), job["params"]["chat"]
+    if w.kind == "rollenspiel":  # hier gibt es keine Notizen, nur die Geschichte bisher
+        from . import scene
+        with w.write() as c:
+            c.execute("UPDATE chat SET digested = (SELECT COALESCE(MAX(id), 0) FROM message WHERE chat = ?) WHERE id = ?", (chat, chat))
+        if needs_compress(w, chat):
+            _compress(jobs.load(scene.model(), cancelled), w, chat)
+        return
     x = _load(w, chat)
     if x is None and not needs_compress(w, chat):
         return
