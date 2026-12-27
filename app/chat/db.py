@@ -265,6 +265,17 @@ class World:
             old.unlink(missing_ok=True)
         return target
 
+    def copy(self, target: Path):
+        """Den jetzigen Stand als eigene Datei ablegen (Testwelt, Export). An den Sicherungen ändert sich nichts."""
+        with self._gate.shared():
+            src, dst = self._connect(), sqlite3.connect(target)
+            try:
+                src.backup(dst)
+                dst.execute("PRAGMA journal_mode=DELETE")
+            finally:
+                dst.close()
+                src.close()
+
     def restore(self, file: Path):
         """Stand einer Sicherung zurückholen. Der jetzige Stand wird vorher selbst gesichert."""
         if file.resolve().parent != self.backups.resolve() or not file.is_file():
@@ -460,6 +471,41 @@ def _healthy(file: Path, strict: bool = False) -> bool:
         return False
 
 
+def _parts(c) -> dict:
+    """Aufbau einer Datei: Trigger, Sichten, Indizes und virtuelle Tabellen im Wortlaut, Tabellen mit ihren Spalten."""
+    out = {}
+    for kind, name, sql in c.execute("SELECT type, name, sql FROM sqlite_master").fetchall():
+        plain = kind == "table" and not str(sql or "").upper().startswith("CREATE VIRTUAL") and re.fullmatch(r"\w+", str(name))
+        out[kind, name] = [(r[1], r[2], r[3], r[5], r[6]) for r in c.execute(f'PRAGMA table_xinfo("{name}")')] if plain else sql
+    return out
+
+
+def foreign(file: Path) -> sqlite3.Connection:
+    """Eine Datei von außen nur zum Lesen öffnen. ValueError, wenn sie beschädigt ist oder etwas enthält, das nicht von hier stammt
+    (Trigger, Sichten, andere Tabellen). Ihr Aufbau wird nie benutzt, gelesen werden nur Zeilen."""
+    if not _healthy(file):
+        raise ValueError("Die Chat-Datei darin ist beschädigt.")
+    c, ours = sqlite3.connect(file, isolation_level=None), sqlite3.connect(":memory:", isolation_level=None)
+    try:
+        for p in ("trusted_schema=OFF", "query_only=ON"):
+            c.execute("PRAGMA " + p)
+        have = c.execute("PRAGMA user_version").fetchone()[0]
+        if have > VERSION:
+            raise ValueError("Die Welt stammt aus einer neueren Version von WAI Studio. Bitte zuerst das Programm aktualisieren.")
+        for stmt in _statements(SCHEMA):
+            ours.execute(stmt)
+        if have < VERSION or _parts(c) != _parts(ours):
+            raise ValueError("Die Chat-Datei darin enthält Dinge, die nicht aus WAI Studio stammen.")
+        return c
+    except BaseException as e:
+        c.close()
+        if isinstance(e, sqlite3.Error):
+            raise ValueError("Die Chat-Datei darin ist beschädigt.") from e
+        raise
+    finally:
+        ours.close()
+
+
 def meta(c, key: str, default=None):
     r = c.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
     return default if r is None else json.loads(r[0])
@@ -594,7 +640,7 @@ def _rebuild() -> dict:
             elif any(folder.glob("world.db*")):
                 lost.append(folder)
         for k, v in out.items():
-            if any(o["kind"] == v["kind"] and (o["created"], i) > (v["created"], k) for i, o in out.items()):
+            if v["kind"] != "test" and any(o["kind"] == v["kind"] and (o["created"], i) > (v["created"], k) for i, o in out.items()):
                 v["archived"] = True
         if out:
             _save_index(out)
@@ -660,6 +706,32 @@ def create(kind: str, title: str) -> World:
         d[wid] = {"kind": kind, "title": title, "created": time.time()}
         _save_index(d)
         return world(wid)
+
+
+def adopt(folder: Path, kind: str, title: str, **more) -> str:
+    """Einen fertig vorbereiteten Ordner (world.db und media) als eigene Welt aufnehmen. Bis hierher weiß niemand von ihr."""
+    with _lock:
+        d = _index()
+        wid = datetime.now().strftime("w%y%m%d%H%M%S") + os.urandom(2).hex()
+        home = DIR / "worlds" / wid
+        home.parent.mkdir(parents=True, exist_ok=True)
+        _swap(folder, home)
+        try:
+            _save_index(d | {wid: {"kind": kind, "title": title, "created": time.time()} | more})
+        except BaseException:
+            _swap(home, folder)
+            raise
+        return wid
+
+
+def activate(wid: str):
+    """Eine abgelegte Welt wieder benutzen. Die jetzige derselben Art wird im selben Schritt abgelegt."""
+    with _lock:
+        d = _index()
+        for k, v in d.items():
+            if k == wid or v["kind"] == d[wid]["kind"] and not v.get("gone"):
+                v["archived"] = k != wid
+        _save_index(d)
 
 
 def main(kind: str) -> World:

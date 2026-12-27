@@ -29,6 +29,8 @@ def _now(s: dict) -> int:
     if s.get("paused") is not None:
         return int(s["paused"])
     r = real()
+    if s.get("own"):  # Testwelt: ganz eigene Uhr. Sie läuft nur, solange der Nutzer dabei ist
+        return int(s["w"] + min(max(0, r - s["r"]), ACTIVE))
     if s.get("speed"):  # Testwelt mit eigener, schnellerer Uhr
         return int(s["w"] + max(0, r - s["r"]) * s["speed"])
     # max: Eine zurückgestellte Windows-Uhr dreht die Welt nicht zurück, sie steht nur, bis die Zeit stimmt
@@ -44,7 +46,7 @@ def touch(c) -> int:
     s = _state(c)
     if s.get("paused") is None:
         n = _now(s)
-        if not s.get("speed") and n - real() > MAX_LEAD + 7200:  # die Windows-Uhr ging einmal weit vor
+        if not s.get("speed") and not s.get("own") and n - real() > MAX_LEAD + 7200:  # die Windows-Uhr ging einmal weit vor
             n = int(real())
         s.update(w=n, r=real())
         db.set_meta(c, "clock", s)
@@ -54,7 +56,7 @@ def touch(c) -> int:
 def lead(c) -> int:
     """Wie viele Sekunden die Welt der echten Uhr voraus ist."""
     s = _state(c)
-    return 0 if s.get("paused") is not None or s.get("speed") else max(0, int(_now(s) - real()))
+    return 0 if s.get("paused") is not None or s.get("speed") or s.get("own") else max(0, int(_now(s) - real()))
 
 
 def jump(c, target: int) -> tuple[int, int]:
@@ -97,7 +99,7 @@ def resume(c):
     """Weiter ab jetzt. Die Pause selbst hat es in der Welt nie gegeben, nur das Datum ist ein anderes."""
     s = _state(c)
     if s.get("paused") is not None:
-        s.update(w=int(max(s["paused"], real())), r=real(), paused=None)
+        s.update(w=int(s["paused"] if s.get("own") else max(s["paused"], real())), r=real(), paused=None)
         db.set_meta(c, "clock", s)
 
 

@@ -16,7 +16,7 @@ import uuid as uuidlib
 from .. import config, notify, nvml
 from ..engine import ENGINE, is_chat
 from ..jobqueue import LOW
-from . import clock, db, digest, group, guard, jobs, llm, meet, mind, packages, people, photo, scene, turn, world
+from . import clock, db, digest, export, group, guard, jobs, lab, llm, meet, mind, packages, people, photo, scene, turn, world
 
 SETTLE = 1.2          # so lange nach der letzten Nachricht wartet die Antwort
 SETTLE_TYPING = 2.5   # … wenn der Nutzer gerade weiterschreibt
@@ -339,6 +339,7 @@ def start():
 
 
 def _loop():
+    _guarded(export.sweep, 0)
     while True:
         _wake.wait(max(0.05, _guarded(_round, 5.0)))
         _wake.clear()
@@ -380,9 +381,12 @@ def _look_after(wid: str) -> float:
             c.execute("UPDATE impulse SET state = 'offen' WHERE state = 'eingereiht'")
         _recovered.add(wid)
     wait = min(wait, _guarded(photo.look_after, 30.0, w))
-    if w.kind == "alltag":
-        wait = min(wait, _guarded(_live, 30.0, w), _guarded(meet.look_after, 30.0, w, clock.real()))
-    wait = min(wait, _guarded(_announce, 10.0, w))
+    if w.kind == "alltag" or w.kind == "test" and lab.awake(w):
+        wait = min(wait, _guarded(_live, 30.0, w))
+    if w.kind != "rollenspiel":
+        wait = min(wait, _guarded(meet.look_after, 30.0, w, clock.real()))
+    if w.kind != "test":  # Aus der Testwelt kommt keine Mitteilung
+        wait = min(wait, _guarded(_announce, 10.0, w))
     with w.read() as c:
         now = clock.real()  # ging die Windows-Uhr einmal vor, zählt das für die Ruhe nicht
         chats = c.execute("SELECT c.id, c.archived, c.digested, (SELECT MAX(id) FROM message WHERE chat = c.id) AS last, (SELECT MAX(CASE WHEN at > ? THEN 0 ELSE visible END) FROM message WHERE chat = c.id) AS shown, "
@@ -468,7 +472,7 @@ def _live(w: db.World) -> float:
         if me is None or clock.paused(c):
             return 60
         n, old = clock.now(c), db.meta(c, "tick") or now
-        gap = max(0.0, now - max(old, _ticks.get(w.id, 0)))
+        gap = max(0.0, now - max(old, _ticks.get(w.id, 0))) if w.kind != "test" else 0.0  # Ihre Uhr stand solange still
         _ticks[w.id] = now
         if now - old > 240 or db.meta(c, "tick") is None:
             db.set_meta(c, "tick", now)
@@ -491,7 +495,7 @@ def _live(w: db.World) -> float:
     if packages.ready():
         for i in ready[:1]:
             wait = min(wait, _reach_out(w, i, now))
-        if when() == "immer" and not ready and nxt and nxt - n < 10 * 3600 and _pc_free():
+        if when() == "immer" and w.kind != "test" and not ready and nxt and nxt - n < 10 * 3600 and _pc_free():
             wait = min(wait, _write_ahead(w, n))
     return wait
 
@@ -693,7 +697,7 @@ def _tidy(wid: str, active: bool = True) -> float:
     if not active:
         if not first:
             _shelved.add(wid)
-    elif some and done != today:
+    elif some and done != today and w.kind != "test":
         meet.sweep(w)  # falls beim letzten Löschen etwas dazwischenkam
         w.backup()
         w.set("backup", today)
@@ -701,10 +705,12 @@ def _tidy(wid: str, active: bool = True) -> float:
 
 
 # ------------------------------------------------------------------ lesen
-def overview() -> dict:
-    """Für die Chat-Liste und die Einrichtung."""
+def overview(tests: bool = False) -> dict:
+    """Für die Chat-Liste und die Einrichtung. tests: auch die Testwelten (nur am PC, ihr Ungelesenes zählt nie mit)."""
     out = {"blocked": blocked or packages.blocked(), "ready": packages.ready(), "me": None, "chats": [], "worlds": [], "unread": 0}
     for wid, info in db.worlds():
+        if info["kind"] == "test" and not tests:
+            continue
         w, now = db.world(wid), clock.real()
         note = w.dir / "hinweis.txt"
         if "note" not in out and note.is_file():
@@ -722,10 +728,11 @@ def overview() -> dict:
                 last = c.execute(f"SELECT text, kind, sender, visible FROM message WHERE chat = ? AND deleted IS NULL AND {SHOWN} AND kind IN ('text', 'bild', 'video') ORDER BY id DESC LIMIT 1",
                                  (r["id"], now, now)).fetchone()
                 n = _unread(c, r["id"], me["id"], now)
-                out["unread"] += n
+                out["unread"] += n if w.kind != "test" else 0
                 out["chats"].append({"key": key(wid, r["id"]), "world": wid, "kind": r["kind"], "mode": w.kind, "title": r["title"] or (fig["name"] if len(figs) == 1 else names),
                                      "about": people.fill(fig["card"]["kurz"], fig["tok"]) if len(figs) == 1 else names, "names": [f["name"] for f in figs], "picture": fig["picture"], "pictures": [f["picture"] for f in figs[:2]], "unread": n, "at": last["visible"] if last else r["created"], "typing": _is_typing(c, r["id"], now),
-                                     "last": {"text": last["text"][:120] if last["kind"] == "text" else "📷 Foto", "me": last["sender"] == me["id"], "who": mind.names(c, r["id"]).get(last["sender"], "").split(" ")[0]} if last else None})
+                                     "last": {"text": last["text"][:120] if last["kind"] == "text" else "📷 Foto", "me": last["sender"] == me["id"], "who": mind.names(c, r["id"]).get(last["sender"], "").split(" ")[0]} if last else None}
+                                    | ({"lab": info.get("title") or "Testwelt"} if w.kind == "test" else {}))
     out["chats"].sort(key=lambda x: -x["at"])
     return out
 
@@ -812,7 +819,9 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
         tale, pics = scene.is_tale(w, c, chat), photo.pictures(c, w, rs)
         if mt:
             out["meet"] = {"home": key(w.id, mt["chat"]), "when": clock.label(mt["zeit"]), "ended": bool(mt.get("ende"))}
-        out |= {"mode": "rollenspiel" if tale else w.kind, "group": ch["kind"] == "gruppe", "title": ch["title"]}
+        if w.kind == "test":
+            out["lab"] = lab.info(w)
+        out |= {"mode": "rollenspiel" if tale else "alltag", "group": ch["kind"] == "gruppe", "title": ch["title"]}
         if tale or out["group"]:
             gone = [i for i in mind.names(c, chat) if i not in there and i != me["id"]]  # wer nicht mehr dabei ist, behält an seinen Nachrichten den Namen
             out["people"] = [{"id": f["id"], "name": f["name"], "about": people.fill(f["card"]["kurz"], f["tok"]), "picture": f["picture"], "gone": f["id"] in gone} for f in (people.figure(c, i) for i in there + gone)]
@@ -925,6 +934,8 @@ def undo(k: str) -> int:
 
 def _options(c, chat: int) -> list[dict]:
     """Ziele zum Vorspulen, auch die nächste Verabredung aus diesem Chat."""
+    if db.meta(c, "kind") == "test":
+        return lab.options(c, chat)
     out = clock.options(c)
     date = meet.upcoming(c, chat, clock.now(c)) if not clock.paused(c) else None
     return sorted([*out, date], key=lambda o: o["target"]) if date else out
@@ -934,7 +945,7 @@ def jump(k: str, option: str) -> str:
     """Zeit vorspulen: für die ganze Welt, die Marke steht in diesem Chat."""
     w, chat = find(k)
     with w.write() as c:
-        o = next((o for o in _options(c, chat) if o["id"] == option), None)
+        o = next((o for o in _options(c, chat) if o["id"] == option), None) or lab.at(w, c, option)
         if o is None:
             raise ValueError("So weit lässt sich die Zeit gerade nicht vorspulen.")
         t, now = _turn(c, chat), clock.real()
@@ -963,7 +974,8 @@ def restart(wid: str, forever: bool = False) -> bool:
     for t in ts:
         _stop_job(t)
     if forever:
-        done = db.delete(wid)
+        twins = lab.copies(wid)
+        done = all([db.delete(wid), *(restart(t, True) for t in twins)])
     else:
         try:
             w.purge(time.time())  # Gelöschtes kommt nicht mit in die Ablage

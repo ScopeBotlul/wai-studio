@@ -1,10 +1,10 @@
 """Schnittstelle des Chats. „shared“ bekommt auch das Handy (dort mit festen Feldlisten, siehe phone.py), „pc“ nur der PC."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from . import chats, group, insight, maker, meet, packages, people, photo, reflect, roles
+from . import chats, export, group, insight, lab, maker, meet, packages, people, photo, reflect, roles
 
 shared = APIRouter(prefix="/api/chat")
 pc = APIRouter(prefix="/api/chat")
@@ -311,6 +311,110 @@ def chat_restart(wid: str, body: dict = Body(...)):
 def chat_note(wid: str):
     _call(chats.dismiss_note, wid)
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ Testwelt (nur PC)
+@pc.get("/all")
+def chat_all():
+    """Wie die Übersicht, dazu die Testwelten."""
+    return _call(chats.overview, True)
+
+
+@pc.post("/lab")
+def lab_create():
+    return _call(lab.create)
+
+
+@pc.delete("/lab/{wid}")
+def lab_delete(wid: str):
+    return {"ok": True, "done": _call(lab.delete, wid)}
+
+
+@pc.get("/lab/{k}/again/{mid}")
+def lab_answers(k: str, mid: int):
+    return _call(lab.answers, k, mid)
+
+
+@pc.post("/lab/{k}/again/{mid}")
+def lab_again(k: str, mid: int):
+    """Diese eigene Nachricht noch einmal beantworten lassen. Fertig ist es, wenn GET „fertig“ meldet."""
+    _call(lab.again, k, mid)
+    return {"ok": True}
+
+
+@pc.delete("/lab/{k}/again")
+def lab_stop(k: str):
+    lab.stop(k)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Welten: benutzen, sichern, mitnehmen, einlesen (nur PC)
+@pc.get("/worlds")
+def world_list():
+    return {"worlds": _call(export.worlds)}
+
+
+@pc.post("/worlds/{wid}/use")
+def world_use(wid: str):
+    _call(export.use, wid)
+    return {"ok": True}
+
+
+@pc.delete("/worlds/{wid}")
+def world_delete(wid: str):
+    return {"ok": True, "done": _call(export.delete, wid)}
+
+
+@pc.get("/worlds/{wid}/backups")
+def world_backups(wid: str):
+    return {"backups": _call(export.backups, wid)}
+
+
+@pc.post("/worlds/{wid}/backup")
+def world_backup(wid: str):
+    return {"backups": _call(export.backup, wid)}
+
+
+@pc.post("/worlds/{wid}/restore")
+def world_restore(wid: str, body: dict = Body(...)):
+    _call(export.restore, wid, str(body.get("name", "")))
+    return {"ok": True}
+
+
+@pc.post("/worlds/{wid}/export")
+def world_export(wid: str):
+    return _call(export.save, wid)
+
+
+@pc.post("/c/{k}/export")
+def chat_export(k: str):
+    return _call(export.save_text, k)
+
+
+@pc.post("/import")
+async def world_import(request: Request, adult: bool = False):
+    """ZIP einer Welt als Rohdaten. Sie landet in der Ablage, benutzt wird sie erst mit /use."""
+    from starlette.concurrency import run_in_threadpool
+    if chats.blocked:
+        raise HTTPException(409, chats.blocked)
+    file = await run_in_threadpool(_call, export.incoming)
+    size, buf = 0, bytearray()
+    try:
+        with open(file, "xb") as f:
+            async for part in request.stream():
+                size += len(part)
+                if size > export.MAX_ZIP:
+                    raise HTTPException(400, "Die Datei ist zu groß.")
+                buf += part
+                if len(buf) >= 4 << 20:
+                    await run_in_threadpool(f.write, bytes(buf))
+                    buf.clear()
+            f.write(bytes(buf))
+        return await run_in_threadpool(_call, export.take, file, adult)
+    except OSError as e:
+        raise HTTPException(409, "Die Datei konnte nicht gespeichert werden. Ist das Laufwerk voll?") from e
+    finally:
+        file.unlink(missing_ok=True)
 
 
 # ------------------------------------------------------------------ eigene Figuren (nur PC). kind = alltag oder rollenspiel
