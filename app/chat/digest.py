@@ -30,7 +30,8 @@ _BORN = re.compile(r"\b([0-3]?\d)\. ?(?:(" + "|".join(m[:3].lower() for m in clo
 _OTHERS = re.compile(r"\bmein\w* (?!geburtstag)|\b(?:mutter|mama|mutti|vater|papa|schwester|bruder|oma|opa|freund\w*|kolleg\w*|kater|katze|hund|sohn|tochter|sie|er|ihr\w*|sein\w*|du|dein\w*|wir)\b|\?", re.I)
 _SELF = re.compile(r"\bmein(?:en|em)? geburtstag\b|\b(?:ich|hab|habe)\b[^.!?]{0,40}\bgeburtstag\b|\bgeburtstag\b[^.!?]{0,20}\b(?:hab|habe) ich\b|\bgeboren\b", re.I)
 _GONE = re.compile(r"\b(?:kein\w*|nicht|nie)\b.*\bmehr\b|\b(?:verkauft|gestorben|gekündigt|getrennt|aufgehört)\b", re.I)
-SINGLE = ("alter", "geburtstag", "wohnort")  # davon gibt es immer nur eine Angabe, die neue löst die alte ab
+SINGLE = ("alter", "geburtstag", "wohnort")  # davon gibt es immer nur eine Angabe, die neue löst die alte ab …
+_WHOLE = {"geburtstag": _BORN, "alter": re.compile(r"\d|\b(?:zwanzig|dreißig|vierzig|fünfzig|sechzig|siebzig)", re.I), "wohnort": re.compile(r"\b(?:in|aus|bei|nach) [A-ZÄÖÜ]\w+")}  # … wenn sie das hier enthält
 # Stufe → (Tage seit dem Kennenlernen, aktive Tage, Nachrichten, Vertrauen), alles muss erreicht sein
 NEXT = {"bekannt": (3, 3, 60, 30), "vertraut": (14, 8, 300, 50), "eng": (45, 25, 1000, 70)}
 WEEK = 7 * 86400
@@ -66,16 +67,17 @@ def _norm(t: str) -> str:
 
 
 def _proof(quote: str, ms: list[dict], sender: int | None, nr: int = 0) -> dict | None:
-    """Die neue Nachricht, in der das Zitat wirklich so steht (zuerst in der genannten Zeile), oder None."""
+    """Die neue Nachricht, in der das Zitat wirklich so steht (zuerst in der genannten Zeile), oder None. ids: alle, aus denen es stammt."""
     parts = [_norm(p) for p in re.split(r"\[?(?:\.\.\.|…)\]?", quote) if _norm(p)]
     if len(parts) > 1:  # „oma im krankenhaus […] schlaganfall“: jeder Teil muss irgendwo stehen
         found = [_proof(p, ms, sender, nr) for p in parts]
-        return found[-1] if all(found) else None
+        return found[-1] | {"ids": sorted({i for m in found for i in m["ids"]})} if all(found) else None
     q = parts[0] if parts else ""
     if len(q) < 2:
         return None
     ok = [m for m in ms if m["kind"] == "text" and (sender is None or m["sender"] == sender) and q in _norm(m["text"]) and m["extra"].get("schutz") not in ("sexuell", "minderjährig")]
-    return next((m for m in ok if m["nr"] == nr), ok[-1] if ok else None)
+    m = next((m for m in ok if m["nr"] == nr), ok[-1] if ok else None)
+    return m and m | {"ids": [m["id"]]}
 
 
 def _allowed(srv, d) -> set[str]:
@@ -129,7 +131,7 @@ def _ask(srv, x: dict, cache: dict) -> dict:
         forms[p] = _json(srv, q, _FORM, 1300) or {}
         if p == me:
             cache[p] = forms[p]
-    open_ = "\n".join(f"[{f['id']}] {f['text']}" for f in x["open"]) or "(nichts)"
+    open_ = "\n".join(f"[{f['id']}] {f['text']}" for f in x["open"] + x["due"]) or "(nichts)"
     plans = "\n".join(f"- {p['title']} ({clock.long_label(p['w_start'])}, {'ausgemacht' if p['status'] == 'angenommen' else 'nur vorgeschlagen'})" for p in x["plans"]) or "(keine)"
     row = x["conflict"]
     q = (f"{head}Notiere, was zwischen {me} und {name} offen ist und wie es steht.{' Was nur die anderen betrifft, lässt du weg.' if crowd else ''} Meistens ist alles normal und die Listen sind leer.\n\nBISHER OFFEN\n{open_}\n\nBISHER VERABREDET\n{plans}\n\n"
@@ -175,7 +177,8 @@ def _candidates(x: dict, d: dict) -> list[dict]:
             out.append({"kind": "faden", "slot": "", "about": me["id"], "text": f["satz"], "quote": f["zitat"], "m": m})
     out = [c for i, c in enumerate(out) if not any(_same(c["text"], o["text"]) for o in out[:i])]
     says = lambda c: {t for t in check.topics(c["text"]) if t not in ("besitzt", "gehört")}  # noqa: E731 – „Tom hat eine Allergie“ neben „… gegen Haselnüsse“ ist überflüssig
-    return [c for c in out if not any(o is not c and o["about"] == c["about"] and o["kind"] == c["kind"] != "faden" and says(c) < says(o) and _core(c["text"]) - _bare(c["text"]) == _core(o["text"]) - _bare(o["text"]) for o in out)]
+    kin = lambda c: people.genitive(me["name"] if c["about"] == me["id"] else fig["name"]) in c["text"]  # noqa: E731
+    return [c for c in out if not any(o is not c and kin(c) == kin(o) and o["about"] == c["about"] and o["kind"] == c["kind"] != "faden" and says(c) < says(o) and _core(c["text"]) - _bare(c["text"]) == _core(o["text"]) - _bare(o["text"]) for o in out)]
 
 
 def _borrowed(x: dict, text: str, m: dict) -> bool:
@@ -202,7 +205,7 @@ def _birthday(x: dict) -> list[dict]:
             if len(m["text"].split()) > 6 or not re.search(r"geburtstag|geboren", " ".join(r["text"] for r in x["ms"][max(0, k - 3):k]), re.I) or any(f["slot"] == "geburtstag" for f in x["known"]):
                 continue
         month = int(d[3]) if d[3] else [n[:3].lower() for n in clock.MONTHS].index(d[2].lower()) + 1
-        return [{"kind": "fakt", "slot": "geburtstag", "about": me["id"], "text": f"{me['name']} hat am {int(d[1])}. {clock.MONTHS[month - 1]} Geburtstag.", "quote": d[0], "m": m}]
+        return [{"kind": "fakt", "slot": "geburtstag", "about": me["id"], "text": f"{me['name']} hat am {int(d[1])}. {clock.MONTHS[month - 1]} Geburtstag.", "quote": d[0], "m": m | {"ids": [m["id"]]}}]
     return []
 
 
@@ -214,7 +217,15 @@ _NUMBER = re.compile(r"\d+|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn
 
 def _core(t: str) -> set[str]:
     """Was der Satz sagt: seine Wörter ohne Füllwörter und Endungen. Jede Verneinung wird zu „¬“."""
-    return {"¬" if _NO.fullmatch(w) else "wohnt" if w in ("lebt", "leben", "wohnen") else (w if len(w) < 4 else w.rstrip("s")[:7]) for w in _norm(t).split() if w not in _FILL}
+    return {"¬" if _NO.fullmatch(w) else "wohn" if w in ("lebt", "leben", "lebe") else _stem(w) for w in _norm(t).split() if w not in _FILL}
+
+
+def _stem(w: str) -> str:
+    """Endungen weg, sonst nichts: „Schwiegermutter“ ist nicht „Schwiegervater“."""
+    w = w.rstrip("s") or w
+    while e := next((e for e in ("en", "er", "et", "e", "n", "t") if w.endswith(e) and len(w) - len(e) >= 4), None):
+        w = w[:-len(e)]
+    return w
 
 
 def _bare(t: str) -> set[str]:
@@ -227,8 +238,10 @@ def _same(a: str, b: str) -> bool:
 
 def _replaces(new: dict, olds: list[dict], names: set[str]) -> int | None:
     """Die alte Notiz, die der neue Satz sicher ablöst: derselbe mit anderer Zahl oder Verneinung, einer, der ganz im neuen steckt, oder (bei „… mehr“, „gestorben“) der eine passende."""
-    core, bare = _core(new["text"]), _bare(new["text"])
+    core, bare, day = _core(new["text"]), _bare(new["text"]), _BORN.search(new["text"])
     for f in olds:
+        if (new["kind"] == "faden" or new["slot"] == "vorhaben") and day and (d := _BORN.search(f["text"])) and _norm(d[0]) != _norm(day[0]):
+            continue  # zwei Klausuren an zwei Tagen. Einen verschobenen Termin erkennt der Vergleich
         if (_bare(f["text"]) == bare and len(bare - names) > 0) or f["slot"] == new["slot"] and len(_core(f["text"]) - names) > 1 and _core(f["text"]) < core and ("¬" in core) == ("¬" in _core(f["text"])):
             return f["id"]
     if new["kind"] == "faden" or not _GONE.search(new["text"]):
@@ -243,7 +256,11 @@ def _vet(srv, x: dict, cand: list[dict], row: str = "") -> list[dict]:
     if not cand:
         return []
     me, name, by = x["me"]["name"], x["fig"]["name"], {m["id"]: i for i, m in enumerate(x["ms"])}
-    notes = [(None, t) for t in x["own"]] + [(f["id"], f["text"]) for f in x["known"] + x["open"]]
+    every = x["known"] + x["open"]
+    about = set().union(*(check.topics(c["text"]) for c in cand)) - check.topics(f"{me} {people.genitive(me)} {name} {people.genitive(name)}")
+    late, slots = {f["id"] for f in x["known"][-60:]}, {c["slot"] for c in cand} & {*LASTING, "familie", "freunde"}
+    notes = [(None, t) for t in x["own"]] + [(f["id"], f["text"]) for f in every if f["id"] in late or f["kind"] == "faden" or f["slot"] in slots or check.topics(f["text"]) & about][-90:]
+    whole = [(None, t) for t in x["own"]] + [(f["id"], f["text"]) for f in every]
     items = []
     for i, c in enumerate(cand):
         m, k = c["m"], by[c["m"]["id"]]
@@ -271,8 +288,8 @@ def _vet(srv, x: dict, cand: list[dict], row: str = "") -> list[dict]:
             c = c | {"text": _SINCE.sub("", c["text"])}
         mine = [f for f in x["known"] + x["open"] if f["kind"] in {"faden": ("faden",), "eigen": ("eigen",)}.get(c["kind"], ("fakt", "glaube"))]
         old = notes[v["nummer"] - 1] if 0 < v["nummer"] <= len(notes) else None
-        if any(_same(c["text"], t) for _, t in notes) or old and v["urteil"] == "steht schon da" and ("¬" in _core(old[1])) == ("¬" in _core(c["text"])):
-            x["again"] += [i for i, t in notes if i and (_same(c["text"], t) or old and i == old[0])]  # In der Gruppe erzählt er, was sie schon wusste
+        if any(_same(c["text"], t) for _, t in whole) or old and v["urteil"] == "steht schon da" and ("¬" in _core(old[1])) == ("¬" in _core(c["text"])):
+            x["again"] += [i for i, t in whole if i and (_same(c["text"], t) or old and i == old[0])]  # In der Gruppe erzählt er, was sie schon wusste
             continue
         swap = old[0] if old and v["urteil"] == "widerspricht" and old[0] in {f["id"] for f in mine} else None
         if swap is None:
@@ -298,10 +315,12 @@ def _load(w: db.World, chat: int) -> list[dict]:
 
 def _view(c, ch, me: dict, who: int, ctx: list[dict], ms: list[dict]) -> dict:
     chat, fig = ch["id"], people.figure(c, who)
-    known = mind.facts_about(c, who, me["id"])[-40:] + mind.own_claims(c, who)[-20:]
+    facts = mind.facts_about(c, who, me["id"])
+    known = sorted(facts + mind.own_claims(c, who), key=lambda f: f["id"])
     own = [people.fill(fig["card"]["kurz"], fig["tok"])] + [people.fill(r["text"], me["tok"] | fig["tok"]) for r in
                                                            c.execute("SELECT text FROM knowledge WHERE owner = ? AND about = ? AND kind = 'eigen' AND via = 'vorlage'", (who, who))]
     return {"conflict": people.relation(c, who, me["id"])["conflict"], "own": own, "chat": chat, "me": me, "fig": fig, "ms": ctx + ms, "new": ms, "digested": ch["digested"], "upto": ms[-1]["id"], "known": known, "open": mind.open_threads(c, who, me["id"]),
+            "due": [f for f in facts if f["slot"] == "vorhaben"][-8:],
             "plans": mind.plans(c, chat, who, clock.now(c))}
 
 
@@ -310,24 +329,27 @@ def _store(w: db.World, x: dict, d: dict, allowed: set[str], done: bool = True):
         return all(t in allowed for t in texts)
     me, fig, n_new = x["me"], x["fig"], {m["nr"]: m for m in x["new"]}
     who, uid = fig["id"], me["id"]
-    open_ids = {f["id"] for f in x["open"]}
+    open_ids = {f["id"] for f in x["open"] + x["due"]}
     with w.write() as c:
         n = clock.now(c)
         for f in d["neu"]:
             if not _clean(f["text"], f["quote"]):
                 continue
+            single, slot = f["slot"] in SINGLE, f["slot"]
+            if single and not f["swap"] and not _WHOLE[slot].search(f["text"]) and any(k["slot"] == slot and k["about"] == f["about"] for k in x["known"]):
+                single, slot = False, ""
             old = {r[0] for r in c.execute("SELECT id FROM knowledge WHERE owner = ? AND via != 'vorlage' AND status != 'korrigiert' AND (id = ? OR about = ? AND slot = ? AND ?)",
-                                           (who, f["swap"] or 0, f["about"], f["slot"], f["slot"] in SINGLE))}
+                                           (who, f["swap"] or 0, f["about"], slot, single))}
             faden = f["kind"] == "faden"
-            new = db.derived(c, "knowledge", [f["m"]["id"]], owner=who, about=f["about"], kind=f["kind"], slot=f["slot"], text=f["text"], status="offen" if faden else "bestätigt",
-                       via="selbst" if f["kind"] == "eigen" else x["via"] or "gelesen", quote=f["quote"], w_at=f["m"]["w_at"], w_until=_until(f["text"], n) if faden or f["slot"] == "vorhaben" else None)
+            new = db.derived(c, "knowledge", f["m"]["ids"], owner=who, about=f["about"], kind=f["kind"], slot=slot, text=f["text"], status="offen" if faden else "bestätigt",
+                       via="selbst" if f["kind"] == "eigen" else x["via"] or "gelesen", quote=f["quote"], w_at=f["m"]["w_at"], w_until=_until(f["text"], n, f["m"]["w_at"]) if faden or f["slot"] == "vorhaben" else None)
             for i in old:
-                db.replace(c, "knowledge", i, f["m"]["id"], new, status="korrigiert", w_until=n)
+                db.replace(c, "knowledge", i, f["m"]["ids"], new, status="korrigiert", w_until=n)
         if x["via"]:  # Was er hier erzählt hat, ist kein Geheimnis mehr
             c.executemany("UPDATE knowledge SET via = ? WHERE id = ? AND owner = ? AND kind != 'eigen'", [(x["via"], i, who) for i in x["again"]])
         for e in d["erledigt"]:
             if e["nummer"] in open_ids and (m := _proof(e["zitat"], x["new"], None)):
-                db.replace(c, "knowledge", e["nummer"], m["id"], status="erledigt", w_until=n)
+                db.replace(c, "knowledge", e["nummer"], m["ids"], status="erledigt", w_until=n)
         _meetings(c, x, [f for f in d["treffen"] if _clean(f["satz"], f["zitat"], f["was"], f["ort"])], n)
         g, last = d["gefühl"], x["new"][-1]
         if g["wie"] == "genervt" and d["streit"]["stand"] not in ("offen", "weiter offen"):
@@ -338,16 +360,18 @@ def _store(w: db.World, x: dict, d: dict, allowed: set[str], done: bool = True):
             db.derived(c, "state", src, person=who, kind="gefühl", text=g["wie"], strength=g["stärke"], cause=g["grund"], w_at=last["w_at"],
                        w_until=last["w_at"] + {1: 3, 2: 12, 3: 36}[g["stärke"]] * 3600)
         _relation(c, x, d, n_new, n, _clean)
+        db.settle(c)  # Wurde währenddessen eine der Nachrichten gelöscht, gilt gleich wieder das Alte
         if done:
             c.execute("UPDATE chat SET digested = MAX(digested, ?) WHERE id = ?", (x["upto"], x["chat"]))
 
 
-def _until(text: str, n: int) -> int:
-    """Wie lange ein Vorhaben oder etwas Offenes gilt: drei Wochen, mit genanntem Tag bis kurz danach."""
+def _until(text: str, n: int, said: int | None = None) -> int:
+    """Wie lange ein Vorhaben oder etwas Offenes gilt: drei Wochen, mit genanntem Tag bis kurz danach. said: wann es geschrieben wurde
+    (die Auswertung kommt manchmal erst Tage später, dann ist „morgen“ schon vorbei)."""
     out = n + 21 * 86400
     if d := _BORN.search(text):
         month = int(d[3]) if d[3] else [m[:3].lower() for m in clock.MONTHS].index(d[2].lower()) + 1
-        today = clock.local(n).date()
+        today = clock.local(said or n).date()
         for year in (today.year, today.year + 1):
             try:
                 day = date(year, month, int(d[1]))
@@ -372,7 +396,7 @@ def _meetings(c, x: dict, items: list[dict], n: int):
     who, old = x["fig"]["id"], list(x["plans"])
 
     def drop(p: dict, by: int | None = None):
-        db.replace(c, "plan", p["id"], m["id"], by, status="abgelehnt")
+        db.replace(c, "plan", p["id"], m["ids"], by, status="abgelehnt")
         old.remove(p)
     for f in sorted(items, key=lambda f: f["stand"] != "abgesagt"):  # Absagen zuerst: Sie gelten nur für schon Verabredetes
         m = _proof(f["zitat"], x["new"], None)
@@ -407,7 +431,7 @@ def _meetings(c, x: dict, items: list[dict], n: int):
                 gone.append(p)
         end = start or (clock.stamp(day, 23, 59) if day else n + 7 * 86400)
         status = "angenommen" if fixed else "vorgeschlagen"
-        pid = db.derived(c, "plan", [m["id"]], person=who, chat=x["chat"], kind="treffen", title=f["satz"], place=f["ort"], w_start=end, w_end=end + (2 * 3600 if start else 0), status=status)
+        pid = db.derived(c, "plan", m["ids"], person=who, chat=x["chat"], kind="treffen", title=f["satz"], place=f["ort"], w_start=end, w_end=end + (2 * 3600 if start else 0), status=status)
         for p in gone:
             drop(p, pid)
         old.append({"id": pid, "title": f["satz"], "status": status, "w_start": end})

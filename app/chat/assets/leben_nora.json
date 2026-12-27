@@ -40,7 +40,7 @@
   {"key": "katze", "wo": "büro", "erzählen": 2, "text": "Die Feuerwehr hat eine Katze auf die Wache gebracht. Sie wohnt jetzt da."},
   {"key": "formular", "wo": "büro", "erzählen": 1, "text": "Es gibt ein neues Formular, mit dem man andere Formulare beantragt."},
   {"key": "glatteis", "wo": "büro", "wetter": "frost", "erzählen": 1, "text": "Es ist glatt, und ihr habt den ganzen Tag Handgelenke geschient."},
-  {"key": "hitze", "wo": "büro", "wetter": "hitze", "erzählen": 1, "text": "Bei der Hitze trinkt keiner genug. Du hast heute mehr Wasser verteilt als Medikamente."}
+  {"key": "hitze", "wo": "büro", "wetter": "hitze", "erzählen": 1, "text": "Bei der Hitze trinkt keiner genug. Du hast mehr Wasser verteilt als Medikamente."}
  ],
  "geschichten": [
   {"key": "wachenkatze", "teile": [[0, 18, "Die Katze auf der Wache heißt jetzt Blaulicht. Bekir hat ihr eine Decke gekauft."], [5, 18, "Blaulicht, die Wachenkatze, ist zum ersten Mal im Rettungswagen mitgefahren. Ungeplant."], [12, 18, "Der Chef wollte die Katze abgeben. Sie saß dabei auf seinem Schoß. Sie bleibt."]]},

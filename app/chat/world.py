@@ -55,7 +55,8 @@ def life(fig: dict) -> dict | None:
 
 
 def _at(d: date, hour: float) -> int:
-    return clock.stamp(d, int(hour), int(round(hour % 1 * 60 / 5)) * 5 % 60)
+    m = round(hour * 60 / 5) * 5
+    return clock.stamp(d + timedelta(m // 1440), m // 60 % 24, m % 60)
 
 
 def _free(d: date) -> bool:
@@ -93,8 +94,8 @@ def plan_day(c, fig: dict, d: date, seed) -> int:
         e, old = s + int(x["dauer"] * HOUR), _last(c, pid, x["key"], t1)
         if (old and s - old < (x["abstand"] - 0.5) * DAY) or rng.random() > x["chance"] or clash(s, e):
             continue
-        used = {r[0] for r in c.execute("SELECT after FROM plan WHERE person = ? AND key = ? AND after != '' ORDER BY id DESC LIMIT ?", (pid, x["key"], max(0, len(x["danach"]) - 1)))}
-        left = [t for t in x["danach"] if t not in used] or x["danach"]
+        used = {r[0] for r in c.execute("SELECT after FROM plan WHERE person = ? AND key = ? AND after != '' AND w_start > ?", (pid, x["key"], t0 - 330 * DAY))}
+        left = [t for t in x["danach"] if t not in used]  # sonst war es eben ein Tag wie jeder andere
         add(x["key"], s, e, x["text"], rng.choice(left) if left else "", x.get("ort", ""), 2 if left else 0)
         busy.append((s, e))
         big += 1
@@ -106,7 +107,7 @@ def plan_day(c, fig: dict, d: date, seed) -> int:
         x = rng.choices(fits, [6 if "wetter" in x or "monate" in x else 2 for x in fits])[0] if fits else None
         if x is None or x["wo"] in places:
             continue
-        lo, hi = {"büro": (8.6, 16.4), "zuhause": (10.5, 21.5) if free else (17.6, 21.5), "unterwegs": (11.0, 17.5) if free else (16.6, 17.4), "morgens": (9.2, 10.0) if free else (6.7, 7.4),
+        lo, hi = x.get("uhr") or {"büro": (8.6, 16.4), "zuhause": (10.5, 21.5) if free else (17.6, 21.5), "unterwegs": (11.0, 17.5) if free else (16.6, 17.4), "morgens": (9.2, 10.0) if free else (6.7, 7.4),
                   "immer": (12.5, 18.0)}[x["wo"]]
         for _try in range(6):
             s = _at(d, rng.uniform(lo, hi))
@@ -223,7 +224,7 @@ def away(c, fig: dict, n: float) -> bool:
                                     (fig["id"], *keys, n, n)).fetchone() is not None
 
 
-_SKYQ = re.compile(r"\b(?:wetter|regn\w*|regen|schnei\w*|schnee|sonne|sonnig|warm|kalt|heiß|gewitter\w*|frier\w*|grad)\b", re.I)
+_SKYQ = re.compile(r"\b(?:wetter|regn\w*|regen|schnei\w*|schnee|sonne|sonnig|warm|kalt|heiß|gewitter\w*|frier\w*|(?:\d+|wie ?viel|minus) ?grad)\b", re.I)
 _NEWS = re.compile(r"\bwie (?:war|wars|war's|läuft|läufts|lief|liefs)\b|\bwas (?:hast|haste|machst|machste|treibst|geht|gibts|gibt's|war|ist)\b.*\b(?:heute|gestern|so|los|neues|passiert|gemacht|du)\b|\bbei dir\b|"
                    r"\bund (?:du|dir|selbst|sonst)\b|\berzähl\w*|\bneues\b|\bfeierabend\b|\bwie geht'?s\b|\bwie geht es dir\b|\bdein tag\b", re.I)
 _SOON = re.compile(r"\b(?:morgen|übermorgen|wochenende|heute (?:noch|abend)|nachher|später|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|hast du .{0,20}(?:vor|zeit))\b", re.I)
@@ -244,9 +245,7 @@ def _asked_days(query: str, today: date) -> tuple[str, list[date]]:
     return "die nächsten Tage", [today + timedelta(i) for i in range(4)]
 
 
-def _nouns(t: str) -> set[str]:
-    """Hauptwörter eines Erlebnisses: Nur daran erkennt man, worum es geht („guten Tacker“ passt nicht zu „guten Morgen“)."""
-    return {w.lower()[:7] for w in re.findall(r"(?<![.!?:„] )(?<!^)\b[A-ZÄÖÜ][a-zäöüß]{3,}", t)}
+_nouns = check.nouns
 
 
 def lines(c, fig: dict, query: str, n: float) -> tuple[list[str], list[int]]:
@@ -258,8 +257,8 @@ def lines(c, fig: dict, query: str, n: float) -> tuple[list[str], list[int]]:
     if _SKYQ.search(query):
         tomorrow = re.search(r"\bmorgen\b", query, re.I) and not re.search(r"\b(?:guten morgen|heute morgen)\b", query, re.I)
         out.append(weather_line(db.meta(c, "seed"), today + timedelta(1 if tomorrow else 0), fig["card"].get("wohnort", "deiner Stadt"), "morgen" if tomorrow else "heute"))
-    soon = _SOON.search(re.sub(r"\b(?:guten|heute|gestern) morgen\b|\bschönen? \w+", "", query, flags=re.I)) and ("?" in query or re.search(r"\bhast du\b|\bzeit\b", query, re.I))
-    if soon and not out:
+    soon = _SOON.search(re.sub(r"\b(?:guten|heute|gestern) morgen\b|\bschönen? \w+", "", query, flags=re.I)) and (check.is_question(query) or re.search(r"\bhast du\b|\bzeit\b", query, re.I))
+    if soon:
         name, days = _asked_days(query, today)
         rs = [(clock.local(r["w_start"]), what) for r in c.execute("SELECT key, w_start FROM plan WHERE person = ? AND kind = 'alltag' AND status = 'angenommen' AND w_start > ? AND w_end > w_start ORDER BY w_start",
                                                                    (fig["id"], n)).fetchall() if (what := _what(c, fig, r["key"]))]
@@ -343,12 +342,38 @@ def _special(c, chat: int, pid: int, me: int, n: float) -> tuple[bool, bool]:
     for f in _known(c, pid, me, n):
         if crowd and f["slot"] != "geburtstag" and f["via"] != f"gruppe:{chat}":
             continue  # davon weiß nur sie
-        d = _dates(f["text"], n)
-        if d and f["slot"] == "geburtstag":
-            birthday = birthday or (d.month, d.day) == (today.month, today.day)
-        elif d and (f["kind"] == "faden" or f["slot"] in ("vorhaben", "gesundheit")):
+        if f["slot"] == "geburtstag":
+            d = _dates(f["text"], n)
+            birthday = birthday or bool(d) and (d.month, d.day) == (today.month, today.day)
+        elif d := _due(f):
             event = event or 0 <= (today - d).days <= 1 and not _done(c, chat, f"{'vor' if d == today else 'nach'}:{f['id']}", 30, n)
     return birthday, event
+
+
+def birthday(c, chat: int, pid: int, me: int, n: float) -> bool:
+    return _special(c, chat, pid, me, n)[0]
+
+
+def _due(f: dict) -> date | None:
+    """Der Tag, an dem bei ihm etwas ansteht oder anstand. Nicht: „hat sich am 12. Januar das Handgelenk gebrochen“"""
+    if f["kind"] != "faden" and f["slot"] not in ("vorhaben", "gesundheit") or not (d := _dates(f["text"], f["w_at"])):
+        return None
+    said = clock.local(f["w_at"]).date()
+    return d if d > said or d == said and f["slot"] != "gesundheit" else None
+
+
+_OVER = re.compile(r"\b(?:bestanden|durchgefallen|geschafft|verhauen|verkackt|überstanden|hinter mir|durch damit|vorbei)\b|"
+                   r"\b(?:war|wars|lief|liefs|gelaufen)\b[^.?!\n]{0,25}\b(?:gut|super|ok|okay|scheiße|schlecht|mies|katastrophe|leicht|easy|schwer|schlimm|furchtbar|perfekt|top|halb so wild)\b", re.I)
+
+
+def _heard(c, chat: int, me: int, know: list[dict], f: dict, d: date, n: float) -> bool:
+    """Weiß sie schon, wie es war: Er hat es von selbst erzählt, oder sie hat nach derselben Sache schon gefragt?"""
+    if any(_OVER.search(r[0]) for r in c.execute("SELECT text FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL AND kind = 'text' AND w_at >= ?", (chat, me, clock.stamp(d)))):
+        return True
+    plain = check.topics(" ".join((*clock.DAYS, *clock.MONTHS, c.execute("SELECT name FROM person WHERE id = ?", (me,)).fetchone()[0])))
+    about = check.topics(f["text"]) - plain  # „Matheprüfung“ und „Prüfung in Mathe“ sind dasselbe
+    same = [g for g in know if g is f or _due(g) == d and any(a in b or b in a for a in about for b in check.topics(g["text"]) - plain)]
+    return any(_done(c, chat, f"nach:{g['id']}", 30, n) for g in same)
 
 
 def plan_contacts(c, chat: int, fig: dict, stage: str, n: float, seed) -> list[int]:
@@ -374,25 +399,26 @@ def plan_contacts(c, chat: int, fig: dict, stage: str, n: float, seed) -> list[i
 
 
 def unanswered(c, chat: int, who: int, me: int) -> tuple[int, int]:
-    """(Wie oft sie sich seit seiner letzten Nachricht von selbst gemeldet hat, wann zuletzt)"""
-    last = c.execute("SELECT COALESCE(MAX(id), 0) FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL", (chat, me)).fetchone()[0]
-    r = c.execute("SELECT COUNT(*), MAX(w_done) FROM impulse WHERE chat = ? AND state = 'erledigt' AND series = 0 AND w_done >= COALESCE((SELECT w_at FROM message WHERE id = ?), 0)", (chat, last)).fetchone()
+    """(Wie oft sie sich seit seiner letzten Nachricht von selbst gemeldet hat, wann zuletzt)
+    Gezählt wird nach der Reihenfolge der Nachrichten: Eine einmal falsch gehende Uhr zählt so nicht."""
+    r = c.execute("SELECT COUNT(DISTINCT i.id), MAX(i.w_done) FROM impulse i JOIN message m ON m.turn = 'impuls-' || i.id WHERE i.chat = ? AND i.state = 'erledigt' AND i.series = 0 AND m.id > "
+                  "(SELECT COALESCE(MAX(id), 0) FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL)", (chat, chat, me)).fetchone()
     return r[0], r[1] or 0
 
 
-_DATE = re.compile(r"\b(\d{1,2})\. ?(" + "|".join(clock.MONTHS) + r")(?: (\d{4}))?", re.I)
+_DATE = re.compile(r"\b(\d{1,2})\. ?(?:(" + "|".join(clock.MONTHS) + r")|(1[0-2]|0?[1-9])\.)(?: ?(\d{4}))?", re.I)
 
 
 def _dates(text: str, n: float) -> date | None:
     m = _DATE.search(text)
     if not m:
         return None
-    today, month = clock.local(n).date(), [x.lower() for x in clock.MONTHS].index(m[2].lower()) + 1
+    today, month = clock.local(n).date(), [x.lower() for x in clock.MONTHS].index(m[2].lower()) + 1 if m[2] else int(m[3])
     try:
-        d = date(int(m[3]) if m[3] else today.year, month, int(m[1]))
+        d = date(int(m[4]) if m[4] else today.year, month, int(m[1]))
     except ValueError:
         return None
-    if not m[3] and (d - today).days < -200:  # im Dezember vom Januar die Rede
+    if not m[4] and (d - today).days < -200:  # im Dezember vom Januar die Rede
         d = d.replace(year=d.year + 1) if (d.month, d.day) != (2, 29) else d
     return d
 
@@ -427,14 +453,14 @@ def reason(c, chat: int, fig: dict, me: dict, rel: dict, n: float, rng: random.R
     for f in know:
         if crowd and f["slot"] != "geburtstag" and f["via"] != f"gruppe:{chat}":
             continue
-        d = _dates(f["text"], n)
+        d = _dates(f["text"], n) if f["slot"] == "geburtstag" else _due(f)
         if f["slot"] == "geburtstag" and d and (d.month, d.day) == (today.month, today.day) and not _done(c, chat, f"geburtstag:{today.year}", 300, n):
             return {"key": f"geburtstag:{today.year}", "text": "{me} hat heute Geburtstag. Du gratulierst, auf deine Art."}
-        if d and (f["kind"] == "faden" or f["slot"] in ("vorhaben", "gesundheit")):
+        if d and f["slot"] != "geburtstag":
             gone = (today - d).days
             if gone == 0 and now.hour < 14 and not _done(c, chat, f"vor:{f['id']}", 30, n):
                 best.append((9, {"key": f"vor:{f['id']}", "text": f"Heute steht bei {{me}} an: {f['text']} Du denkst daran und schreibst kurz etwas dazu.", "thread": f["id"]}))
-            elif (gone == 0 and now.hour >= 18 or 1 <= gone <= 3) and not _done(c, chat, f"nach:{f['id']}", 30, n):
+            elif (gone == 0 and now.hour >= 18 or 1 <= gone <= 3) and not _heard(c, chat, me["id"], know, f, d, n):
                 best.append((8, {"key": f"nach:{f['id']}", "text": f"Das müsste inzwischen vorbei sein: {f['text']} Du willst wissen, wie es war.", "thread": f["id"]}))
         elif f["kind"] == "faden" and n - f["w_at"] > 20 * HOUR and (not f["w_used"] or n - f["w_used"] > 6 * DAY) and _count(c, chat, f"faden:{f['id']}") < 2:
             best.append((3, {"key": f"faden:{f['id']}", "text": f"Zwischen euch ist seit {clock.ago(f['w_at'], n)} offen: {f['text']} Du kommst darauf zurück.".replace("seit vor ", "seit ").replace("seit heute", "noch"), "thread": f["id"]}))
@@ -460,6 +486,13 @@ def reason(c, chat: int, fig: dict, me: dict, rel: dict, n: float, rng: random.R
     return rng.choices([b[1] for b in top or best], [b[0] for b in top or best])[0]
 
 
+def stale(c, chat: int, who: int, why: dict, n: float) -> bool:
+    """Ist dieser Anlass inzwischen verbraucht? Zwischen dem Schreiben und dem Zustellen können Stunden liegen."""
+    if why.get("event") and not c.execute("SELECT 1 FROM perception WHERE event = ? AND person = ? AND told = 0", (why["event"], who)).fetchone():
+        return True
+    return why["key"].split(":")[0] in ("geburtstag", "fest", "vor", "nach", "treffen", "frage", "faden") and _done(c, chat, why["key"], 5, n)
+
+
 def after_turn(c, chat: int, who: int, seed: random.Random, own: bool):
     """Nach einer Antwort (own: nachdem sie sich selbst gemeldet hat) fällt ihr manchmal noch etwas ein. Nur, wenn er nicht vorher schreibt."""
     level = settings(c, chat)["initiative"]
@@ -477,9 +510,9 @@ def after_jump(c, chat: int, seed: random.Random) -> bool:
     who, me, n = partner(c, chat, seed.random()), people.me(c), clock.now(c)
     r = c.execute("SELECT contact FROM chat WHERE id = ?", (chat,)).fetchone()
     wrote = c.execute("SELECT 1 FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL", (chat, me["id"])).fetchone()
-    if r["contact"] == "pause" or settings(c, chat)["initiative"] == "aus" or not wrote or unanswered(c, chat, who, me["id"])[0] >= 2 or seed.random() > 0.8:
+    if r["contact"] == "pause" or settings(c, chat)["initiative"] == "aus" or not wrote or unanswered(c, chat, who, me["id"])[0] >= 2 or seed.random() > 0.8 or away(c, people.figure(c, who), n):
         return False
-    c.execute("UPDATE impulse SET state = 'verfallen' WHERE chat = ? AND state = 'offen' AND (series > 0 OR reason = 'sprung')", (chat,))
+    c.execute("UPDATE impulse SET state = 'verfallen', w_to = 0 WHERE chat = ? AND state = 'offen' AND (series > 0 OR reason = 'sprung' OR w_from < ?)", (chat, n + SPACE))
     db.insert(c, "impulse", person=who, chat=chat, reason="sprung", w_from=n, w_to=n + 600)
     return True
 
@@ -508,8 +541,9 @@ def upkeep(c, chat: int, n: float, gap: float = 0) -> None:
     talked = c.execute("SELECT MAX(w_at) FROM message WHERE chat = ? AND deleted IS NULL", (chat,)).fetchone()[0] or 0
     if (late or gap) and missed and not busy and n - talked > SPACE and (t := next_slot(c, fig, n + 120)) and t < n + 18 * HOUR:
         c.execute("UPDATE impulse SET w_to = 0 WHERE chat = ? AND state = 'verfallen' AND w_to > ?", (chat, n - 2 * DAY))  # zählt nur einmal als verpasst
-        s = t + random.Random(f"{chat}:{t}").randint(0, 600)
-        db.insert(c, "impulse", person=who, chat=chat, reason="nachholen", w_from=s, w_to=s + WINDOW)
+        s, d = t + random.Random(f"{chat}:{t}").randint(0, 600), clock.local(t).date()
+        end = next((_at(d, hi) for lo, hi in _slots(fig, d) if _at(d, lo) <= t < _at(d, hi)), t + WINDOW)  # nicht nachts und nicht aus dem Büro
+        db.insert(c, "impulse", person=who, chat=chat, reason="nachholen", w_from=s, w_to=min(s + WINDOW, end + 900))
 
 
 def hold(c, imp, n: float) -> float | str | None:
@@ -522,21 +556,21 @@ def hold(c, imp, n: float) -> float | str | None:
         return "zu spät"
     if imp["rev"] is not None and imp["rev"] != ch["rev"]:
         return "es kam eine neue Nachricht"
-    if ch["turn"] or c.execute("SELECT 1 FROM message WHERE chat = ? AND visible > ? AND at <= ?", (chat, now, now)).fetchone():
+    if ch["turn"] and json.loads(ch["turn"])["state"] != "fehler" or c.execute("SELECT 1 FROM message WHERE chat = ? AND visible > ? AND at <= ?", (chat, now, now)).fetchone():
         return 20
-    if imp["reason"] == "nachtrag" and away(c, people.figure(c, who), n):
+    if imp["reason"] in ("nachtrag", "sprung") and away(c, people.figure(c, who), n):
         return "beschäftigt"
     if imp["reason"] in ("nachtrag", "sprung"):
         return None
     last = c.execute("SELECT w_at FROM message WHERE chat = ? AND deleted IS NULL AND kind != 'zeit' ORDER BY id DESC LIMIT 1", (chat,)).fetchone()
-    if last and n - last["w_at"] < TALKING:
+    if last and 0 <= n - last["w_at"] < TALKING:
         return TALKING - (n - last["w_at"]) + 60
     count, when = unanswered(c, chat, who, me)
-    if when and n - when < SPACE:
+    if when and 0 <= n - when < SPACE:
         return "gerade erst gemeldet"
-    if (count > 4 or n - when < SILENCE.get(count, 0)) and not (count < 5 and _special(c, chat, who, me, n)[0]):
+    if (count > 4 or 0 <= n - when < SILENCE.get(count, 0)) and not (count < 5 and _special(c, chat, who, me, n)[0]):
         return "keine Antwort auf die letzten Nachrichten"
-    if c.execute("SELECT 1 FROM impulse WHERE chat != ? AND state = 'erledigt' AND w_done > ?", (chat, n - 1800)).fetchone():
+    if c.execute("SELECT 1 FROM impulse WHERE chat != ? AND state = 'erledigt' AND w_done > ? AND w_done <= ?", (chat, n - 1800, n)).fetchone():
         return 600  # nicht alle auf einmal
     if away(c, people.figure(c, who), n):
         return 900

@@ -33,7 +33,7 @@
   {"key": "kuchen", "wo": "büro", "erzählen": 1, "text": "Auf der Arbeit gab es Kuchen, und keiner wusste, warum."},
   {"key": "besprechung", "wo": "büro", "erzählen": 1, "text": "Du hast in einer Besprechung gesessen, in der eine nächste Besprechung besprochen wurde."},
   {"key": "tasse", "wo": "büro", "erzählen": 2, "text": "Auf der Arbeit benutzt jemand deine Tasse. Du weißt, wer, und sagst nichts."},
-  {"key": "name", "wo": "büro", "erzählen": 2, "text": "Du hast jemanden auf der Arbeit seit Monaten beim falschen Namen genannt. Heute kam es raus."},
+  {"key": "name", "wo": "büro", "erzählen": 2, "text": "Du hast jemanden auf der Arbeit seit Monaten beim falschen Namen genannt. Jetzt kam es raus."},
   {"key": "paket", "wo": "zuhause", "erzählen": 1, "text": "Du hast ein Paket für die Nachbarn angenommen, größer als deine Tür."},
   {"key": "nachbarn", "wo": "zuhause", "erzählen": 2, "text": "Deine Nachbarn haben Möbel gerückt, zwei Stunden lang. Am Ende klang es, als stünde alles wieder wie vorher."},
   {"key": "strom", "wo": "zuhause", "erzählen": 1, "text": "Bei dir war kurz der Strom weg, und du hast trotzdem jeden Lichtschalter gedrückt."},

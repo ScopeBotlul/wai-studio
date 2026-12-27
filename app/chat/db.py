@@ -379,7 +379,12 @@ class World:
     def _remove(self, c, ids: list[int]):
         c.execute("CREATE TEMP TABLE weg (id INTEGER PRIMARY KEY)")
         c.executemany("INSERT INTO weg VALUES (?)", [(i,) for i in ids])
-        rows = c.execute("SELECT tbl, row FROM source GROUP BY tbl, row HAVING SUM(message NOT IN (SELECT id FROM weg)) = 0").fetchall()
+        # Bonn → Köln → Berlin: Geht „Köln“, hängt Bonn ab jetzt an „Berlin“, sonst käme es nie zurück
+        while moved := c.execute("SELECT r.id, y.message, y.by FROM replaced r JOIN replaced y ON y.tbl = r.tbl AND y.row = r.by AND y.undone = 0 AND y.message NOT IN (SELECT id FROM weg) "
+                                 "WHERE r.undone = 0 AND r.message IN (SELECT id FROM weg) GROUP BY r.id").fetchall():
+            c.executemany("UPDATE replaced SET message = ?, by = ? WHERE id = ?", [(m["message"], m["by"], m["id"]) for m in moved])
+        # Eine Zusammenfassung wird unten neu geschrieben, alles andere geht, sobald eine seiner Nachrichten fehlt
+        rows = c.execute("SELECT tbl, row FROM source GROUP BY tbl, row HAVING CASE tbl WHEN 'summary' THEN SUM(message NOT IN (SELECT id FROM weg)) = 0 ELSE SUM(message IN (SELECT id FROM weg)) > 0 END").fetchall()
         for tbl, row in rows:
             if tbl == "relation_log":  # Was sie nicht mehr weiß, kostet auch kein Vertrauen mehr (und bringt keins)
                 r = c.execute("SELECT a, b, what FROM relation_log WHERE id = ?", (row,)).fetchone()
@@ -394,6 +399,10 @@ class World:
         c.execute("DELETE FROM media WHERE id IN (SELECT media FROM message WHERE id IN (SELECT id FROM weg)) "
                   "AND id NOT IN (SELECT media FROM message WHERE media IS NOT NULL AND id NOT IN (SELECT id FROM weg))")
         c.execute("DELETE FROM message WHERE id IN (SELECT id FROM weg)")
+        # Wo der Inhalt sonst noch stehen könnte: vorgeschriebene Nachrichten, Anlässe, Gedanken der Figur
+        c.execute("UPDATE impulse SET prepared = NULL WHERE prepared != ''")
+        c.execute("UPDATE impulse SET reason = json_remove(reason, '$.text') WHERE CASE WHEN json_valid(reason) THEN json_type(reason, '$.text') IS NOT NULL ELSE 0 END")
+        c.execute("UPDATE message SET extra = json_remove(extra, '$.gedanke') WHERE json_type(extra, '$.gedanke') IS NOT NULL")
         c.execute("DROP TABLE weg")
         for r in c.execute("SELECT a, b FROM relation WHERE conflict IS NOT NULL").fetchall():
             c.execute("UPDATE relation SET conflict = ? WHERE a = ? AND b = ?", (open_conflict(c, r["a"], r["b"]), r["a"], r["b"]))
@@ -479,9 +488,12 @@ def insert(c, table: str, **v) -> int:
 
 
 def live(table: str) -> str:
-    """Bedingung: Der Eintrag stammt nicht nur aus gelöschten Nachrichten. So gilt er sofort nicht mehr, entfernt wird er erst von purge()."""
-    return (f"(NOT EXISTS (SELECT 1 FROM source s WHERE s.tbl = '{table}' AND s.row = {table}.id) OR EXISTS (SELECT 1 FROM source s JOIN message m ON m.id = s.message "
-            f"WHERE s.tbl = '{table}' AND s.row = {table}.id AND m.deleted IS NULL))")
+    """Bedingung: Keine Nachricht, aus der der Eintrag entstand, ist gelöscht. So gilt er sofort nicht mehr, entfernt wird er erst von purge()."""
+    return f"NOT EXISTS (SELECT 1 FROM source s JOIN message m ON m.id = s.message WHERE s.tbl = '{table}' AND s.row = {table}.id AND m.deleted IS NOT NULL)"
+
+
+# Zusammenfassungen, die gelten: nicht veraltet, und keine ihrer Nachrichten ist gerade gelöscht
+SUMMARY = "stale = 0 AND NOT EXISTS (SELECT 1 FROM message m WHERE m.chat = summary.chat AND m.deleted IS NOT NULL AND m.id BETWEEN summary.first AND summary.last)"
 
 
 def open_conflict(c, a: int, b: int) -> str | None:
@@ -498,12 +510,13 @@ def derived(c, table: str, messages: list[int], **v) -> int:
     return row
 
 
-def replace(c, table: str, row: int, message: int, by: int | None = None, **new):
-    """Einen Eintrag wegen dieser Nachricht ändern (abgelöst durch „by“). Wird sie gelöscht, gilt mit settle() wieder das Alte."""
+def replace(c, table: str, row: int, message: int | list[int], by: int | None = None, **new):
+    """Einen Eintrag wegen dieser Nachricht (oder mehrerer) ändern, abgelöst durch „by“. Wird eine davon gelöscht, gilt mit settle() wieder das Alte."""
     r = c.execute(f"SELECT {', '.join(new)} FROM {table} WHERE id = ?", (row,)).fetchone()
     if r is None or dict(r) == new:
         return
-    insert(c, "replaced", tbl=table, row=row, message=message, by=by, old=dict(r), new=new)
+    for m in message if isinstance(message, list) else [message]:
+        insert(c, "replaced", tbl=table, row=row, message=m, by=by, old=dict(r), new=new)
     _put(c, table, row, new)
 
 
@@ -519,6 +532,8 @@ def settle(c):
         _put(c, r["tbl"], r["row"], json.loads(r["old"]))
         c.execute("UPDATE replaced SET undone = 1 WHERE id = ?", (r["id"],))
     for r in c.execute("SELECT r.* FROM replaced r JOIN message m ON m.id = r.message WHERE m.deleted IS NULL AND r.undone = 1 ORDER BY r.id").fetchall():
+        if c.execute("SELECT 1 FROM replaced x JOIN message m ON m.id = x.message WHERE x.tbl = ? AND x.row = ? AND x.by IS ? AND m.deleted IS NOT NULL", (r["tbl"], r["row"], r["by"])).fetchone():
+            continue  # Das Neue stammt aus mehreren Nachrichten, und eine davon fehlt noch
         _put(c, r["tbl"], r["row"], json.loads(r["new"]))
         c.execute("UPDATE replaced SET undone = 0 WHERE id = ?", (r["id"],))
 
@@ -548,17 +563,15 @@ def _index() -> dict:
 def _rebuild() -> dict:
     """Die Liste der Welten fehlt oder ist unlesbar (Stromausfall): aus den Ordnern neu aufbauen. Die jüngste je Art ist die aktive."""
     with _lock:
-        out = {}
-        for f in (DIR / "worlds").glob("*/world.db"):
-            try:
-                c = sqlite3.connect(f"file:{f.as_posix()}?mode=ro", uri=True, timeout=5)
-                try:
-                    m = {k: json.loads(v) for k, v in c.execute("SELECT key, value FROM meta WHERE key IN ('title', 'kind', 'created')")}
-                finally:
-                    c.close()
-                out[f.parent.name] = {"kind": m["kind"], "title": m.get("title", ""), "created": m.get("created", 0)}
-            except (sqlite3.Error, KeyError, ValueError):
-                continue
+        out, lost = {}, []
+        for folder in sorted(p for p in (DIR / "worlds").glob("*") if p.is_dir()):
+            # Ist die Datei selbst auch kaputt, steht das Nötige in der neuesten Sicherung. Beim Öffnen holt _rescue sie dann zurück
+            files = [folder / "world.db", *sorted((DIR / "backup" / folder.name).glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True)]
+            m = next((m for f in files if f.is_file() and (m := _about(f))), None)
+            if m:
+                out[folder.name] = {"kind": m["kind"], "title": m.get("title", ""), "created": m.get("created", 0)}
+            elif any(folder.glob("world.db*")):
+                lost.append(folder)
         for k, v in out.items():
             if any(o["kind"] == v["kind"] and (o["created"], i) > (v["created"], k) for i, o in out.items()):
                 v["archived"] = True
@@ -566,8 +579,26 @@ def _rebuild() -> dict:
             _save_index(out)
             for k, v in out.items():
                 if not v.get("archived"):
-                    (DIR / "worlds" / k / "hinweis.txt").write_text("Die Liste der Chats war nicht mehr lesbar und wurde aus den Chat-Dateien neu aufgebaut. Es fehlt nichts.", encoding="utf-8")
+                    (DIR / "worlds" / k / "hinweis.txt").write_text("Die Liste der Chats war nicht mehr lesbar und wurde aus den Chat-Dateien neu aufgebaut. "
+                                                                        + (f"Nicht lesbar waren: {', '.join(map(str, lost))}." if lost else "Es fehlt nichts."), encoding="utf-8")
         return out
+
+
+def _about(file: Path) -> dict | None:
+    """Art, Titel und Alter einer Welt aus ihrer Datei. None: beschädigt. Nur gerade gesperrt: RuntimeError."""
+    try:
+        c = sqlite3.connect(f"file:{file.as_posix()}?mode=ro", uri=True, timeout=5)
+        try:
+            m = {k: json.loads(v) for k, v in c.execute("SELECT key, value FROM meta WHERE key IN ('title', 'kind', 'created')")}
+        finally:
+            c.close()
+        return m if "kind" in m else None
+    except sqlite3.OperationalError as e:
+        if re.search(r"locked|busy", str(e)):
+            raise RuntimeError(LOCKED) from e
+        return None
+    except (sqlite3.Error, ValueError):
+        return None
 
 
 def _save_index(d: dict):

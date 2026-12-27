@@ -98,7 +98,7 @@
   {"key": "telefon_falsch", "wo": "büro", "erzählen": 2, "text": "Jemand hat im Büro angerufen und eine Pizza bestellt. Du hast die Bestellung aufgenommen."},
   {"key": "praktikant", "wo": "büro", "erzählen": 1, "text": "Ein Bewerber hat Herrn Kaulen für den Hausmeister gehalten."},
   {"key": "tacker", "wo": "büro", "erzählen": 1, "text": "Es gibt im Büro eine neue Liste, in die man sich eintragen muss, wenn man den guten Tacker nimmt."},
-  {"key": "fenster_buero", "wo": "büro", "erzählen": 1, "text": "Torben und Yasmin streiten seit heute früh darüber, ob gelüftet wird."},
+  {"key": "fenster_buero", "wo": "büro", "erzählen": 1, "text": "Torben und Yasmin streiten seit dem Morgen darüber, ob gelüftet wird."},
   {"key": "scheidung", "wo": "büro", "erzählen": 2, "text": "Ein Mandant hat gefragt, ob er seine Scheidung von der Steuer absetzen kann und ob du ihm dabei zuhörst."},
   {"key": "geburtstag_buero", "wo": "büro", "erzählen": 1, "text": "Im Büro wurde für einen Geburtstag gesammelt, und keiner wusste, für wessen."},
   {"key": "steuerbescheid", "wo": "büro", "erzählen": 2, "text": "Du hast einem Mandanten 1.100 Euro zurückgeholt. Er hat sich mit einem Kugelschreiber bedankt."},
@@ -110,7 +110,7 @@
   {"key": "tuer", "wo": "zuhause", "erzählen": 2, "text": "Du hast beim falschen Stockwerk den Schlüssel ins Schloss gesteckt. Jemand hat von innen gefragt, wer da ist."},
   {"key": "gaertner", "wo": "zuhause", "erzählen": 2, "text": "Du hast bei deinem Krimi auf Seite 30 auf den Gärtner getippt. Auf Seite 31 war der Gärtner tot."},
   {"key": "platte", "wo": "zuhause", "erzählen": 1, "text": "Du hast eine Platte wiedergefunden, die du seit einem Jahr suchst. Sie war in der falschen Hülle."},
-  {"key": "ruhe", "wo": "zuhause", "erzählen": 1, "text": "Du hast den ganzen Abend mit niemandem geredet und fandest es gut."},
+  {"key": "ruhe", "wo": "zuhause", "uhr": [20.5, 21.7], "erzählen": 1, "text": "Du hast den ganzen Abend mit niemandem geredet und fandest es gut."},
   {"key": "tasse", "wo": "zuhause", "erzählen": 2, "text": "Deine Lieblingstasse ist kaputtgegangen. Der Henkel ist noch heil."},
   {"key": "nudeln", "wo": "zuhause", "erzählen": 1, "text": "Du hast Nudeln für eine Person gemacht. Es sind jetzt Nudeln für fünf."},
   {"key": "handwerker_zettel", "wo": "zuhause", "erzählen": 2, "text": "Im Hausflur hängt ein Zettel: „An den, der es war: Ich weiß es.“ Keiner weiß, worum es geht."},
@@ -148,8 +148,8 @@
   {"key": "heuschnupfen", "wo": "immer", "erzählen": 1, "monate": [4, 5], "text": "Du hast Heuschnupfen und siehst aus, als hättest du geweint."},
   {"key": "migraene", "wo": "immer", "erzählen": 1, "abstand": 45, "text": "Du hast seit dem Mittag Kopfschmerzen."},
   {"key": "traum", "wo": "morgens", "erzählen": 2, "text": "Du hast geträumt, dass du im Büro die Abgabe verpasst, und bist um vier aufgestanden, um nachzusehen."},
-  {"key": "verschlafen", "werktag": true, "wo": "morgens", "erzählen": 2, "text": "Du hast zum ersten Mal seit zwei Jahren verschlafen und warst trotzdem vor Torben da."},
-  {"key": "kaffee_leer", "wo": "morgens", "erzählen": 2, "text": "Heute früh war kein Kaffee mehr da."},
+  {"key": "verschlafen", "werktag": true, "wo": "morgens", "uhr": [8.4, 8.9], "erzählen": 2, "text": "Du hast zum ersten Mal seit zwei Jahren verschlafen und warst trotzdem vor Torben da."},
+  {"key": "kaffee_leer", "wo": "morgens", "erzählen": 2, "text": "Morgens war kein Kaffee mehr da."},
   {"key": "wecker", "werktag": true, "wo": "morgens", "erzählen": 1, "text": "Du bist eine Stunde zu früh aufgestanden, weil du dich beim Wecker verguckt hast."}
  ],
  "geschichten": [
@@ -159,7 +159,7 @@
    [5, 16.8, "Der Handwerker für die Heizung war da, hat genickt und gesagt, er braucht ein Teil."],
    [11, 17, "Der Handwerker hat das Teil eingebaut. Die Heizung klopft nicht mehr. Sie pfeift nicht, sie tropft nicht. Du traust der Sache nicht."]]},
   {"key": "nachbarstreit", "teile": [
-   [0, 18.5, "Im Hausflur steht seit heute ein Schrank. Niemand weiß, wem er gehört."],
+   [0, 18.5, "Im Hausflur steht auf einmal ein Schrank. Niemand weiß, wem er gehört."],
    [3, 18.2, "An dem Schrank im Hausflur klebt jetzt ein Zettel: „Bis Freitag weg!“"],
    [6, 19, "Unter dem Zettel am Schrank klebt ein zweiter: „Welcher Freitag?“"],
    [9, 18, "Der Schrank im Hausflur ist weg. Dafür steht da jetzt ein Stuhl."]]},
@@ -169,7 +169,7 @@
    [8, 16, "Du hast die Teamleitung abgesagt. Für den Aufpreis redest du nicht jeden Tag mit Torben."],
    [12, 10, "Yasmin wird Teamleiterin. Torben hat ihr gratuliert, als hätte er Zahnschmerzen."]]},
   {"key": "schachgegner", "teile": [
-   [0, 21.2, "Du spielst seit heute eine lange Schachpartie gegen jemanden, der sich „Oberst Kurt“ nennt."],
+   [0, 21.2, "Du hast eine lange Schachpartie angefangen, gegen jemanden, der sich „Oberst Kurt“ nennt."],
    [3, 21, "Oberst Kurt hat dir im Schach einen Läufer abgenommen und „tja“ geschrieben."],
    [7, 21.5, "Du hast Oberst Kurt in der Falle, und er denkt seit einem Tag über einen Zug nach."],
    [9, 20.8, "Du hast gegen Oberst Kurt gewonnen. Er hat geschrieben: „Glück.“"]]},
@@ -195,7 +195,7 @@
    [13, 18, "Nora stand plötzlich vor der Tür, mit Brötchen und ohne Vorwarnung. Es war ein guter Tag."]]},
   {"key": "wette_yasmin", "teile": [
    [0, 12.4, "Du hast mit Yasmin gewettet, dass Torben es keine Woche schafft, nicht von seinem Auto zu reden."],
-   [2, 11, "Torben hat heute fast von seinem Auto geredet. Yasmin hat ihn unterbrochen, um die Wette zu retten."],
+   [2, 11, "Torben hat fast von seinem Auto geredet. Yasmin hat ihn unterbrochen, um die Wette zu retten."],
    [3, 10.5, "Torben hat von seinem Auto geredet. Yasmin schuldet dir ein Mittagessen."]]},
   {"key": "steuerkurs", "teile": [
    [0, 15, "Herr Kaulen will dich auf eine Fortbildung nach Bonn schicken, drei Tage, Hotel mit Frühstück."],

@@ -15,6 +15,7 @@ import uuid as uuidlib
 
 from .. import config, notify, nvml
 from ..engine import ENGINE, is_chat
+from ..jobqueue import LOW
 from . import clock, db, digest, group, guard, jobs, llm, mind, packages, people, scene, turn, world
 
 SETTLE = 1.2          # so lange nach der letzten Nachricht wartet die Antwort
@@ -42,7 +43,8 @@ _digests: dict[tuple, dict] = {}   # Chat -> {upto, at, tries}
 _typing: dict[tuple, float] = {}
 _warmed = 0.0
 _ticks: dict[str, float] = {}      # Welt -> wann ihr Leben zuletzt weitergerechnet wurde
-_rest: dict[str, float] = {}       # Welt -> bis dahin meldet sich niemand (nach dem Aufwachen, ohne Platz auf der Karte)
+_full: dict[str, float] = {}       # Welt -> bis dahin passt das Sprachmodell nicht auf die Karte
+_rest: dict[str, float] = {}       # Welt -> bis dahin meldet sich niemand (nach dem Aufwachen)
 _free_since: float | None = None   # seit wann der PC nichts Wichtiges zu tun hat
 _started = False
 _recovered: set[str] = set()       # Welten, deren unterbrochene Antworten nach dem Start schon wieder vorgemerkt sind
@@ -113,6 +115,9 @@ _LEAVE = re.compile(r"\b(?:lass|lasst) mich (?:(?:bitte|einfach|endlich|jetzt|ma
                     r"\bmeld\w* dich (?:(?:bitte|einfach|jetzt) )*(?:nicht mehr|nie wieder|nicht wieder|nie mehr)\b|\b(?:will|möchte) kein\w* kontakt\b|\bkein kontakt mehr\b|\bhör auf,? mir zu schreiben\b", re.I)
 
 
+_BACK = re.compile(r"\b(?:sorry|spaß|scherz|war nicht so gemeint|doch nicht|tut mir leid)\b", re.I)
+
+
 # ------------------------------------------------------------------ schreiben
 def _clean(text: str) -> str:
     """Unsichtbares und Steuerzeichen weg. Verbundene Emojis (🤷‍♂️) und solche, die Python noch nicht kennt, bleiben ganz."""
@@ -150,7 +155,7 @@ def send(k: str, text: str, uid: str, reply: int | None = None) -> dict:
         c.execute(f"DELETE FROM message WHERE chat = ? AND {HIDDEN} AND sender != ?", (chat, now, now, me["id"]))
         mid = db.insert(c, "message", chat=chat, sender=me["id"], text=text, uuid=uid, reply_to=reply, extra=extra, w_at=w_at, at=now, visible=now, pushed=1)
         c.execute("UPDATE chat_member SET seen = ? WHERE chat = ? AND person = ?", (mid, chat, me["id"]))
-        c.execute("UPDATE chat SET rev = rev + 1, contact = ? WHERE id = ?", ("pause" if w.kind == "alltag" and _LEAVE.search(text) and "?" not in text else "offen", chat))
+        c.execute("UPDATE chat SET rev = rev + 1, contact = ? WHERE id = ?", ("pause" if w.kind == "alltag" and _left(c, chat, me["id"], w_at) else "offen", chat))
         more = {}
         if w.kind == "rollenspiel":
             more = {"rest": min(scene.ROUND, len(people.members(c, chat)))}
@@ -166,6 +171,17 @@ def send(k: str, text: str, uid: str, reply: int | None = None) -> dict:
     _stop_job(before)
     changed(w.id, chat)
     return {"id": mid, "neu": True}
+
+
+def _left(c, chat: int, me: int, n: float) -> bool:
+    """Will er seine Ruhe? Das gilt auch, wenn er gleich danach noch etwas nachschiebt („ich mein das ernst“)."""
+    for r in c.execute("SELECT text FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL AND kind = 'text' AND w_at > ? AND id > "
+                       "(SELECT COALESCE(MAX(id), 0) FROM message WHERE chat = ? AND sender != ? AND deleted IS NULL AND kind IN ('text', 'gelesen')) ORDER BY id DESC", (chat, me, n - 600, chat, me)).fetchall():
+        if _LEAVE.search(r[0]) and "?" not in r[0]:
+            return True
+        if _BACK.search(r[0]):
+            return False
+    return False
 
 
 def _plan(c, chat: int, due: float, **more) -> dict | None:
@@ -295,7 +311,7 @@ def _turn_job(job: dict, cancelled):
     try:
         (scene if p["kind"] == "szene" else turn).run(job, cancelled)
     except llm.NoRoom:  # Unterhalten sich die Figuren von selbst, hört das Gespräch eben auf
-        _end(db.world(p["welt"]), p["chat"], p["rev"], None if job.get("background") else {"state": "wartet", "due": clock.real() + RETRY, "text": BUSY_TEXT}, p["mark"])
+        _end(db.world(p["welt"]), p["chat"], p["rev"], None if job["prio"] == LOW else {"state": "wartet", "due": clock.real() + RETRY, "text": BUSY_TEXT}, p["mark"])
 
 
 for _k in ("zug", "szene"):
@@ -476,6 +492,8 @@ def _live(w: db.World) -> float:
 
 def _reach_out(w: db.World, i: dict, now: float) -> float:
     typed, urgent = _typing.get((w.id, i["chat"])), i["reason"] == "sprung"
+    if now < _full.get(w.id, 0):
+        return max(1.0, _full[w.id] - now)
     if typed is not None and time.monotonic() - typed < 20:
         return 20
     if i["reason"] == "nachtrag" and not llm.LLM.alive():  # für einen Nachsatz wird kein Modell geladen
@@ -492,11 +510,13 @@ def _reach_out(w: db.World, i: dict, now: float) -> float:
                 if turn.deliver(w, i["id"], json.loads(i["prepared"]), "offen"):
                     changed(w.id, i["chat"])
                 return 1
-            if not llm.LLM.alive():
-                try:
-                    llm.plan(turn.MODEL, llm.vram_room(), llm.ram_free())
-                except llm.NoRoom:
-                    return 60
+            if not llm.LLM.alive() and _images_lately():
+                return 60
+    if not llm.LLM.alive():
+        try:
+            llm.plan(turn.MODEL, llm.vram_room(), llm.ram_free())
+        except llm.NoRoom:
+            return 60
     with w.write() as c:
         if not c.execute("UPDATE impulse SET state = 'eingereiht' WHERE id = ? AND state = 'offen'", (i["id"],)).rowcount:
             return 1
@@ -508,7 +528,9 @@ def _write_ahead(w: db.World, n: float) -> float:
     """Für „auch beim Spielen“: die nächste Nachricht schon schreiben, solange Platz ist."""
     with w.read() as c:
         i = c.execute("SELECT i.* FROM impulse i JOIN chat ch ON ch.id = i.chat WHERE i.state = 'offen' AND i.reason IN ('frei', 'nachholen') AND i.w_from > ? AND i.w_from < ? AND ch.turn IS NULL "
-                      "AND (i.prepared IS NULL OR (i.prepared != '' AND json_extract(i.prepared, '$.rev') != ch.rev)) ORDER BY i.w_from LIMIT 1", (n, n + 10 * 3600)).fetchone()
+                      "AND (i.prepared IS NULL OR (i.prepared != '' AND json_extract(i.prepared, '$.rev') != ch.rev)) "
+                      # immer nur eine je Chat: Die zweite wüsste nichts von der ersten und erzählte dasselbe
+                      "AND NOT EXISTS (SELECT 1 FROM impulse o WHERE o.chat = i.chat AND o.state = 'offen' AND o.prepared != '' AND json_extract(o.prepared, '$.rev') = ch.rev) ORDER BY i.w_from LIMIT 1", (n, n + 10 * 3600)).fetchone()
         last = c.execute("SELECT MAX(w_at) FROM message WHERE chat = ?", (i["chat"],)).fetchone()[0] if i else None
     if i is None or last and n - last < world.TALKING or ENGINE.waiting("impuls"):
         return 60
@@ -518,13 +540,14 @@ def _write_ahead(w: db.World, n: float) -> float:
 
 def _own_job(job: dict, cancelled):
     p = job["params"]
-    if job.get("background") and not llm.LLM.alive() and _images_lately():
+    if job["prio"] == LOW and not llm.LLM.alive() and _images_lately():
+        _full[p["welt"]] = clock.real() + 60
         job["status"], job["message"] = "abgebrochen", "Erst die Bilder"
         return
     try:
         turn.own(job, cancelled)
     except llm.NoRoom:
-        _rest[p["welt"]] = clock.real() + 120
+        _full[p["welt"]] = clock.real() + 120
         job["status"], job["message"] = "abgebrochen", "Kein Platz"
 
 

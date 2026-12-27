@@ -138,14 +138,18 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
             break
     if not scored:  # alles nur zu lang: lieber das Kürzeste nehmen und auf die ersten Nachrichten kürzen, als gar nichts
         for g in sorted((g for g in got if g["why"] == "zu lang"), key=lambda g: sum(len(m.split()) for m in g["msgs"][:2])):
-            if not problem(g["msgs"][:2]):
-                scored.append(g | {"msgs": g["msgs"][:2], "note": 4})
-                break
-    if not scored:
+            why = problem(g["msgs"][:2])
+            if not why or why in check.STYLE and not check.broken("\n".join(g["msgs"][:2])):
+                scored.append(g | {"msgs": g["msgs"][:2], "note": 6 if why else 4})
+                if not why:
+                    break
+    if not scored or min(g["note"] for g in scored) > 6:  # auch, wenn der Rest noch schlechter ist: „ist er alt?“ auf „mein papa ist im krankenhaus“
         soft = [g for g in got if g["why"] in check.STYLE and not check.broken("\n".join(g["msgs"])) and guard.scan("\n".join(g["msgs"])).level != "nein"]
         old = {" ".join(re.findall(r"\w+", r.lower())) for r in recent[-6:]}
         soft = [g for g in soft if " ".join(re.findall(r"\w+", " ".join(g["msgs"]).lower())) not in old]  # wörtlich dasselbe dann doch nicht
-        scored = [g | {"note": 5 + (g["why"] in ("Schablone", "wiederholt sich selbst"))} for g in soft]
+        soft = list({"\n".join(g["msgs"]): g for g in soft}.values())[:6]
+        if soft:
+            scored += [g | {"note": s + 2 + (g["why"] in ("Schablone", "wiederholt sich selbst"))} for g, s in zip(soft, _judge(srv, x, [g["msgs"] for g in soft], rng))]
     chat = _log(x, [t for t in x["turns"][-(9 if x["group"] else 6):] if t[0] != "zeit"])
     ranked = sorted(scored, key=lambda g: g["note"])
     if x["new"] and len(ranked) > 1 and ranked[0]["msgs"]:
@@ -245,8 +249,6 @@ def commit(w: db.World, x: dict, r: dict, job: dict) -> bool:
     """Alle Nachrichten auf einmal speichern, sichtbar nacheinander – nur, wenn seitdem nichts Neues kam."""
     from . import chats
     t, mood = clock.real(), {"haltung": r["haltung"]}
-    if r.get("gedanke") and guard.scan(r["gedanke"]).level == "ok":
-        mood["gedanke"] = r["gedanke"]
     with w.write() as c:
         if not _still(c, job["params"]):
             return False
@@ -341,6 +343,9 @@ def deliver(w: db.World, imp: int, ready: dict, state: str) -> bool:
             return False
         rev = c.execute("SELECT rev FROM chat WHERE id = ?", (i["chat"],)).fetchone()[0]
         n = clock.now(c)
+        if world.stale(c, i["chat"], i["person"], ready["why"], n):  # Davon war inzwischen schon die Rede: etwas anderes schreiben
+            c.execute("UPDATE impulse SET prepared = NULL, state = ? WHERE id = ?", ("offen" if state == "offen" else "verfallen", imp))
+            return False
         if rev != ready["rev"] or world.hold(c, i, n) is not None:
             c.execute("UPDATE impulse SET state = 'verfallen' WHERE id = ?", (imp,))
             return False
@@ -349,7 +354,8 @@ def deliver(w: db.World, imp: int, ready: dict, state: str) -> bool:
         _write(c, x, ready["msgs"], {"haltung": ready["haltung"], "anlass": ready["why"]["key"]}, f"impuls-{imp}", clock.real())
         if ready["why"].get("event"):
             c.execute("UPDATE perception SET told = 1 WHERE event = ? AND person = ?", (ready["why"]["event"], i["person"]))
-        c.execute("UPDATE impulse SET state = 'erledigt', w_done = ?, reason = ? WHERE id = ?", (n, json.dumps(ready["why"], ensure_ascii=False), imp))
+        c.execute("UPDATE impulse SET state = 'erledigt', w_done = ?, reason = ?, prepared = NULL WHERE id = ?", (n, json.dumps({"key": ready["why"]["key"]}, ensure_ascii=False), imp))
+        c.execute("UPDATE chat SET turn = NULL WHERE id = ? AND json_extract(turn, '$.state') = 'fehler'", (i["chat"],))  # Sie schreibt wieder: Die alte Fehlermeldung ist erledigt
         if crowd:  # Darauf reagieren die anderen, wenn der PC noch frei ist
             from . import chats
             chats._plan(c, i["chat"], clock.real(), rest=random.Random(f"{imp}:wer").choice((1, 2, 2)), leise=1)

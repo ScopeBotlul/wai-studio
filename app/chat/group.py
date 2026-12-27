@@ -53,11 +53,11 @@ def _facts(c, fig: dict, me: dict, chat: int, first: int, since: int, asks: str)
         out.append("WAS HIER ALLE ÜBER {me} WISSEN\n" + "\n".join("- " + mind._dated(f) for f in shared[-12:]))
     if mild := [f for f in private if f["slot"] in MILD][-8:]:
         out.append("WAS NUR DU ÜBER {me} WEISST (nicht aus der Gruppe; hier behältst du es für dich)\n" + "\n".join("- " + f["text"] for f in mild))
-    old = c.execute("SELECT text FROM summary WHERE chat = ? AND stale = 0 AND replaced IS NULL AND last < ? AND first > ? ORDER BY last", (chat, first, since)).fetchall()
+    old = c.execute(f"SELECT text FROM summary WHERE chat = ? AND {db.SUMMARY} AND replaced IS NULL AND last < ? AND first > ? ORDER BY last", (chat, first, since)).fetchall()
     if old:
         out.append("WAS IN DER GRUPPE BISHER WAR\n" + "\n".join(r["text"] for r in old))
     names = check.topics(me["name"] + " " + fig["name"])
-    own = [f["text"] for f in private if "?" in asks and check.topics(f["text"]) & check.topics(asks) - names][:2]  # fragt er selbst danach, darf sie es sagen
+    own = [f["text"] for f in private if check.is_question(asks) and check.topics(f["text"]) & check.topics(asks) - names][:2]  # fragt er selbst danach, darf sie es sagen
     return "\n\n".join(out), shared, private, own
 
 
@@ -69,7 +69,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     rel = people.relation(c, who, me["id"])
     fig["tok"] = fig["tok"] | {"seit": clock.since(rel["w_since"] or n, n)}
     since = c.execute("SELECT joined FROM chat_member WHERE chat = ? AND person = ?", (chat, who)).fetchone()[0]
-    cut = max(since, c.execute("SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND stale = 0", (chat,)).fetchone()[0])
+    cut = max(since, c.execute(f"SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND {db.SUMMARY}", (chat,)).fetchone()[0])
     ms = [m for m in mind._fit(mind.rows(c, chat, cut), HISTORY) if m["kind"] == "text"]
     names = mind.names(c, chat)
     turns, used = mind.to_turns(ms, me, who, n, names)

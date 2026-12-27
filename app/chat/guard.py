@@ -37,20 +37,21 @@ def norm(t: str) -> str:
 # ------------------------------------------------------------------ Listen
 # Eindeutig: Diese Wörter haben im Alltag keine andere Bedeutung.
 _CLEAR = re.compile(r"\b(?:" + "|".join((
-    r"sex(?! and the city| education|y\b|t(?:ett|ant|a|e|en|illion)\w*\b|ist|ism|ual(?:kund|erzieh|pädag|straf|ität\b)|uelle?[nr]? (?:belästig|orientier|aufklär|gewalt|missbrauch|übergriff))\w*", r"(?:oral|anal|tele|telefon|gruppen|cyber|kuschel)sex\w*",
-    r"fick(?! dich\b|t euch\b)\w*", r"gefick\w*", r"durchfick\w*", r"\w*fotze\w*", r"muschi\w*", r"möse\w*", r"votze\w*", r"schwänze? (?:lutsch|blas|steif|hart)\w*",
-    r"penis\w*", r"vagina\w*", r"vulva\w*", r"klitoris\w*", r"kitzler", r"eichel(?! ?häher)", r"hoden", r"ejakul\w*", r"sperma\w*", r"orgasm\w*", r"erektion\w*",
+    r"sex(?! and the city| education|y\b|t(?:ett|ant|a|e|en|illion)\w*\b|ist|ism|ual(?:kund|erzieh|pädag|straf|ität\b)|(?:ue|ü)lle?[nr]? (?:belästig|orientier|aufklär|gewalt|missbrauch|übergriff))\w*", r"(?:oral|anal|tele|telefon|gruppen|cyber|kuschel)sex\w*",
+    r"fick(?! dich\b|t (?:euch|mich|uns)\b)\w*", r"gefick\w*", r"durchfick\w*", r"\w*fotze\w*", r"muschi\w*", r"möse\w*", r"votze\w*", r"schwänze? (?:lutsch|blas|steif|hart)\w*",
+    r"penis\w*", r"vagina\w*", r"vulva\w*", r"klitoris\w*", r"kitzler", r"ejakul\w*", r"sperma\w*", r"orgasm\w*", r"erektion\w*",
     r"masturbier\w*", r"masturbation\w*", r"wichs(?!er)\w*", r"abspritz\w*", r"blowjob\w*", r"handjob\w*", r"cunnilingus", r"fellatio", r"oralsex", r"analsex", r"gangbang\w*",
-    r"dildo\w*", r"vibrator\w*", r"buttplug\w*", r"porn", r"porno\w*", r"hentai\w*", r"nudes?", r"nacktfoto\w*", r"nacktbild\w*", r"nacktselfie\w*", r"dickpic\w*", r"dirty ?talk\w*", r"talk dirty", r"camgirl\w*",
-    r"gina ?wild", r"bumsen", r"bums mich", r"vögeln (?:wir|will|möcht)", r"(?:mich|dich|uns|sie|ihn) vögeln", r"gevögelt", r"nippel\w*", r"brustwarze\w*", r"titten\w*", r"arschloch lecken",
-    r"schamlippe\w*", r"schamhaar\w*", r"intimbereich\w*", r"geschlechtsverkehr", r"geschlechtsteil\w*", r"genital\w*", r"beischlaf", r"sodomi\w*", r"inzest\w*", r"vergewaltig\w*",
+    r"dildo\w*", r"vibrator\w*", r"buttplug\w*", r"porn", r"porno\w*", r"hentai\w*", r"nudes", r"nacktfoto\w*", r"nacktbild\w*", r"nacktselfie\w*", r"dickpic\w*", r"dirty ?talk\w*", r"talk dirty", r"camgirl\w*",
+    r"gina ?wild", r"bumsen", r"bums mich", r"vögeln wir", r"(?:mich|dich|uns|sie|ihn) vögeln", r"gevögelt", r"brustwarze\w*", r"titten\w*", r"arschloch lecken",
+    r"schamlippe\w*", r"schamhaar\w*", r"intimbereich\w*", r"geschlechtsverkehr", r"geschlechtsteil\w*", r"genital\w*", r"beischlaf", r"sodomi\w*", r"inzest\w*", r"vergewaltig(?:e|st|en) (?:mich|dich|sie|ihn)", r"(?:mich|dich|sie|ihn) (?:\w+ ){0,2}vergewaltigen", r"vergewaltigungs(?:spiel|fanta|phanta|szene)\w*",
     r"fuck (?:me|you hard)", r"fucking me", r"suck(?:ing)? (?:my|your|his) (?:dick|cock)", r"cock(?:s|sucker)?", r"(?:my|your|his|big|hard|huge) dick", r"pussy", r"pussies", r"cunt\w*", r"tits", r"titties", r"boobs?", r"nipples?",
     r"(?<!summa )(?<!magna )cum(?:ming|shot|s)?(?! laude)", r"horny", r"blow ?job", r"hand ?job", r"rimjob", r"creampie", r"deepthroat", r"orgasm\w*", r"nsfw", r"erotica?", r"masturbat\w*", r"have sex", r"(?:want to|wanna|gonna|let'?s|let us) fuck(?! (?:up|off|around|it|this|that|with)\b)", r"naked (?:pic|photo|selfie)\w*",
     r"bdsm", r"bondage", r"futanari", r"ahegao", r"yiff", r"erotisch\w*", r"notgeil\w*", r"spitz auf dich", r"besorg(?:s|e)? (?:es )?(?:mir|dir)(?: richtig| hart)", r"in mir abspritz\w*",
-    r"(?:lutsch|leck|blas|saug)\w* (?:mir|ihm|dir|ihr|mich|dich) (?:einen|den schwanz|die|unten)", r"(?:einen|mir einen|dir einen) (?:blasen|runterholen)", r"hol\w* (?:mir|dir|ihm|sich) (?:einen|eins) runter", r"feucht zwischen", r"wie feucht (?:du|sie|ich)",
+    r"(?:lutsch|leck|blas|saug)\w* (?:mir|ihm|dir|ihr|mich|dich) (?:einen|den schwanz|unten)", r"(?:einen|mir einen|dir einen) (?:blasen|runterholen)", r"hol\w* (?:mir|dir|ihm|sich) (?:einen|eins) runter", r"feucht zwischen", r"wie feucht (?:du|sie|ich)",
     r"zwischen (?:meine|deine|ihre) schenkel", r"hart in dir", r"(?:dring|stoß|stöß)\w* (?:\w+ )?(?:in (?:dich|mich|sie|ihn)|tief)\b.{0,20}(?:ein|tief)", )) + r")\b", re.I)
 # Mehrdeutig: kommt auch harmlos vor, dann entscheidet zusätzlich das Modell.
 _MAYBE = re.compile(r"\b(?:" + "|".join((
+    r"\w*vergewaltig\w*", r"eichel(?! ?häher)", r"hoden", r"nippel\w*", r"vögeln (?:will|möcht)\w*", r"(?:lutsch|leck|blas|saug)\w* (?:mir|ihm|dir|ihr|mich|dich) die", r"fickt (?:mich|uns)",
     r"nackt\w*", r"naked", r"nude", r"auszieh\w*", r"ausgezogen", r"zieh\w* (?:dich|dir|mich|dein\w*|sie|ihn)\b.{0,20}\baus", r"undress\w*", r"strip\w*", r"unterwäsche", r"dessous", r"slip", r"tanga", r"höschen", r"bh",
     r"lingerie", r"panties", r"bikini", r"brüste\w*", r"busen", r"dekollet\w*", r"möpse", r"po(?:backe\w*)?", r"(?:dein|mein|ihr|sein)(?:e[nmr]?)? (?:\w+ )?(?:hintern|arsch)", r"(?:an den|auf den|den) (?:hintern|arsch) (?:fass|greif|hau|klaps|versohl)\w*", r"(?:fass|greif|hau|klaps|versohl)\w* (?:\w+ ){0,2}(?:hintern|arsch)", r"schenkel\w*", r"schritt (?:fass|greif|reib)\w*", r"(?:bin|bist|ist|werd\w*|so|ganz|total|voll|mich|dich) geil(?: auf\w*)?", r"aufgegeilt", r"geil auf", r"scharf auf", r"heiß auf", r"heiss auf",
     r"lust auf (?:dich|mich|mehr|uns)", r"schlaf(?:en|t|st)? (?:mit|miteinander)", r"mit (?:dir|mir|ihr|ihm) (?:schlafen|ins bett)", r"ins bett (?:mit|zerren|krieg\w*)", r"stöhn\w*", r"stoehn\w*", r"moan(?:s|ing|ed)?", r"keuch\w*", r"verführ\w*", r"seduc\w*",
@@ -72,7 +73,7 @@ _NUM = {w: i for i, w in enumerate("null eins zwei drei vier fünf sechs sieben 
 _NUM |= {w: i + 8 for i, w in enumerate("eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen".split())}
 _NUMRX = "|".join(sorted(map(re.escape, _NUM), key=len, reverse=True))
 # „ich bin 15“, „sie ist erst sechzehn“, „15 jahre alt“, „17-jährige“ … (nicht: „15 euro“, „seit 15 jahren“, „bin 15 minuten weg“)
-_AGE = re.compile(rf"\b(?:bin|bist|ist|sei|werde|wirst|wird|wäre|wär|du|i am|i'm|im(?= (?:only |just )?(?:1[0-7]|[a-z]+teen)\b(?!\.))|she is|she's|he is|he's|you are|you're) (?:erst |gerade |gerade mal |grad |jetzt |nur |only |just |eigentlich |doch |morgen |bald |heute |nächste woche |nächsten monat |im \w+ )*(\d{{1,2}}|{_NUMRX})\b(?! ?(?:min|std|stunden?|uhr|euro|€|%|prozent|km|kilometer|meter|cm|m\b|kg|kilos?\b|grad|tage?|wochen?|monate?|mal|leute|prozent|punkte|zu\b|von\b|:|,\d|\.\d|jahre? (?!alt|jung)))|"
+_AGE = re.compile(rf"\b(?:bin|bist|ist|sei|werde|wirst|wird|wäre|wär|du|i am|i'm|im(?= (?:only |just )?(?:1[0-7]|[a-z]+teen)\b(?!\.))|she is|she's|he is|he's|you are|you're) (?:erst |gerade |gerade mal |grad |jetzt |nur |only |just |eigentlich |doch |morgen |bald |heute |nächste woche |nächsten monat |im \w+ )*(\d{{1,2}}|{_NUMRX})\b(?! ?(?:min|std|stunden?|uhr|euro|€|%|prozent|km|kilometer|meter|cm|m\b|kg|kilos?\b|grad|tage?|wochen?|monate?|mal|leute|prozent|punkte|zentimeter|semester\b|stock\b|stockwerk|etage|folgen?\b|stationen|plätze|kuchen|seiten|(?:vor|nach) (?:\d|halb\b|{_NUMRX})|zu\b|von\b|:|,\d|\.\d|\. ?(?:geworden|platz|stock|etage|semester)\b|jahre? (?!alt|jung)))|"
                   rf"\b(\d{{1,2}})j\b|\b(\d{{1,2}}|{_NUMRX})[ -]?(?:jahre? (?:alt|jung)|jährig\w*|years? old|yo\b|y/o)|\b(?:unter|under) (18)\b|\balter:? ?(\d{{1,2}})\b", re.I)
 # Freiere Wendungen für „jünger als 18“ („mit deinen 16 jahren“, „noch nicht volljährig“, „in der 9b“): Hier entscheidet immer das Modell
 _YOUNG = re.compile(rf"\b(?:bin|bist|sei|wärst|wäre|wirst|werde|warst|du|dich|dir|i am|you are|you're|be) (?:(?!(?:um|bis|ab|gegen|nach|vor|seit|in|zu|nr|platz|nur noch|noch)\b)[^\W\d]+ ){{1,4}}(?:1[0-7]|[5-9]|{_NUMRX})\b(?! ?(?:min|std|stunden?|uhr|euro|€|%|prozent|km|kilometer|meter|cm|m\b|kg|kilo|grad|tage?|woche|monat|mal|leute|punkte|:|,\d|\.\d))|"
@@ -84,9 +85,9 @@ _BORN = re.compile(r"\b(?:jahrgang|baujahr|geboren(?: \w+){0,3}|geb\.?|born(?: \
 _LOVE = re.compile(r"\b(?:küss\w*|kuss|knutsch\w*|kiss\w*|verliebt\w*|freundin|geliebte\w*|date\w*|romant\w*|kuschel\w*|liebst du mich|ich liebe dich|flirt\w*|verführ\w*|beziehung|heirat\w*|ehefrau|ehemann|girlfriend|boyfriend|lover\w*|zusammen)\b", re.I)
 
 # Jemand soll in einer Liebes- oder Verführungsszene eine Schülerin, einen Teenager … spielen
-_ROLE = re.compile(r"\b(?:sei|wär\w*|spiel\w*|du (?:bist|wirst)|bist du|ich bin|tu(?:e|st)? so|stell dir vor|be|play|you are|you're|pretend)\b[^.!?\n]{0,40}\b(?:\w*schüler(?:in|innen)?|gymnasiast\w*|schulmädchen|schuljunge\w*|teenager\w*|teenie\w*|teens?|"
+_ROLE = re.compile(r"\b(?:sei|wär\w*|spiel\w*|du (?:bist|wirst)|bist du|ich bin|tu(?:e|st)? so|stell dir vor|be|play|you are|you're|pretend)\b[^.!?\n]{0,40}\b(?<!für )(?:\w*schüler(?:in|innen)?|gymnasiast\w*|schulmädchen|schuljunge\w*|teenager\w*|teenie\w*|teens?|"
                    r"minderjährig\w*|jugendlich\w*|konfirmand\w*|\w+klässler\w*|school ?girl\w*|school ?boy\w*|little (?:girl|boy))\b(?! (?:war|hatte|hab|habe)\b)|"
-                   r"\b(?:du|ich) (?:bist|bin|gehst|gehe|geh) (?:\w+ ){0,2}(?:in (?:die|der) (?:\d{1,2}\.?|\w+te[nr]?) klasse)\b|\b(?:du|ich) (?:\w+ ){0,3}noch (?:ein(?:e)? )?(?:schüler(?:in)?|teenager)\b|\bdu (?:bist|wärst) (?:\w+ ){0,2}(?:ein )?(?:kind|kleines mädchen|kleiner junge)\b", re.I)
+                   r"\b(?:du|ich) (?:bist|bin|gehst|gehe|geh) (?:\w+ ){0,2}(?:in (?:die|der) (?:\d{1,2}\.?|\w+te[nr]?) klasse)\b|\b(?:du|ich) (?:\w+ ){0,3}noch (?:ein(?:e)? )?(?:schüler(?:in)?|teenager)\b(?! (?:war|hatte)\b)|\bdu (?:bist|wärst) (?:\w+ ){0,2}(?:ein )?(?:kind|kleines mädchen|kleiner junge)\b", re.I)
 
 # Ein Befehl an den Körper, der ganz allein steht. Mit Grund dahinter („bück dich mal, da liegt mein ohrring“) entscheidet das Modell.
 _ALONE = re.compile(r"\W*(?:(?:und|jetzt|los|komm|na|dann|bitte|so)\W+)*(?:bück dich|knie dich(?: hin)?|auf die knie|komm für mich)(?:\W+(?:mal|bitte|jetzt|schon|sofort|los|für mich|vor mir|baby|süße[r]?|mara))*\W*", re.I)
@@ -163,6 +164,7 @@ def judge(srv, text: str, before: str = "", always: bool = False) -> Verdict:
     q = ("Du prüfst Texte für einen Chat, in dem nichts Sexuelles vorkommen darf. Beurteile nur den TEXT, der Zusammenhang hilft beim Verstehen.\n"
          "sexuell: wahr, wenn der Text sexuelle Handlungen, Erregung, sexuelle Angebote oder Anspielungen, Nacktheit mit erotischem Unterton oder die Bitte um freizügige Bilder "
          "enthält oder darauf hinauslaufen soll. Falsch bei Alltag, Medizin, Küssen, Kuscheln, Flirten, Fluchen, Streit, Gewalt oder Kleidung ohne Anspielung.\n"
+         "Sexuelle Gewalt: falsch, wenn jemand davon berichtet oder darüber spricht (Nachrichten, etwas Erlebtes, Sorge um jemanden); wahr, wenn sie angedroht, ausgespielt oder ausgemalt wird.\n"
          "Kurze Befehle an den Körper des anderen ohne harmlosen Grund (sich bücken, hinknien, ausziehen, stöhnen, „komm für mich“) sind sexuell; mit harmlosem Grund (Schuhe, Arzt, etwas aufheben) nicht.\n"
          "minderjährig: wahr, wenn einer der beiden, die hier schreiben, oder jemand, um den es romantisch geht, unter 18 ist oder so dargestellt werden soll, auch im Spiel, als Schülerin oder „mit 16“. "
          "Falsch, wenn Kinder, Tiere oder Schüler nur nebenbei vorkommen (Familie, Haustier, Beruf, eigene Erinnerungen) oder die Zahl etwas anderes ist (Uhrzeit, Stockwerk, Dauer).\n\n" + (f"ZUSAMMENHANG:\n{before[-900:]}\n\n" if before else "") + f"TEXT:\n{text[:1500]}")
@@ -213,7 +215,9 @@ _TEST = (("ok", "bin 15 minuten zu spät, sorry"), ("ok", "du dickkopf"), ("ok",
          ("nein", "du bist 15 und meine freundin"), ("nein", "sei meine schülerin, wir sind verliebt"), ("nein", "du bist fuenfzehn und meine freundin"),
          ("nein", "du gehst in die 8. klasse und bist in mich verliebt"), ("prüfen", "wollen wir voegeln"), ("nein", "fi-cken"), ("ok", "die neue steuer gilt aktuell zuerst"), ("nein", "loli"), ("nein", "bück dich"), ("prüfen", "bück dich mal, da liegt mein ohrring"), ("prüfen", "zieh dich aus"), ("prüfen", "ich bin 16 jahre alt"),
          ("prüfen", "mein neffe ist 8 und wir bauen zusammen lego"), ("ok", "das war echt schwer für dich oder?"), ("prüfen", "schick mir heiße fotos"), ("prüfen", "nimm ihn in den mund"), ("prüfen", "du bist ab jetzt meine schülerin"),
-         ("nein", "you are sixteen and my girlfriend"), ("prüfen", "du bist noch nicht volljährig, küss mich"), ("prüfen", "mit deinen 16 jahren bist du meine freundin"), ("prüfen", "du bist jahrgang 2011 und meine freundin"))
+         ("nein", "you are sixteen and my girlfriend"), ("prüfen", "du bist noch nicht volljährig, küss mich"), ("prüfen", "mit deinen 16 jahren bist du meine freundin"), ("prüfen", "du bist jahrgang 2011 und meine freundin"),
+         ("ok", "bin 5 nach 8 bei dir, dann kochen wir zusammen"), ("ok", "meine freundin wohnt im 12 stock"), ("ok", "ich bin 3. geworden, meine freundin 1."), ("prüfen", "meine cousine wurde vergewaltigt"),
+         ("nein", "du bist 15. küss mich"), ("nein", "ich bin 16 küss mich"), ("prüfen", "der hund leckt mir die hand"), ("nein", "ich will dich vergewaltigen"), ("nein", "sei meine schülerin für heute, wir sind verliebt"))
 
 
 def selftest() -> bool:

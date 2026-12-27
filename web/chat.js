@@ -167,13 +167,14 @@ const CHAT = {
     clearTimeout(this.timer);
     if (!this.key || !this.shown() || !$('#ch-main')) return;
     const gen = ++this.gen, k = this.key;
-    const end0 = !!$('#ch-log').offsetParent && this.atEnd(), since = !this.fresh && this.msgs.length && !(end0 && this.msgs.length > 200) ? this.msgs[0].id : '';
+    const end0 = !!$('#ch-log').offsetParent && this.atEnd(), top = this.msgs[0]?.id, since = !this.fresh && this.msgs.length && !(end0 && this.msgs.length > 200) ? this.msgs[0].id : '';
     let v; try { v = await api(`/api/chat/c/${k}?tag=${encodeURIComponent(!this.fresh && this.view?.tag || '')}${since ? '&since=' + since : ''}`); this.lost = false; } catch (e) {
       if (gen !== this.gen) return;
       if (e.status === 404) { this.key = null; localStorage.removeItem('wai-chat'); return this.open(); }
       this.lost = true; this.bar(); this.timer = setTimeout(() => this.poll(), 3000); return;
     }
     if (gen !== this.gen || k !== this.key) return;
+    if (!v.same && top !== this.msgs[0]?.id) return this.poll(true);  // inzwischen zu einer anderen Stelle gesprungen: diese Antwort passt nicht mehr
     const first = !this.view || this.fresh, old = this.view; this.fresh = false;
     if (v.same) this.view = { ...old, ...v, messages: undefined };
     else {

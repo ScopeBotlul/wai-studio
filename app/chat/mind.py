@@ -197,7 +197,7 @@ def _facts_block(c, fig: dict, me: dict, stage: str, chat: int, first_id: int, n
         out.append("SO HABT IHR EUCH KENNENGELERNT\n" + people.fill(a["text"], me["tok"] | {"Wann": "Am " + clock.date_label(met)}))
     if pick:
         out.append("WAS DU ÜBER {me} WEISST\n" + "\n".join("- " + _dated(f) for f in pick))
-    old = c.execute("SELECT text FROM summary WHERE chat = ? AND stale = 0 AND replaced IS NULL AND last < ? ORDER BY last", (chat, first_id)).fetchall()
+    old = c.execute(f"SELECT text FROM summary WHERE chat = ? AND {db.SUMMARY} AND replaced IS NULL AND last < ? ORDER BY last", (chat, first_id)).fetchall()
     if old:
         out.append("WAS ZWISCHEN EUCH BISHER WAR\n" + "\n".join(r["text"] for r in old))
     return "\n\n".join(out), fs, {f["id"] for f in pick}
@@ -220,7 +220,7 @@ def recall(c, fig: dict, me: dict, stage: str, query: str, facts: list[dict], sh
         if len(out) == 2:
             break
     out += [_dated(f) for f in facts if f["id"] not in shown_ids and check.topics(f["text"]) & tp][-2:]
-    if _PAST.search(query) or "?" in query:
+    if _PAST.search(query) or check.is_question(query):
         out += search_old(c, chat, me, fig, query, first_id, n)
     return out[:4]
 
@@ -317,7 +317,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     fig, n = people.figure(c, who), at or clock.now(c)
     rel = people.relation(c, who, me["id"])
     fig["tok"] = fig["tok"] | {"seit": clock.since(rel["w_since"] or n, n)}
-    cut = c.execute("SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND stale = 0", (chat,)).fetchone()[0]
+    cut = c.execute(f"SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND {db.SUMMARY}", (chat,)).fetchone()[0]
     ms = [m for m in _fit(rows(c, chat, cut)) if m["kind"] in ("text", "gelesen")]
     turns, used = to_turns(ms, me, who, n)
     first = used[0] if used else cut + 1
@@ -346,6 +346,9 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
         extra.append(g)
     if own and own.get("event"):
         lived = [own["event"]]
+    if not own and world.birthday(c, chat, who, me["id"], n):
+        done = any(re.search(r"glückwunsch|geburtstag|alles gute|alles liebe", m["text"], re.I) for m in mine if clock.day(m["w_at"]) == clock.day(n))
+        extra.insert(0, people.fill("Heute hat {me} Geburtstag" + (", gratuliert hast du schon." if done else "."), me["tok"]))
     if th := None if own else threads(c, fig, me, about, away, n):
         extra.append(f"Noch offen zwischen euch (Stand {clock.ago(th['w_at'], n)}): {th['text']}")
     knows = {f["slot"]: f["text"] for f in facts if f["slot"] in ("beruf", "alter", "wohnort")}
@@ -355,7 +358,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
             "system": system(fig, rel["stage"], me, facts_text), "state": state, "calm": calm, "doing": doing, "extra": extra, "knows": knows, "said": said, "now": n, "thread": own.get("thread") if own else th and th["id"], "lived": lived,
             "own": people.fill(own["text"], me["tok"] | fig["tok"]) if own else None,
             "told": "\n".join([facts_text, *(f["text"] for f in facts), *(t for w, t in turns[:len(turns) - len(new)] if w == "ich")]),
-            "may_be_silent": bool(own) and own["key"] == "nachtrag" or bool(new) and "?" not in query and len(hers) >= 3 and [] not in hers[-SILENT:],
+            "may_be_silent": bool(own) and own["key"] == "nachtrag" or bool(new) and not check.is_question(query) and len(hers) >= 3 and [] not in hers[-SILENT:],
             "fresh": [m["id"] for m in after if m["kind"] == "text" and "schutz" not in m["extra"]],
             "check_ids": [m["id"] for m in ms if m["sender"] == me["id"] and m["extra"].get("schutz") == "prüfen"],
             "last_mine": mine[-1]["id"] if mine else 0, "last": query, "asks": query, "cue": "", "group": None, "names": {me["id"]: me["name"], who: fig["name"]}}
@@ -363,7 +366,8 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
 
 def tail(x: dict, hint: str) -> str:
     me, query = x["me"], x["asks"]
-    t = f"[Jetzt: {clock.label(x['now'])}. Das weißt du, {'die anderen wissen' if x['group'] else me['name'] + ' weiß'} davon nur, was {'hier steht' if x['group'] else 'ihr geschrieben habt'}: {x['state']}"
+    feast = clock.feast(x["now"])
+    t = f"[Jetzt: {clock.long_label(x['now'])}{f' ({feast})' if feast else ''}. Das weißt du, {'die anderen wissen' if x['group'] else me['name'] + ' weiß'} davon nur, was {'hier steht' if x['group'] else 'ihr geschrieben habt'}: {x['state']}"
     for line in x["extra"]:
         t += " " + line.rstrip() + ("" if line.rstrip()[-1:] in ".!?“" else ".")
     for slot in check.asked(query):

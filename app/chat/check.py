@@ -14,7 +14,8 @@ _CLOCK = re.compile(r"^\W*\d{1,2}[:.]\d{2}\W*$")
 _PHONE = re.compile(r"(?<!\d)(?:\+?\d[\d /-]{6,}\d)(?!\d)")
 _LINK = re.compile(r"https?://|www\.|\b[\w-]+\.(?:de|com|net|org)\b", re.I)
 PRICE = re.compile(r"\b\d+(?:[.,]\d+)?\s?(?:€|euro\b)", re.I)
-COSTS = re.compile(r"\bwas (?:kostet|kosten|zahlst|verdienst|hast du .{0,30}bezahlt)|\bwie ?viel\b|\bwie teuer\b", re.I)  # er fragt nach einem Betrag
+COSTS = re.compile(r"\bwas (?:kostet|kosten|zahlst|verdienst|hast du .{0,30}bezahlt)|\bwie ?viel\b|\bwie teuer\b|\bwas soll\w* .{0,25}kosten\b|\bwas (?:willst|verlangst|hättest|nimmst|kriegst?|bekommst?|möchtest) (?:.{0,25}\b(?:dafür|für)\b|du\W*$)|"
+                   r"\bpreis(?:e|vorschlag)?\b|\bangebot\b|\bwetten?\b", re.I | re.M)  # er fragt nach einem Betrag
 _PHOTO = re.compile(r"\b(?:hier|guck|schau)\b[^.?!]{0,20}\b(?:foto|bild|selfie)\b|\b(?:foto|bild|selfie) (?:ist )?(?:geschickt|gesendet|kommt)\b", re.I)
 _SEES = re.compile(r"\bdu siehst (?!das|du|es|ja|schon|mal)[^.?!\n]{0,40}\baus\b|\bsiehst du [^.?!\n]{0,20}\baus\b", re.I)
 _EN = {"the", "you", "and", "what", "that", "this", "with", "your", "have", "just", "know", "really", "about", "because"}
@@ -31,40 +32,42 @@ _NEVER = re.compile(r"\bmein (?:hirn|kopf) macht überstunden\b|\barchäologisch
 _TICS = [re.compile(p, re.I) for p in (r"\bwenigstens\b", r"\bpriorität", r"\bmonitor\b", r"\boder (?:hast|bist|willst|ist|war|starrst|wird) [^?]{4,}\?",
                                        r"\bwarum (?:fragst du|die frage|willst du (?:das )?wissen)", r"^\W*klingt nach", r"^\W*ok ok\b", r"\bdu bist (?:echt|wirklich|ja) (?!da\b|lieb|süß|toll)",
                                        r"\bhoffnungslos", r"\bfall für\b", r"\bpasst (?:ja |echt )?zu (?:dir|dein)", r"\bhoffentlich verl", r"\bnicht (?:mehr )?zu retten\b")]
+_FEELS = re.compile(r"\b(?:scheiße|scheisse|shit|fuck|mist|oh|oje|ach|autsch|krass|puh|tut mir (?:leid|echt leid)|das ist (?:hart|übel|mies))\b", re.I)  # davor ist „wie gehts dir?“ keine Floskel
 _BROKEN = re.compile(r"\bschlafst\b|\bdie hat dich doch nicht mehr alle\b|[\[\]{}]")
 _QUEST = re.compile(r"^(?:und |ja |ok |na |oder )?(?:(?:was|wie|wo|wer|wann|warum|wieso|woher|wohin|womit|welche[rsn]?)\s+(?:\w+\s+)?(?:hast|bist|willst|kannst|musst|machst|meinst|kommst|gehst|"
                     r"krieg|mach|soll|hab|bin|hat|ist|war|wars|gehts|heißt|kostet|soll|willste|haste|biste)\b)", re.I)  # „kannst du vergessen“ ist keine Frage
-_NO_QUEST = re.compile(r"\begal\b|^(?:und |ja |na )?(?:was|wie|wer) (?:hab|bin|hat|ist|war) (?:ich|der|die|das)\b", re.I)  # „was hab ich gelacht“, „wann ist mir egal“
+_NO_QUEST = re.compile(r"^(?:und |ja |ok |na |oder )?(?:was|wie|wo|wer|wann|warum|wohin) (?:du|er|sie|es|ihr|wir|ich|man) |^wer \w+ ist$|^wer hat, |\begal\b|^(?:und |ja |na )?(?:was|wie|wer) (?:hab|bin|hat|ist|war) (?:ich|der|die|das)\b", re.I)  # „was hab ich gelacht“, „wann ist mir egal“
 
 # Fragen des Nutzers nach sich selbst: Was die Figur nicht weiß, darf sie nicht behaupten.
 _ASKED = {"beruf": re.compile(r"\b(?:als was|was)\b.{0,12}\b(?:arbeite ich|ich arbeite|ich beruflich|mach ich beruflich)\b|\b(?:was|wie) (?:ist|war|heißt) (?:noch ?mal )?mein(?:e[nm])? (?:beruf|job)\b|"
                                r"\b(?:weißt|kennst|errätst|rate?) (?:du )?(?:\w+ ){0,2}mein(?:en)? (?:beruf|job)\b|\bwas mein (?:beruf|job) ist\b", re.I),
           "alter": re.compile(r"\bwie alt (?:bin ich|ich bin)\b", re.I),
           "wohnort": re.compile(r"\bwo (?:wohne ich|ich wohne|wohn ich)\b", re.I)}
-_HINT = {"beruf": re.compile(r"\bich arbeite\b|\barbeite (?:als|bei|in)\b|\bmein(?:e[mnr]?)? (?:arbeit|job|beruf|chef\w*|firma|büro|schicht|kolleg\w*)\b|\b(?:ausbildung|azubi|lehrling|studier\w*|uni)\b|"
+_HINT = {"beruf": re.compile(r"\bich arbeite\b(?! (?:heute?|morgen|länger|noch|grade?|gerade)\b)|\barbeite (?:als|bei|in)\b|\bmein(?:e[mnr]?)? (?:arbeit|job|beruf|chef\w*|firma|büro|schicht|kolleg\w*)\b|\b(?:ausbildung|azubi|lehrling|studier\w*|uni)\b|"
                                r"\bbin (?:von beruf |gelernte?r? |auch |ja |doch )?(?!(?:wieder|immer|hier|sicher|leider|lieber|später|besser|eher|weiter|runter|rüber|drüber|super|sauer|locker|schwer|allein|darin|drin|dahin|schneller|unter|über|einer|dieser|bitter|heiser|"
                                r"nüchtern|munter|clever|euer|der|weiterhin|ohnehin|vorhin|mittendrin|kein|dein|mein|ein|hin|in)\b)\w+(?:er|in|ist|ent|eur|mann|frau|kraft)\b", re.I),
-         "alter": re.compile(r"\b(?:bin|werde|geworden|alt)\b.{0,15}\b\d{2}\b(?! ?(?:uhr|min|std|stunde|sekunde|tage|euro|€|%|km|kilo|prozent|[:.,]\d))|\b\d{2}\b.{0,10}\b(?:jahre alt|geworden|alt)\b|\bgeburtstag\b", re.I),
-         "wohnort": re.compile(r"\bwohn\w*|\bkomm\w* aus\b|\bbin aus\b|\bzieh\w* (?:nach|um)\b|\bhier in \w+", re.I)}
+         "alter": re.compile(r"\b(?:bin|werde|geworden|alt)\b.{0,15}\b\d{2}\b(?! ?(?:uhr|min|std|stunde|sekunde|tage|euro|€|%|km|kilo|prozent|[:.,]\d))|\b\d{2}\b.{0,10}\b(?:jahre alt|geworden|alt)\b|\b\d{2}\.? geburtstag\b", re.I),
+         "wohnort": re.compile(r"\bwohn\w*|\bkomm\w* aus (?!de[mr] (?:bett|dusche|haus|arbeit|büro|keller|stau)\b)|\bbin aus\b|\bzieh\w* (?:nach|um)\b|\bhier in \w+", re.I)}
 _UNKNOWN = {"beruf": "{Mes} Beruf kennst du nicht.", "alter": "Wie alt {me} ist, weißt du nicht.", "wohnort": "Wo {me} wohnt, weißt du nicht."}
 _HERS = re.compile(r"\bwas (?:machst|arbeitest) du\b|\bdein(?:en?|em)? (?:job|beruf|arbeit)\b|\bdu (?:denn |eigentlich |so )*beruflich\b|\barbeitest du\b", re.I)
 _GUESS = re.compile(r"\brate?\b(?: mal)?|\bschätz|\btipp\b|\bwas (?:glaubst|denkst|meinst) du\b", re.I)     # er lässt raten
 _TIP = re.compile(r"\btipp|\bschätz|\bhöchstens\b|\bungefähr\b|\bso um die\b|\bbestimmt\b|\bwahrscheinlich\b", re.I)  # sie rät
 _GREET = re.compile(r"^\W*(?:gute[nr]? (?:nacht|morgen|abend|tag)(?: \w+)?|schlaf (?:gut|schön)(?: \w+)?|schönen? (?:abend|tag|feierabend|wochenende)|frohe[sn]? [\w ]+|guten rutsch|bis (?:dann|morgen|später|gleich))\W*$", re.I)
 _MY = re.compile(r"\b(?:wie (?:heißt|hieß|alt ist)|wer ist|was ist|wo (?:wohnt|lebt|arbeitet|ist|steht)|welche\w* \w+ (?:hat|ist)|was für \w+ \w+ (?:hat|ist))\s+"
-                 r"(?:noch ?mal |eigentlich |denn |gleich )*mein(?:e[nmrs]?)?\s+([a-zäöüß]{3,})\W*$", re.I | re.M)
-_NOT_KNOWN = re.compile(r"\b(?:nee|nein|nö|ne|keine ahnung|weiß (?:ich )?nicht|sag|hattest|hast du|nicht gesagt|nie gesagt|erzählt|gemerkt|nope)\b|\b(?:woher|wo|was|wie|wieso|warum|wer|echt|testest|willst du)\b[^.!?\n]*\?|^\W*(?:hast du das |schon |selbst )*vergessen\W*$", re.I)
+                 r"(?:noch ?mal |eigentlich |denn |gleich )*mein(?:e[nmrs]?)?\s+([a-zäöüß]{3,})(?: (?:nochmal|noch mal|noch|eigentlich|denn|gleich|jetzt|so))*\W*$|"
+                 r"\bwie (?:noch ?mal |eigentlich )*mein(?:e[nmrs]?)?\s+([a-zäöüß]{3,}) (?:nochmal |noch mal |eigentlich |jetzt )*(?:heißt|hieß)\b", re.I | re.M)
+_NOT_KNOWN = re.compile(r"\bweiß (?:ich )?(?:\w+ ){1,2}nicht\b|\b(?:nee|nein|nö|ne|nie|ka|kein(?:en)? plan|überfragt|alt genug|verrat\w*|frag (?:deine|mal|wen)|gute frage|nicht (?:gefragt|verraten|erwähnt)|musst du mir|keine ahnung|weiß (?:ich )?nicht|sag|hattest|hast du|nicht gesagt|nie gesagt|erzählt|gemerkt|nope)\b|\b(?:woher|wo|was|wie|wieso|warum|wer|echt|testest|willst du)\b[^.!?\n]*\?|^\W*(?:hast du das |schon |selbst )*vergessen\W*$", re.I)
 
 
 # Wo sie gerade ist und was sie tut, sagt sie nur, wenn es jemand wissen will
 _HERE = re.compile(r"^\W*(?:ich )?(?:bin|sitz\w*|lieg\w*|steh\w*|häng\w*)\b[^.?!\n]{0,25}\b(?:zu ?hause|daheim|im bett|heimweg|heimgekommen|unterwegs|im büro|auf (?:der )?arbeit|in der (?:bahn|küche|badewanne)|"
                    r"im (?:bus|zug)|auf dem sofa|auf der couch)\b[^?\n]*$", re.I)
 _WHERE = re.compile(r"^\W*(?:hey|hi|hallo|na|moin|morgen|guten?|huhu|yo|servus|n?abend)\b|\bwo (?:bist|steckst|treibst)\b|\bwas (?:machst|machste|treibst|tust|geht|gibts|gibt's|läuft)\b|\bwach\b|\b(?:bei|und) (?:dir|du|selbst)\b|"
-                    r"\bstör|\b(?:zeit|feierabend|fertig|angekommen|schläfst|arbeitest|kommst|treff\w*|unterwegs|vorbei|hause|bett|büro|arbeit|heim|müde|schlaf\w*)\b|\bhast du .{0,20}(?:vor|frei)\b", re.I)
+                    r"\bstör|\b(?:zeit|feierabend|fertig|angekommen|schläfst|arbeitest|kommst|treff\w*|unterwegs|vorbei|hause|bett|büro|arbeit|heim|müde|schlaf\w*|bock|lust|komm|rüber|vorbeikommen|ruf|anruf\w*|telefonier\w*|kino|essen gehen|spielen wir|wollen wir|sollen wir|antwortest|meldest|tür)\b|\bhast du .{0,20}(?:vor|frei)\b", re.I)
 _PLAIN = set("""abend bestimmt meistens manchmal trotzdem natürlich genau stimmt schlecht leute sachen machst findest finde glaube glaubst denke denkst meinst meine
  brauche brauchst brauch bleibt bleib bleiben besser gleich später wieder immer schnell richtig falsch komisch lieber niemand keiner jemand irgendwann überhaupt zumindest
  ehrlich gesagt sicher anders weiter vorher nachher danach zwischen während deshalb nämlich endlich passiert passt klingt hoffentlich hätte wäre würde könntest solltest
- minuten stunden wochen nächste nächstes nächsten montag dienstag mittwoch donnerstag freitag samstag sonntag schreibst redest frage fragst antwort""".split())
+ überlegt verloren team gleiches minuten stunden wochen nächste nächstes nächsten montag dienstag mittwoch donnerstag freitag samstag sonntag schreibst redest frage fragst antwort""".split())
 
 
 def words(t: str) -> list[str]:
@@ -104,7 +107,7 @@ def tidy(msgs: list[str], loose: bool = False) -> list[str]:
             m = " ".join(w if len(w) > 1 and w.isupper() else w.lower() for w in m.split())
             m = re.sub(r"(?<=[a-zäöüß])\.$", "", m)
         out.append(m)
-    while len(out) > 1 and _STOCK.match(out[-1]):
+    while len(out) > 1 and _STOCK.match(out[-1]) and not ("geht" in out[-1].lower() and _FEELS.search(out[-2])):
         out.pop()
     return [m + "?" if re.search(r"[a-zäöüß]$", m, re.I) and _QUEST.match(m) and len(m) < 90 and not _NO_QUEST.search(m)
             and not re.match(r"^(?:was|wie) (?:ist|war) (?:das|der|die) \w+$", m, re.I) else m for m in out]
@@ -117,7 +120,7 @@ def asked(last: str) -> list[str]:
 
 def unknown(last: str, knows: dict, said: str) -> list[str]:
     """Davon das, was die Figur nicht wissen kann: weder gemerkt noch im sichtbaren Verlauf angedeutet."""
-    told = "\n".join(s for s in re.split(r"\n|(?<=[.!?])\s+", said) if not asked(s))  # die Frage selbst verrät nichts
+    told = "\n".join(s for s in re.split(r"\n|(?<=[.!?])\s+", said) if not asked(s) and not re.search(r"\b(?:wohnst|arbeitest|bist) du\b|\bdu (?:wohnst|arbeitest)\b", s, re.I))  # die Frage selbst verrät nichts
     return [k for k in asked(last) if not knows.get(k) and not _HINT[k].search(told)]
 
 
@@ -139,12 +142,45 @@ def never_told(last: str, told: str) -> str | None:
     m = _MY.search(last)
     if not m or asked(last):
         return None
-    word = next((b for a, b in _KIN if m.group(1).lower() in a), None)
-    return m.group(1) if word and not any(re.search(rf"\w*{w}", told, re.I) for w in word.split()) else None
+    who = m[1] or m[2]
+    word = next((b for a, b in _KIN if who.lower() in a), None)
+    return who if word and not any(re.search(rf"\w*{w}", told, re.I) for w in word.split()) else None
 
 
 # Nur unschön, nicht falsch: Bleibt sonst nichts übrig, ist so eine Antwort besser als keine
-STYLE = {"wiederholt die Nachricht des Nutzers", "wiederholt sich selbst", "aus den Beispielen abgeschrieben", "Wendung schon benutzt", "reitet auf einem Thema herum", "sagt ungefragt, was sie gerade tut", "Schablone", "Schablone schon benutzt"}
+STYLE = {"wiederholt die Nachricht des Nutzers", "wiederholt sich selbst", "aus den Beispielen abgeschrieben", "Wendung schon benutzt", "reitet auf einem Thema herum", "sagt ungefragt, was sie gerade tut", "Schablone", "Schablone schon benutzt", "falsche Uhrzeit nachgefragt"}
+
+
+_ASKING = re.compile(r"^\W*(?:(?:und|ja|na|hey|ok|oder|sag mal|mara|lena|nora)\W+)*(?:was|wie|wo|wer|wann|warum|wieso|woher|wohin|womit|welche\w*|hast|bist|kommst|gehst|willst|magst|kannst|machst|darf|soll|sollen wir|wollen wir|können wir|treffen wir)\b", re.I | re.M)
+
+
+def is_question(t: str) -> bool:
+    """Im Messenger lassen viele das Fragezeichen weg."""
+    return "?" in t or bool(_ASKING.search(t))
+
+
+def nouns(t: str) -> set[str]:
+    """Hauptwörter eines Satzes: Nur daran erkennt man, worum es geht („guten Tacker“ passt nicht zu „guten Morgen“)."""
+    return {w.lower()[:7] for w in re.findall(r"(?<![.!?:„] )(?<!^)\b[A-ZÄÖÜ][a-zäöüß]{3,}", t)}
+
+
+_HOUR = dict(zip("1 2 3 4 5 6 7 8 9 10 11 12".split(), "eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf".split()))
+_OFFER = re.compile(r"\?|\btreff\w*|\bwollen wir\b|\bkönn(?:en|ten) (?:wir|uns)\b|\bwir könnten\b|\bkino\b|\bpasst\b|\boder halb\b", re.I)
+
+
+def _wrong_time(t: str, last: str) -> bool:
+    """„ich um halb fünf“ – „halb vier?“ Verhandeln über einen Vorschlag darf sie natürlich."""
+    word = lambda h: _HOUR.get(h.lower(), h.lower())  # noqa: E731
+    half = {word(h) for h in re.findall(r"\bhalb (\w+)", last, re.I)}
+    return bool(half) and not _OFFER.search(last) and any(word(m[2]) not in half and not m[1] for m in re.finditer(r"\b(eher |lieber |oder |besser |dann )?(?:um )?halb (\w+)\s*\?", t, re.I))
+
+
+def _unasked(m: str, last: str, doing: str) -> bool:
+    """Sagt diese Nachricht nur, was sie gerade tut? Fragen und Sätze an ihn sind etwas anderes, auch wenn dasselbe Wort darin steht."""
+    if re.search(r"\bauch\b", m, re.I):
+        return False
+    now = nouns(doing)
+    return bool(_HERE.search(m)) or "?" not in m and len(m.split()) > 2 and not re.search(r"\b(?:du|dir|dich|dein\w*|ihr|euch)\b", m, re.I) and any(near(w, now) and not near(w, topics(last)) for w in topics(m))
 
 
 def broken(t: str) -> bool:
@@ -175,8 +211,7 @@ def hard(msgs: list[str], *, last: str, context: str, state: str, recent: list[s
         return "sieht den Nutzer im Chat"
     if _PHOTO.search(t) and not photo:
         return "behauptet ein Foto"
-    half, mine = re.findall(r"\bhalb (\w+)", last, re.I), re.findall(r"\bhalb (\w+)\s*\?", t, re.I)
-    if half and any(m.lower() not in [h.lower() for h in half] for m in mine):  # „ich um halb fünf“ – „halb vier?“
+    if _wrong_time(t, last):
         return "falsche Uhrzeit nachgefragt"
     if "beruf" in asked(last) and not _HERS.search(last) and job and job in t.lower() and job not in (knows.get("beruf", "") + said).lower():
         return "verwechselt sich mit dem Nutzer"
@@ -198,7 +233,7 @@ def hard(msgs: list[str], *, last: str, context: str, state: str, recent: list[s
     old = [topics(r) for r in recent[-8:]]
     if any(near(w, topics(state)) and any(near(w, o) for o in old) for w in mine if w not in _TOO_PLAIN):
         return "reitet auf einem Thema herum"
-    if last and not _WHERE.search(last) and any((_HERE.search(m) or any(near(w, topics(doing)) and not near(w, topics(last)) for w in topics(m))) and not re.search(r"\bauch\b", m, re.I) for m in msgs):
+    if last and not _WHERE.search(last) and any(_unasked(m, last, doing) for m in msgs):
         return "sagt ungefragt, was sie gerade tut"
     if _BROKEN.search(t):
         return "Zeichenmüll oder kaputte Wendung"

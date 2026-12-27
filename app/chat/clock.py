@@ -214,5 +214,11 @@ def holiday(t: float) -> str | None:
     return holidays(d.year).get(d)
 
 
+def feast(t: float) -> str | None:
+    """Feiertag oder Festtag, der kein Feiertag ist"""
+    d = local(t).date()
+    return {(12, 24): "Heiligabend", (12, 31): "Silvester"}.get((d.month, d.day)) or holiday(t)
+
+
 def free_day(t: float) -> bool:
     return local(t).weekday() >= 5 or holiday(t) is not None
