@@ -3,7 +3,7 @@ const PHOTO = {
   // -------------------------------------------- zeichnen
   /* Mit fester Größe, damit beim Laden nichts springt */
   img(p, wide, high) {
-    if (!p?.url) return '<span class="hint">Dieses Bild gibt es nicht mehr.</span>';
+    if (!p?.url) return `<span class="hint">${p?.check ? 'Dieses Bild wird noch geprüft.' : 'Dieses Bild gibt es nicht mehr.'}</span>`;  // eingelesen: erst prüfen, dann zeigen
     const k = Math.min(1, wide / (p.w || wide), high / (p.h || high));
     return `<button class="ph-open" data-a="pic" data-src="${esc(p.url)}" title="Groß ansehen"><img src="${esc(p.url)}" width="${Math.round((p.w || wide) * k)}" height="${Math.round((p.h || high) * k)}" alt="${esc(p.alt || 'Foto')}"></button>`;
   },
@@ -100,7 +100,7 @@ const PHOTO = {
         : n ? `<p class="hint">Such dir eins aus. Es ist auch die Vorlage für alle späteren Bilder, damit ${esc(d.name)} immer gleich aussieht.${d.picture ? ' Das jetzige bleibt, bis du ein anderes nimmst.' : ''}</p>
           <div class="ph-faces">${d.faces.map(pic).join('')}</div>
           <div class="mk-acts"><button class="btn primary" data-p="take" ${this.picked ? '' : 'disabled'}>Dieses nehmen</button><button class="btn" data-p="more" ${d.lack ? 'disabled' : ''} title="Diese hier verschwinden, sobald die neuen da sind">↻ Andere vorschlagen</button></div>`
-        : `<div class="ph-now">${d.picture ? `<img src="${esc(d.picture)}" alt="${esc(d.name)}">` : CHAT.avatar(d.name)}<div><p>${d.picture ? `So sieht ${esc(d.name)} aus. Das Bild ist auch die Vorlage für alle späteren.` : `${esc(d.name)} hat noch kein Bild. Hier entstehen vier Vorschläge, passend zur Beschreibung der Figur. Eins davon suchst du aus.`}</p>
+        : `<div class="ph-now">${d.picture ? `<img src="${esc(d.picture)}" alt="${esc(d.name)}">` : CHAT.avatar(d.name)}<div><p>${d.picture ? `So sieht ${esc(d.name)} aus. ${d.guest ? 'Das Bild kam mit einer eingelesenen Welt und ist keine Vorlage: Auf neuen Fotos sieht das Gesicht anders aus. Mit einem neuen Profilbild von hier passt beides wieder zusammen.' : 'Das Bild ist auch die Vorlage für alle späteren.'}` : `${esc(d.name)} hat noch kein Bild. Hier entstehen vier Vorschläge, passend zur Beschreibung der Figur. Eins davon suchst du aus.`}</p>
           <p class="hint">${esc(d.lack || 'Gemalt wird auf diesem PC, das dauert etwas. Antworten im Chat kommen erst danach.')}</p></div></div>
           <div class="mk-acts"><button class="btn ${d.picture ? '' : 'primary'}" data-p="more" ${d.lack ? 'disabled' : ''}>${d.picture ? '↻ Andere vorschlagen' : '🎨 Vier Vorschläge malen'}</button>${d.picture ? '<button class="btn" data-p="none">Wieder ohne Bild</button>' : ''}</div>`)
       + (d.oops ? `<p class="err ph-oops">${esc(d.oops)}</p>` : '');

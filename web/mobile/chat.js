@@ -545,7 +545,7 @@ const Chat = {
   },
   /* Bild im Verlauf. Die Höhe steht vorher fest, damit beim Laden nichts springt */
   shot(p) {
-    return p?.url ? `<button class="c-pic" data-a="pic" style="--r:${((p.h || 1) / (p.w || 1)).toFixed(3)}"><img data-pic="${esc(p.url)}/klein" alt="${esc(p.alt || 'Foto')}"></button>` : '<i class="c-none">Dieses Bild gibt es nicht mehr.</i>';
+    return p?.url ? `<button class="c-pic" data-a="pic" style="--r:${((p.h || 1) / (p.w || 1)).toFixed(3)}"><img data-pic="${esc(p.url)}/klein" alt="${esc(p.alt || 'Foto')}"></button>` : `<i class="c-none">${p?.check ? 'Dieses Bild wird noch geprüft.' : 'Dieses Bild gibt es nicht mehr.'}</i>`;
   },
   /* Groß ansehen, durch alle geladenen Bilder dieses Chats wischen */
   album() { return this.msgs.filter(m => m.picture?.url); },

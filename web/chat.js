@@ -361,19 +361,23 @@ const CHAT = {
     const opt = (l, on) => l.map(([k, t]) => `<option value="${k}"${k === on ? ' selected' : ''}>${t}</option>`).join('');
     return `<div class="srow"><span><b>Wie oft</b><span class="hint">Am Anfang seltener, wenn ihr euch gut kennt, öfter. Antwortest du nicht, wird es von selbst still.</span></span>
         <select id="ch-o-often">${opt([['aus', 'Nie'], ['selten', 'Selten, etwa zweimal die Woche'], ['normal', 'Normal, etwa einmal am Tag'], ['oft', 'Oft, mehrmals am Tag']], v.initiative)}</select></div>
-      <div class="srow"><span><b>Wann</b><span class="hint">Schreiben braucht die Grafikkarte. Beim Spielen kommt nur, was vorher schon geschrieben war oder noch Platz findet. Gilt für alle Figuren.</span></span>
-        <select id="ch-o-when">${opt([['frei', 'Nur, wenn der PC frei ist'], ['immer', 'Immer, auch beim Spielen']], v.when)}</select></div>
+      ${v.lab ? '' : `<div class="srow"><span><b>Wann</b><span class="hint">Schreiben braucht die Grafikkarte. Beim Spielen kommt nur, was vorher schon geschrieben war oder noch Platz findet. Gilt für alle Figuren.</span></span>
+        <select id="ch-o-when">${opt([['frei', 'Nur, wenn der PC frei ist'], ['immer', 'Immer, auch beim Spielen']], v.when)}</select></div>`}
       <label class="srow"><span><b>Pause</b><span class="hint">${who === 'die Gruppe' ? 'Hier schreibt erst wieder jemand' : esc(who) + ' schreibt erst wieder'}, wenn du schreibst. Das passiert auch, wenn du „lass mich in Ruhe“ schreibst.</span></span>
         <input type="checkbox" class="tgl" id="ch-o-pause"${v.paused ? ' checked' : ''}></label>${PHOTO.option(v)}
-      <p class="hint">WAI Studio muss dafür laufen, zum Beispiel neben der Uhr. Meldungen stellst du unter Einstellungen → Benachrichtigungen ein.</p>`;
+      <p class="hint">${v.lab ? 'Das gilt nur in dieser Testwelt. Hier schreibt nur jemand von sich aus, solange du da bist, und Mitteilungen gibt es keine.' : 'WAI Studio muss dafür laufen, zum Beispiel neben der Uhr. Meldungen stellst du unter Einstellungen → Benachrichtigungen ein.'}</p>`;
   },
-  options() { this.bindOptions(modal(`<h2>Chat mit ${esc(this.view.person.name)}</h2><h3>Von sich aus schreiben</h3>${this.optionRows(this.view, this.view.person.name)}`)); },
+  options() {
+    const v = this.view, crowd = GROUP.on(v);  // Gruppen kommen nur aus der Testwelt hierher, sonst haben sie ein eigenes Fenster
+    this.bindOptions(modal(`<h2>${crowd ? esc(this.title(v)) : `Chat mit ${esc(v.person.name)}`}</h2><h3>Von sich aus schreiben</h3>${this.optionRows(v, crowd ? 'die Gruppe' : v.person.name)}`));
+  },
   bindOptions(el) {
     REFLECT.tones(el);
     PHOTO.bind(el);
     $('#ch-o-often', el).onchange = e => this.act('options', { initiative: e.target.value });
     $('#ch-o-pause', el).onchange = e => this.act('options', { pause: e.target.checked });
-    $('#ch-o-when', el).onchange = async e => { try { await post('/api/chat/when', { when: e.target.value }); this.view.tag = ''; this.poll(true); } catch (x) { toast(x.message, 'err'); } };
+    const when = $('#ch-o-when', el);  // fehlt in der Testwelt: Es gilt für den echten Chat mit
+    if (when) when.onchange = async e => { try { await post('/api/chat/when', { when: e.target.value }); this.view.tag = ''; this.poll(true); } catch (x) { toast(x.message, 'err'); } };
   },
   menu(ev) {
     if (this.view.meet) return this.pop(ev, MEET.menu());
@@ -385,7 +389,7 @@ const CHAT = {
       if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
       this.leave(w, false);
     } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {
-      if (!await ask(`Alltag und Rollenspiel endgültig löschen, mit allen Chats, Geschichten, eigenen Figuren, Erinnerungen und Sicherungen? Das lässt sich nicht zurücknehmen. Was du früher mit „Von vorn beginnen“ abgelegt hast, bleibt auf diesem PC gespeichert.${this.data.chats.some(c => c.lab) ? ' Testwelten verschwinden mit.' : ''}`, { ok: 'Endgültig löschen', danger: true })) return;
+      if (!await ask(`Alltag und Rollenspiel endgültig löschen, mit allen Chats, Geschichten, eigenen Figuren, Erinnerungen und Sicherungen? Das lässt sich nicht zurücknehmen. Was du früher abgelegt hast, bleibt auf diesem PC gespeichert und steht unter „Welten und Sicherungen“.${this.data.chats.some(c => c.lab) ? ' Testwelten verschwinden mit.' : ''}`, { ok: 'Endgültig löschen', danger: true })) return;
       this.leave(w, true);
     } }]));
   },
@@ -402,12 +406,13 @@ const CHAT = {
       const x = id === 'wai-chat' ? localStorage.getItem(id) : /^wai-chat-(?:draft|unsent)-(.+)/.exec(id)?.[1]; if (!x) continue;
       if (x === k || x.startsWith(k + '.') || !now.includes(x) && (old.includes(x) || await api(`/api/chat/c/${x}`).then(() => false, e => e.status === 404))) localStorage.removeItem(id);
     }
+    for (const m of [INSIGHT.seen, INSIGHT.notes]) for (const id of [...m.keys()]) if (!now.some(x => id.startsWith(x + ':'))) m.delete(id);  // aufgedeckte Karten und Tagebuch
   },
-  /* forever: alle Welten, der Alltag zuletzt; er nimmt seine Testwelten mit. Klappt vorher etwas nicht, ist der Chat noch eingerichtet, und man kann es noch einmal versuchen */
+  /* forever: alle Welten samt Testwelten, auch solchen aus einem früheren Alltag. Der jetzige Alltag kommt zuletzt. Klappt vorher etwas nicht, ist der Chat noch eingerichtet, und man kann es noch einmal versuchen */
   async leave(w, forever) {
     if (forever) await this.list();
     let done = true;
-    for (const x of [...(forever ? this.data.worlds.filter(x => x.kind !== 'test' && x.id !== w).map(x => x.id) : []), w]) {
+    for (const x of [...(forever ? this.data.worlds.filter(x => x.id !== w).map(x => x.id) : []), w]) {
       try { done = (await post(`/api/chat/worlds/${x}/restart`, { forever })).done && done; } catch (e) { toast(e.message, 'err'); return this.open(); }
       await this.forget(x);
     }

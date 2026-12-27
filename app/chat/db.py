@@ -23,6 +23,7 @@ from ..config import ROOT
 DIR = ROOT / "data" / "chat"
 KEEP = 7            # so viele tägliche Sicherungen bleiben
 VERSION = 1
+_OWN = re.compile(r"[0-9a-f]{24}(?:_k(?:[0-9a-f]{16})?)?\.jpg")  # so heißen die Bilder aus photo.py
 LOCKED = "Ein anderes Programm hält die Chat-Datei gerade fest. Bitte gleich noch einmal versuchen."
 
 SCHEMA = """
@@ -425,6 +426,7 @@ class World:
                         raise RuntimeError("Das Löschen ist noch nicht ganz fertig und wird gleich wiederholt.")
                     set_meta(c, "purge", todo | {"clean": True})
                 stuck = 0
+                old += self._strays(c)  # auch Bilder, die nur noch in den alten Sicherungen vorkamen
                 for p in old + (list(self.backups.iterdir()) if self.backups.is_dir() else []):  # ältere Sicherungen enthalten den Text noch
                     try:
                         p.unlink(missing_ok=True)
@@ -436,6 +438,33 @@ class World:
             finally:
                 c.close()
         self.backup("nach dem Löschen")
+
+    def _strays(self, *cs) -> list[Path]:
+        """Eigene Bilder im media-Ordner, die keiner dieser Stände kennt. Was gerade entsteht, steht schon unter „fotos.weg“ (photo._files)."""
+        there = [p for p in self.media.glob("*.jpg") if _OWN.fullmatch(p.name)]  # zuerst der Ordner: Was jetzt darin liegt, kennt die Datenbank schon
+        known = {n for c in cs for r in c.execute("SELECT file, json_extract(info, '$.klein') FROM media") for n in r}
+        known |= {n for c in cs for n in (meta(c, "fotos") or {}).get("weg", [])}
+        return [p for p in there if p.name not in known]
+
+    def tidy_media(self):
+        """Bilder entfernen, die weder jetzt noch in einer Sicherung vorkommen: Nach dem Wiederherstellen bleiben die neueren liegen, bis die letzte Sicherung mit ihnen abläuft."""
+        there, cs = [], []
+        try:
+            with self.read() as c:
+                there = self._strays(c)
+                for f in self.list_backups() if there else []:
+                    cs.append(sqlite3.connect(f"file:{f.as_posix()}?mode=ro", uri=True, timeout=5))
+                there = {*there} & {*self._strays(c, *cs)}
+        except sqlite3.Error:  # Lässt sich eine nicht lesen, bleibt alles, wie es ist
+            return
+        finally:
+            for c in cs:
+                c.close()
+        for p in there:
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:  # gesperrt: beim nächsten Mal
+                pass
 
 
 def _swap(src: Path, dst: Path):
@@ -704,17 +733,20 @@ def create(kind: str, title: str) -> World:
         raise ValueError("Unbekannte Art von Welt")
     with _lock:
         d = _index()
-        wid = datetime.now().strftime("w%y%m%d%H%M%S") + os.urandom(2).hex()
+        wid = new_id()
         d[wid] = {"kind": kind, "title": title, "created": time.time()}
         _save_index(d)
         return world(wid)
 
 
-def adopt(folder: Path, kind: str, title: str, **more) -> str:
+def new_id() -> str:
+    return datetime.now().strftime("w%y%m%d%H%M%S") + os.urandom(2).hex()
+
+
+def adopt(folder: Path, kind: str, title: str, wid: str | None = None, **more) -> str:
     """Einen fertig vorbereiteten Ordner (world.db und media) als eigene Welt aufnehmen. Bis hierher weiß niemand von ihr."""
     with _lock:
-        d = _index()
-        wid = datetime.now().strftime("w%y%m%d%H%M%S") + os.urandom(2).hex()
+        d, wid = _index(), wid or new_id()
         home = DIR / "worlds" / wid
         home.parent.mkdir(parents=True, exist_ok=True)
         _swap(folder, home)

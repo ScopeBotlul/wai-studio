@@ -2194,6 +2194,8 @@ async def _no_stale_ui(request: Request, call_next):
     p = request.url.path
     if p == "/" or p.endswith((".js", ".css", ".html")):
         resp.headers["Cache-Control"] = "no-cache"
+    elif p.startswith("/api/chat"):  # Gelöschte Chats sollen auch im Zwischenspeicher des Browsers nicht liegen bleiben
+        resp.headers["Cache-Control"] = "no-store"
     return resp
 
 

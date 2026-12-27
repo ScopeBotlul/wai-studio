@@ -42,16 +42,20 @@ _models: tuple[float, bool] = (0.0, False)
 
 
 # ------------------------------------------------------------------ geht es überhaupt?
+def real(w: db.World) -> bool:
+    """Fotos (Alltag und seine Testwelten) oder Zeichnungen (Rollenspiel)?"""
+    return w.kind != "rollenspiel"
+
+
 def lacks(w: db.World) -> str | None:
     """Was für Bilder in dieser Welt fehlt, als Satz für den Nutzer."""
     global _models
     if packages.blocked():
         return packages.blocked()
-    real = w.kind == "alltag"
-    model = not real or packages.installed("foto")
-    if look.missing(real):
+    model = not real(w) or packages.installed("foto")
+    if look.missing(real(w)):
         return "Für Bilder im Chat fehlt noch die Bildprüfung (Update-Center → Chat)." if model else "Für Fotos fehlen noch das Fotomodell und die Bildprüfung (Update-Center → Chat)."
-    if real:
+    if real(w):
         return None if model else "Für Fotos fehlt noch das Fotomodell (Update-Center → Chat)."
     if time.monotonic() - _models[0] > 20:
         from ..models import list_checkpoints
@@ -153,9 +157,13 @@ def _miss(w: db.World, mark: str, say: str = ""):
 def gone(w: db.World, chat: int, who: int):
     from . import chats
     with w.write() as c:
-        t = clock.real()
-        db.insert(c, "message", chat=chat, sender=who, kind="hinweis", text=GONE, extra={"foto": "weg"}, w_at=clock.now(c), at=t, visible=t, pushed=1)
+        _gone(c, chat, who)
     chats.changed(w.id, chat)
+
+
+def _gone(c, chat: int, who: int):
+    t = clock.real()
+    db.insert(c, "message", chat=chat, sender=who, kind="hinweis", text=GONE, extra={"foto": "weg"}, w_at=clock.now(c), at=t, visible=t, pushed=1)
 
 
 def stop(w: db.World, mark: str) -> bool:
@@ -173,7 +181,9 @@ def stop(w: db.World, mark: str) -> bool:
 def look_after(w: db.World) -> float:
     """Vom Taktgeber: verlorene Aufträge (Neustart) wieder losschicken, zu alte aufgeben, übrig gebliebene Dateien entfernen."""
     with w.read() as c:
-        b = _book(c)
+        b, new = _book(c), c.execute(f"SELECT 1 FROM media WHERE {_NEW} LIMIT 1").fetchone()
+    if new:
+        _proof_soon(w)
     for mark, o in b["auftrag"].items():
         age = time.time() - o["at"]
         with _lock:
@@ -199,12 +209,13 @@ def look_after(w: db.World) -> float:
 
 # ------------------------------------------------------------------ Dateien
 _NAME = re.compile(r"([0-9a-f]{8})([0-9a-f]{16})(?:_k([0-9a-f]{16}))?\.jpg")
-_seen: dict[str, tuple] = {}  # Datei -> Größe und Zeit, als ihr Siegel zuletzt gestimmt hat
+_GUEST = "~"  # Zusatz im Siegel: Dieses Bild kam mit einer eingelesenen Welt und wurde hier nur geprüft
+_seen: dict[str, tuple] = {}  # Datei -> (Größe und Zeit, als ihr Siegel zuletzt gestimmt hat; Zusatz)
 
 
 def _seal(stem: str, data: bytes, new: bool = False) -> str | None:
-    """Siegel im Dateinamen: Dieses Bild wurde hier gemalt und geprüft. Der Schlüssel steht in keiner gespeicherten Welt. Legt jemand ein anderes Bild hinein und
-    liest sie wieder ein, passt es nicht: Dann wird es weder gezeigt noch als Vorlage genommen."""
+    """Siegel im Dateinamen: Dieses Bild wurde hier gemalt und geprüft, oder mit _GUEST: nur geprüft. Der Schlüssel steht in keiner gespeicherten Welt. Legt jemand
+    ein anderes Bild hinein und liest sie wieder ein, passt es nicht: Dann ist es ein fremdes und wird erst einmal weder gezeigt noch als Vorlage genommen."""
     f = db.DIR / "bilder.key"
     with _lock:
         key = f.read_bytes() if f.is_file() else b""
@@ -217,19 +228,22 @@ def _seal(stem: str, data: bytes, new: bool = False) -> str | None:
     return hmac.new(key, stem.encode() + b"\0" + data, hashlib.sha256).hexdigest()[:16]
 
 
-def _own(w: db.World, name: str) -> Path | None:
-    """Die Datei, wenn es sie gibt und ihr Siegel stimmt."""
+def _own(w: db.World, name: str, made: bool = False) -> Path | None:
+    """Die Datei, wenn es sie gibt und ihr Siegel stimmt. made: nur, wenn sie hier auch gemalt wurde."""
     p = _path(w, name)
     try:
         if p is None:
             return None
         s = p.stat()
         state, m = (s.st_size, s.st_mtime_ns), _NAME.fullmatch(name)
-        if _seen.get(str(p)) != state:
-            if _seal(m[1] + m[2] + "_k" if m[3] else m[1], p.read_bytes()) != (m[3] or m[2]):
+        was, how = _seen.get(str(p), (None, ""))
+        if was != state:
+            stem, data = m[1] + m[2] + "_k" if m[3] else m[1], p.read_bytes()
+            how = next((k for k in ("", _GUEST) if _seal(stem + k, data) == (m[3] or m[2])), None)
+            if how is None:
                 return None
-            _seen[str(p)] = state
-        return p
+            _seen[str(p)] = state, how
+        return None if made and how else p
     except OSError:
         return None
 
@@ -243,7 +257,7 @@ def _path(w: db.World, name: str) -> Path | None:
 
 
 @contextmanager
-def _files(w: db.World, *pictures):
+def _files(w: db.World, *pictures, how: str = ""):
     """Bilder schreiben. Sie gelten als Abfall, bis die Transaktion sie übernimmt (_take): Bricht jetzt etwas ab, räumt wipe() sie weg."""
     data, names, stems = [], [], []
     mine = iter(stems)  # zuerst die großen, dann in derselben Reihenfolge die kleinen Fassungen: Ihr Name beginnt gleich, so bleiben sie beim Kopieren zusammen
@@ -253,7 +267,7 @@ def _files(w: db.World, *pictures):
         clean.save(buf, "JPEG", quality=92, optimize=True)
         data.append(buf.getvalue())
         s = next(mine) + "_k" if small else secrets.token_hex(4)
-        names.append(s + _seal(s, data[-1], True) + ".jpg")
+        names.append(s + _seal(s + how, data[-1], True) + ".jpg")
         if not small:
             stems.append(names[-1][:-4])
     with _lock:
@@ -322,7 +336,7 @@ def forget(c, pid: int):
     _rows_gone(c, rows)
     b = _book(c)
     db.set_meta(c, "fotos", b | {"auftrag": {m: o for m, o in b["auftrag"].items() if o.get("who") != pid}, "geprüft": {k: v for k, v in b.get("geprüft", {}).items() if k != str(pid)}})
-    c.execute("UPDATE message SET deleted = ? WHERE kind = 'bild' AND sender = ?", (time.time() - 1, pid))  # auch in Gruppen
+    c.execute("UPDATE message SET deleted = 0 WHERE kind = 'bild' AND sender = ?", (pid,))  # auch in Gruppen. 0: ohne Frist, „Rückgängig“ holt sie nicht zurück
 
 
 def url(wid: str, mid: int, small: bool = False) -> str:
@@ -344,6 +358,155 @@ def file(wid: str, mid: int, small: bool = False) -> Path:
     return p
 
 
+# ------------------------------------------------------------------ Kopie und alte Sicherung
+def copied(w: db.World):
+    """In einer Kopie (Testwelt, Datei): Profilbilder zeigen auf die eigenen Dateien. Was gerade unterwegs ist, gehört zum Original,
+    ein angekündigtes Foto kommt hier also nicht an."""
+    with w.write() as c:
+        b = _book(c)
+        for o in b["auftrag"].values():
+            if o["art"] == "foto" and _valid(c, o):
+                _gone(c, o["chat"], o["who"])
+        if keep := {k: b[k] for k in ("geprüft", "selbst") if k in b}:
+            db.set_meta(c, "fotos", keep)
+        else:
+            c.execute("DELETE FROM meta WHERE key = 'fotos'")
+        for r in c.execute("SELECT id, picture FROM person WHERE picture IS NOT NULL").fetchall():
+            if mid := _shown(r["picture"]):
+                c.execute("UPDATE person SET picture = ? WHERE id = ?", (url(w.id, mid, True), r["id"]))
+
+
+def mended(w: db.World):
+    """Nach dem Wiederherstellen: Profilbilder, die es seitdem nicht mehr gibt, stehen auch nicht mehr da. Bei Fotos sagt das die Seite."""
+    with w.write() as c:
+        for r in c.execute("SELECT id, file, info, person FROM media WHERE kind = 'portrait'").fetchall():
+            if any((p := _path(w, n)) is None or not p.is_file() for n in (r["file"], json.loads(r["info"]).get("klein"))):
+                _rows_gone(c, [r])
+        for r in c.execute("SELECT id, picture FROM person WHERE picture IS NOT NULL").fetchall():
+            if not c.execute("SELECT 1 FROM media WHERE id = ? AND kind = 'portrait' AND person = ?", (_shown(r["picture"]), r["id"])).fetchone():
+                c.execute("UPDATE person SET picture = NULL WHERE id = ?", (r["id"],))
+    wipe(w)
+
+
+# ------------------------------------------------------------------ Bilder aus einer eingelesenen Welt
+# Sie liegen erst einmal ohne Siegel da: Niemand sieht sie. Das Siegel gibt es nach der Prüfung (proof), aber nur das für Gäste: Es könnte ein
+# Foto von jemandem sein, den es wirklich gibt. Eine Vorlage für neue Bilder wird deshalb keins davon
+_NEW = "json_extract(info, '$.fremd') IS NOT NULL"
+_proofing, _pause = threading.Lock(), 0.0
+
+
+def _foreign(p: Path) -> Image.Image | None:
+    """Ein fremdes Bild öffnen: nur JPEG, PNG und WebP in gewöhnlicher Größe. Die Maße stehen vorn in der Datei, erst danach wird entpackt."""
+    try:
+        if p.stat().st_size <= 40 << 20:
+            with Image.open(p, formats=("JPEG", "PNG", "WEBP")) as im:
+                short, long = sorted(im.size)
+                if short >= 256 and long <= 2.5 * short and short * long <= 40e6:  # in einem langen Streifen ginge der Prüfung etwas unter
+                    im.thumbnail((2048, 2048))
+                    clean = Image.new("RGB", im.size)  # ohne Zusatzdaten
+                    clean.paste(im.convert("RGB"))
+                    return clean
+    except Exception:  # noqa: BLE001 – beschädigt, etwas anderes oder eine Falle
+        pass
+    return None
+
+
+def _small(img: Image.Image) -> Image.Image:
+    """Kleine Fassung ohne Gesichtssuche: das obere Quadrat."""
+    s = min(img.size)
+    x = (img.width - s) // 2
+    return img.crop((x, 0, x + s, s)).resize((256, 256), Image.LANCZOS)
+
+
+def bring(w: db.World, file: Path, small: Path | None, face: bool) -> tuple[str, dict] | None:
+    """Bild aus einer eingelesenen Welt. → (Name, info), oder None, wenn es keins ist. War es schon einmal hier, stimmt sein Siegel noch: Dann bleibt es, wie es ist.
+    Sonst wird es neu gespeichert, mit eigenem Namen und ohne Zusatzdaten, und gilt als ungeprüft, bis proof() es gesehen hat."""
+    if file.parent == w.media and _own(w, file.name) and (not face or small and small.parent == w.media and small.name[:24] == file.name[:24] and _own(w, small.name)):
+        with Image.open(file) as im:
+            return file.name, {"w": im.width, "h": im.height} | ({"klein": small.name} if face else {})
+    if (img := _foreign(file)) is None:
+        return None
+    stem, info = secrets.token_hex(12), {"w": img.width, "h": img.height, "fremd": 1}
+    img.save(w.media / f"{stem}.jpg", "JPEG", quality=92, optimize=True)
+    if face:
+        info["klein"] = f"{stem}_k{secrets.token_hex(8)}.jpg"
+        (small and _foreign(small) or _small(img)).save(w.media / info["klein"], "JPEG", quality=92, optimize=True)
+    return f"{stem}.jpg", info
+
+
+def spoil(c, r):
+    """Dieses Bild darf niemand sehen: Datei weg. Ein Profilbild verschwindet ganz, sonst bleibt an der Stelle „Dieses Bild gibt es nicht mehr“."""
+    if r["kind"] == "portrait":
+        return _rows_gone(c, [r])
+    info = json.loads(r["info"])
+    c.execute("UPDATE media SET file = '', info = ? WHERE id = ?", (json.dumps({k: v for k, v in info.items() if k in ("w", "h", "text")}), r["id"]))
+    _drop(c, [r["file"], info.get("klein")])
+
+
+def proof(w: db.World):
+    """Bilder aus einer eingelesenen Welt prüfen, jedes genau wie ein eigenes, die gewählten Profilbilder zuerst. Rechnet nur auf dem Prozessor.
+    Fehlt der Prüfer oder fällt er aus (look.Missing), bleiben sie verborgen, und es geht später weiter."""
+    from . import chats
+    with w.read() as c:
+        rows = c.execute(f"SELECT * FROM media WHERE {_NEW} ORDER BY kind != 'portrait', json_extract(info, '$.an') IS NULL, id DESC").fetchall()
+    if not rows or look.missing(real(w)):
+        return
+    fine = lambda img: look.check(img, real(w), None)["ok"]  # noqa: E731
+    late = None
+    try:
+        for r in rows:
+            db.world(w.id)  # KeyError: inzwischen gelöscht
+            info = json.loads(r["info"])
+            img, small = (p and _foreign(p) for p in (_path(w, r["file"]), _path(w, info.get("klein"))))
+            try:
+                good = img is not None and fine(img)
+                show = [(img, False)] if good else []
+                if good and r["kind"] == "portrait":
+                    show.append((small if small and fine(small) else _small(img), True))  # Zeigt die kleine Fassung etwas anderes, entsteht sie neu aus dem geprüften Bild
+            except look.Missing as e:  # im Rollenspiel braucht nur den Fotoprüfer, was wie ein Foto aussieht: Die anderen kommen trotzdem dran
+                late = e
+                continue
+            db.world(w.id)
+            with _files(w, *show, how=_GUEST) as names, w.write() as c:
+                if not c.execute("SELECT 1 FROM media WHERE id = ? AND file = ?", (r["id"], r["file"])).fetchone():
+                    continue
+                if good:
+                    keep = {k: v for k, v in info.items() if k not in ("fremd", "an", "klein")} | dict(zip(["klein"], names[1:]))
+                    c.execute("UPDATE media SET file = ?, info = ? WHERE id = ?", (names[0], json.dumps(keep), r["id"]))
+                    b = _book(c)
+                    db.set_meta(c, "fotos", b | {"weg": [n for n in b["weg"] if n not in names]})
+                    _drop(c, [r["file"], info.get("klein")])
+                    if info.get("an"):
+                        c.execute("UPDATE person SET picture = ? WHERE id = ? AND picture IS NULL AND archived = 0", (url(w.id, r["id"], True), r["person"]))
+                else:
+                    spoil(c, r)
+                see = [q[0] for q in c.execute("SELECT DISTINCT chat FROM message WHERE media = ?1 UNION SELECT chat FROM chat_member WHERE ?2 AND person = ?3", (r["id"], r["kind"] == "portrait", r["person"]))]
+            for i in see:
+                chats.changed(w.id, i)
+    except KeyError:
+        return
+    finally:
+        look.release()
+    wipe(w)
+    if late:
+        raise late
+
+
+def _proof_soon(w: db.World):
+    """Neben allem anderen her, immer nur eine Welt zugleich."""
+    def go():
+        global _pause
+        try:
+            proof(w)
+        except Exception as e:  # noqa: BLE001
+            print("[Chat] Bilder prüfen:", type(e).__name__)
+            _pause = time.monotonic() + 300
+        finally:
+            _proofing.release()
+    if time.monotonic() >= _pause and _proofing.acquire(blocking=False):
+        threading.Thread(target=go, daemon=True, name="chat-bilder").start()
+
+
 # ------------------------------------------------------------------ was die Seite zeigt
 def pictures(c, w: db.World, rs) -> dict:
     """Nummer der Nachricht -> Bild dazu. Ein Szenenbild gilt nur für die Fassung, zu der es gemalt wurde."""
@@ -353,7 +516,7 @@ def pictures(c, w: db.World, rs) -> dict:
         r, x = ids[m["id"]], json.loads(m["info"])
         if m["kind"] == "szene" and x.get("text") != _hash(r["text"]):
             continue
-        out[r["id"]] = {"picture": {"url": url(w.id, m["id"]) if _own(w, m["file"]) else None, "w": x.get("w"), "h": x.get("h"), "alt": m["about"]}}
+        out[r["id"]] = {"picture": {"url": url(w.id, m["id"]) if _own(w, m["file"]) else None, "w": x.get("w"), "h": x.get("h"), "alt": m["about"]} | ({"check": True} if x.get("fremd") else {})}
     return out
 
 
@@ -405,7 +568,7 @@ def note(m: dict, who: int) -> str | None:
     mine, name = m["sender"] == who, m.get("von") or "Jemand"
     if m["kind"] == "hinweis":
         return "(Du wolltest ein Foto schicken, aber es ist nicht angekommen.)" if mine else f"(Ein Foto von {name} ist nicht angekommen.)"
-    return f"({'Du hast' if mine else name + ' hat'} ein Foto geschickt. Darauf zu sehen: {m.get('about') or PLAIN})"
+    return f"({'Du hast' if mine else name + ' hat'} ein Foto geschickt.{' Darauf zu sehen: ' + m['about'] if m.get('about') else ''})"
 
 
 # ------------------------------------------------------------------ „schick mal ein foto“
@@ -435,7 +598,7 @@ def wants(text: str) -> bool:
 
 def wish(w: db.World, c, x: dict | None) -> dict | None:
     """Vor der Antwort (turn.run): Geht es um ein Foto, weiß die Figur, dass sie eins schicken, verhandeln oder ablehnen kann."""
-    if x is None or w.kind != "alltag":
+    if x is None or not real(w):
         return x
     chat, me = x["chat"], x["me"]
     last = c.execute("SELECT MAX(id) FROM message WHERE chat = ? AND deleted IS NULL AND (kind = 'bild' OR kind = 'hinweis' AND json_extract(extra, '$.foto') IS NOT NULL)", (chat,)).fetchone()[0] or 0
@@ -476,7 +639,7 @@ def wish(w: db.World, c, x: dict | None) -> dict | None:
 def offer(w: db.World, c, x: dict, why: dict, rng) -> dict:
     """Von sich aus (turn.own): zu einer eigenen Nachricht höchstens einmal am Tag ein Foto, wenn der PC frei ist."""
     key, hour = why["key"].split(":")[0], clock.local(x["now"]).hour
-    if (x["group"] or w.kind != "alltag" or x["stage"] == "fremd" or x["rel"].get("conflict") or key in ("nachtrag", "streit", "still", "geburtstag", "nach", "vor") or not 8 <= hour < 22
+    if (x["group"] or not real(w) or x["stage"] == "fremd" or x["rel"].get("conflict") or key in ("nachtrag", "streit", "still", "geburtstag", "nach", "vor") or not 8 <= hour < 22
             or not auto(c, x["chat"]) or _book(c).get("selbst") == clock.day(x["now"]) or _orders(c) or rng.random() > 0.4 or world.away(c, x["fig"], x["now"]) or lacks(w) or not _idle()):
         return x
     x["extra"].append(_SELF)
@@ -710,8 +873,9 @@ def faces(wid: str, pid: int) -> dict:
         rows = [r for r in c.execute("SELECT id, file FROM media WHERE kind = 'portrait' AND person = ? ORDER BY id", (pid,)).fetchall() if _own(w, r["file"])]
         mark = next((m for m, o in _orders(c).items() if o["art"] == "portrait" and o["who"] == pid), None)
         work = _label(w, mark, _orders(c)[mark], fig["name"]) if mark else None
-    now = _shown(fig["picture"])
-    return {"name": fig["name"], "picture": url(wid, now) if now else None, "faces": [{"id": r["id"], "url": url(wid, r["id"])} for r in rows if r["id"] != now], "work": work, "oops": None if mark else _said((wid, "portrait", pid)), "lack": lacks(w)}
+        now = _shown(fig["picture"])
+        guest = now and _model_of(w, c, fig, False) is None
+    return {"name": fig["name"], "picture": url(wid, now) if now else None, "guest": bool(guest), "faces": [{"id": r["id"], "url": url(wid, r["id"])} for r in rows if r["id"] != now], "work": work, "oops": None if mark else _said((wid, "portrait", pid)), "lack": lacks(w)}
 
 
 def propose(wid: str, pid: int):
@@ -747,12 +911,12 @@ def choose(wid: str, pid: int, mid: int | None):
     _changed(w, {"who": pid})
 
 
-def _model_of(w: db.World, c, fig: dict) -> Image.Image | None:
-    """Das gewählte Profilbild als Vorlage. Es kann nur ein eigenes, geprüftes sein, nie ein fremdes Foto."""
+def _model_of(w: db.World, c, fig: dict, load: bool = True) -> Image.Image | Path | None:
+    """Das gewählte Profilbild als Vorlage. Es kann nur eins sein, das hier gemalt wurde, nie ein fremdes Foto."""
     r = c.execute("SELECT file FROM media WHERE id = ? AND kind = 'portrait' AND person = ?", (_shown(fig["picture"]), fig["id"])).fetchone()
-    p = _own(w, r["file"]) if r else None
-    if p is None:
-        return None
+    p = _own(w, r["file"], True) if r else None
+    if p is None or not load:
+        return p
     with Image.open(p) as im:
         return im.convert("RGB")
 
@@ -955,7 +1119,7 @@ def _job(job: dict, cancelled):
             with w.read() as c:
                 fig = people.figure(c, o["who"])
                 ref = _model_of(w, c, fig) if o["art"] != "portrait" else None
-            with _card(w.kind == "alltag", halt) as s:
+            with _card(real(w), halt) as s:
                 done = _PAINT[o["art"]](w, mark, o, s, halt, fig, ref)
             if done:
                 _steps.pop(mark, None)

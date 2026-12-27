@@ -167,6 +167,20 @@ def _named(text: str, name: str) -> str:
     return re.sub(rf"\b{re.escape(name)}\b", "{me}", re.sub(rf"\b{re.escape(people.genitive(name))}(?!\w)", "{mes}", text))
 
 
+# Namen, die klein geschrieben ein gewöhnliches Wort sind („ich will“)
+_WORDS = set("will ernst rosa rose lila mark frank kai jo max mai may mo wolf stern heide linde viola jasmin erika iris flora angel gast art kit joy hope sunny".split())
+
+
+def _hidden(text: str, name: str) -> str:
+    """Wie _named, für die Datei: Dort soll der Name auch nicht stehen, wo er klein geschrieben ist („na tom“)."""
+    said = {"me": name, "mes": people.genitive(name)}
+
+    def put(m):
+        k = m.lastgroup
+        return "{" + k + ("_klein" if m[0] != said[k] and m[0].islower() else "") + "}"
+    return re.sub(rf"\b(?:(?P<mes>{re.escape(said['mes'])})(?!\w)|(?P<me>{re.escape(name)})\b)", put, text, flags=0 if name.lower() in _WORDS | check.STOP else re.I)
+
+
 def _aged(text: str, age: int) -> str:
     """Das Alter am Anfang der Beschreibung läuft mit."""
     head, rest = text[:80], text[80:]
@@ -621,9 +635,11 @@ def for_file(kind: str, form: dict, out: bool) -> dict:
         name = people.me(c)["name"]
     if not isinstance(form, dict):
         raise ValueError("Das ist keine Figur aus WAI Studio.")
+    tok = {"me": name, "mes": people.genitive(name)}
+    tok |= {f"{k}_klein": v.lower() for k, v in tok.items()}
 
     def each(x):
         if isinstance(x, str):
-            return _named(x, name) if out else people.fill(x, {"me": name, "mes": people.genitive(name)})
+            return _hidden(x, name) if out else people.fill(x, tok)
         return [each(y) for y in x] if isinstance(x, list) else {k: each(y) for k, y in x.items()} if isinstance(x, dict) else x
     return {k: each(v) if k in FORM[kind] or k in ("wissen", "geheimnisse", "beispiele") else v for k, v in form.items()}
