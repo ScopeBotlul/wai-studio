@@ -2,7 +2,7 @@
    sind dieselben Dateien wie am PC. */
 'use strict';
 
-if (typeof THEME === 'undefined' || typeof PromptUI === 'undefined') {  // Seite schon neu, das laufende Programm noch nicht
+if (typeof THEME === 'undefined' || typeof PromptUI === 'undefined' || typeof Chat === 'undefined') {  // Seite schon neu, das laufende Programm noch nicht
   document.body.innerHTML = '<p class="old">WAI Studio wurde aktualisiert.<br>Bitte am PC einmal neu starten.</p>';
   throw new Error('WAI Studio am PC neu starten');
 }
@@ -22,18 +22,20 @@ function toast(msg, err = false) {
   setTimeout(() => t.remove(), err ? 6000 : 2500);
 }
 
-async function api(path, body) {
+async function api(path, body, limit) {  // limit: Kommt so lange (ms) gar keine Antwort, gilt der PC als nicht erreichbar
   let r;
-  const slow = setTimeout(() => Off.look(), 8000);
+  const stop = new AbortController(), slow = setTimeout(() => Off.look(), 8000), late = limit && setTimeout(() => stop.abort(), limit);
   try {
-    r = await fetch(path, body === undefined ? {} : body instanceof Blob ? { method: 'POST', body } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    r = await fetch(path, body === undefined ? { signal: stop.signal } : body instanceof Blob ? { method: 'POST', body } : { method: 'POST', signal: stop.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch { throw Object.assign(new Error('PC nicht erreichbar. Läuft WAI Studio, und ist Tailscale am Handy an?'), { offline: true }); }
-  finally { clearTimeout(slow); }
+  finally { clearTimeout(slow); clearTimeout(late); }
+  const end = limit && setTimeout(() => stop.abort(), 3 * limit);  // auch mittendrin bleibt sie nicht ewig stecken
   const d = await r.json().catch(() => null);
+  clearTimeout(end);
   if (!d && OFF.includes(r.status)) throw Object.assign(new Error('WAI Studio läuft am PC gerade nicht.'), { offline: true });
   Off.hid = false;
   if (r.ok) return d;
-  if (r.status === 401 && path !== '/api/login') document.body.className = 'out';
+  if (r.status === 401 && path !== '/api/login') { document.body.className = 'out'; Chat.forget(); }
   const e = new Error((typeof d?.detail === 'string' && d.detail) || 'Fehler ' + r.status);
   e.status = r.status;
   throw e;
@@ -56,7 +58,7 @@ const ask = (text, ok, kind = 'danger') => new Promise(done => {
 /* Über HTTPS öffnet sich die App auch ohne PC: der Service-Worker (sw.js) liefert dann die Oberfläche, die beim letzten
    Besuch gespeichert wurde. Off zeigt darüber, woran es liegt, sucht weiter und macht von allein auf.
    Ist WAI Studio aus, der PC aber an, antwortet Tailscale selbst mit 502 (ohne Inhalt) – ohne Tailscale sieht beides gleich aus. */
-const SHELL = ['/', '/style.css', '/theme.js', '/prompt.js', '/app.js', '/icon.png'], OFF = [502, 503, 504];
+const SHELL = ['/', '/style.css', '/chat.css', '/theme.js', '/prompt.js', '/chat.js', '/app.js', '/icon.png'], OFF = [502, 503, 504];
 const CACHED = document.currentScript.src.endsWith('?off');  // diese Seite kommt aus dem Speicher
 const booted = () => !/boot|out/.test(document.body.className);
 const Off = {
@@ -104,11 +106,11 @@ const Off = {
   },
   /* In der offenen App: antwortet der PC wirklich nicht mehr? */
   async look() {
-    if (this.on || this.looking || this.hid || document.hidden || !booted()) return;
+    if (this.on || this.looking || this.hid || document.hidden || !booted() || Chat.k) return;  // im Gespräch schreibt man auch ohne PC weiter
     this.looking = true;
     const why = await this.find();
     this.looking = false;
-    if (why && !document.hidden && booted()) this.run(why);
+    if (why && !document.hidden && booted() && !Chat.k) this.run(why);
   },
   /* Hinweis zeigen, bis der PC wieder da ist */
   async run(why) {
@@ -167,7 +169,7 @@ $('#login').onsubmit = async e => {
 };
 $('#logout').onclick = async () => {
   try { await api('/api/logout', {}); } catch (e) { return fail(e); }
-  document.body.className = 'out';
+  document.body.className = 'out'; Chat.forget();
 };
 
 async function boot() {
@@ -207,6 +209,7 @@ function perms() {
   $('#gal-sel').hidden = !INFO.feat && !can('del_images');
   if ($('#gal-sel').hidden && Gal.sel) Gal.select(false);
   if (!$('#view').hidden) View.btn();
+  Chat.perms();
 }
 async function refresh() { try { INFO = await api('/api/state'); perms(); } catch { /* nächstes Mal */ } }
 
@@ -690,7 +693,7 @@ async function follow() {
   following = false;
   if (!S.job) { busy(false); drawResults(); }
 }
-function resume() { follow(); refresh(); if (tab === 'more') Jobs.poll(); Gal.live(); Browser.poll(); Browser.buzz = null; if (Browser.buying && Browser.v?.id === Browser.buying) Browser.recheck().catch(() => {}); }
+function resume() { follow(); refresh(); Chat.wake(); if (tab === 'more') Jobs.poll(); Gal.live(); Browser.poll(); Browser.buzz = null; if (Browser.buying && Browser.v?.id === Browser.buying) Browser.recheck().catch(() => {}); }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (Off.on) return Off.wake?.();
@@ -1345,7 +1348,7 @@ function show(t) {
   if (t === 'gal' && (Gal.stale || !show.pos.gal)) Gal.load(true);  // oben angefangen: auch neue Bilder vom PC zeigen
   if (t === 'more') Jobs.poll();
   if (t === 'lora') Browser.enter();
-  Gal.live(); Gal.bar();
+  Gal.live(); Gal.bar(); Chat.wake();
 }
 $$('#nav button').forEach(b => { b.onclick = () => show(b.dataset.tab); });
 
@@ -1369,13 +1372,14 @@ const Push = {
     $('#push-hint').innerHTML = why || 'Kommt, wenn die App zu oder im Hintergrund ist.';
     $$('.push-on').forEach(e => { e.hidden = !on || !!why; });
     $('#push-pc').checked = pc;
+    Chat.pushRow(on && !why);
   },
   async init() {
     this.draw(false, false);
     if (this.blocked()) return;
     try {
       const r = await api('/api/push');
-      this.key = r.key;
+      this.key = r.key; Chat.push = { chat: r.chat, quiet: r.quiet };
       const sub = await (await this.worker()).pushManager.getSubscription();
       const on = r.on && !!sub && Notification.permission === 'granted';
       this.draw(on, r.pc);
@@ -1383,7 +1387,7 @@ const Push = {
     } catch (e) { fail(e); }
   },
   async worker() { await navigator.serviceWorker.register('/sw.js'); return navigator.serviceWorker.ready; },
-  send: (sub, pc) => api('/api/push', { sub: sub.toJSON(), pc }),
+  send: (sub, pc) => api('/api/push', { sub: sub.toJSON(), pc, ...Chat.push }),
   async enable() {
     if (await Notification.requestPermission() !== 'granted') return this.draw(false, false);  // zuerst: iOS verlangt das direkt nach dem Antippen
     const pm = (await this.worker()).pushManager;

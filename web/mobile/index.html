@@ -14,6 +14,7 @@
 <link rel="icon" type="image/png" href="/icon.png">
 <link rel="manifest" href="/manifest.json">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/chat.css">
 <script src="/theme.js"></script>
 </head>
 <body class="boot">
@@ -126,14 +127,19 @@
     <div class="hint center" id="gal-end"></div>
   </section>
 
+  <!-- Chat (chat.js) -->
+  <section id="tab-chat" class="tab"></section>
+
   <!-- Mehr -->
   <section id="tab-more" class="tab">
     <h2>Gerade am PC</h2>
     <div class="card" id="jobs"></div>
     <h2>Meldungen</h2>
     <div class="card">
-      <label class="line"><span>Melden, wenn ein Bild fertig ist<small id="push-hint"></small></span><input type="checkbox" class="tgl" id="push" disabled></label>
+      <label class="line"><span>Melden, wenn ein Bild fertig ist<small id="push-hint"></small><small id="push-more" hidden>Danach lassen sich hier auch Meldungen aus dem Chat einschalten.</small></span><input type="checkbox" class="tgl" id="push" disabled></label>
       <label class="line push-on" hidden><span>Auch für Aufträge am PC<small>Videos, Training, Downloads und Bilder, wie am PC unter „Benachrichtigungen“ gewählt.</small></span><input type="checkbox" class="tgl" id="push-pc"></label>
+      <label class="line push-chat" hidden><span>Chat<small>„Mara hat dir geschrieben“. Was drinsteht, zeigt die Meldung nie.</small></span><input type="checkbox" class="tgl" id="push-chat"></label>
+      <div class="line push-chat" hidden><span>Ruhezeit im Chat<small id="push-quiet"></small></span><span class="hours"><select id="push-from" aria-label="Ruhezeit von"></select>bis<select id="push-to" aria-label="Ruhezeit bis"></select></span></div>
       <div class="line push-on" hidden><span>Ausprobieren</span><button class="btn small" id="push-test">Testmeldung</button></div>
     </div>
     <h2>Aussehen</h2>
@@ -157,8 +163,12 @@
   <button data-tab="gen" class="active"><i>✎</i>Generieren</button>
   <button data-tab="lora" hidden><i>◈</i>LoRAs</button>
   <button data-tab="gal"><i>▣</i>Galerie</button>
+  <button data-tab="chat" hidden><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11.500h-9L6.500 20.500v-4H4z"/></svg></i>Chat<b id="c-badge" hidden></b></button>
   <button data-tab="more"><i>⋯</i>Mehr</button>
 </nav>
+
+<!-- Ein Gespräch (chat.js) -->
+<div id="chat" hidden></div>
 
 <!-- LoRA-Auswahl -->
 <div class="sheet" id="sheet" hidden>
@@ -231,6 +241,7 @@
 <div class="ask" id="ask" role="alertdialog" aria-labelledby="ask-t" hidden><div><p id="ask-t"></p><div class="row"><button class="btn" id="ask-no">Abbrechen</button><button class="btn danger" id="ask-ok"></button></div></div></div>
 <div id="toasts" role="status"></div>
 <script src="/prompt.js"></script>
+<script src="/chat.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

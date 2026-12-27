@@ -1,7 +1,7 @@
 """WAI Studio auf dem Handy: eigener, kleiner Webserver mit Passwort (Oberfläche: web/mobile).
 
 Der normale Server bleibt nur auf diesem PC erreichbar. Hier läuft ein zweiter mit eigener, kurzer Liste von
-Funktionen: generieren (auch mit einem Foto als Vorlage), Fortschritt, Galerie und Alben, LoRAs auswählen. LoRA-Browser und Löschen gehen nur, wenn sie am PC
+Funktionen: generieren (auch mit einem Foto als Vorlage), Fortschritt, Galerie und Alben, LoRAs auswählen. LoRA-Browser, Löschen und Chat gehen nur, wenn sie am PC
 einzeln freigeschaltet sind (Standard: aus). Einstellungen, Ordner und gespeicherte Zugänge gibt es auf diesem Weg gar nicht.
 
 Erreichbar ist er über Tailscale (verschlüsselt, auch von unterwegs) und auf Wunsch zusätzlich im Heimnetz.
@@ -35,6 +35,7 @@ from PIL import Image, ImageOps
 
 from . import config as config_mod
 from . import webpush
+from .chat import phone as chat_phone
 from .config import OUTPUT_DIR, WEB_DIR, app_version, load_config
 from .engine import ENGINE, SAMPLERS, decode_image, is_chat, to_data_url
 
@@ -173,6 +174,7 @@ _throttle = _Throttle()
 # ------------------------------------------------------------------ Webserver fürs Handy
 api = FastAPI(title="WAI Studio Handy", docs_url=None, redoc_url=None, openapi_url=None)
 _PAGE = {"/": "mobile/index.html", "/app.js": "mobile/app.js", "/style.css": "mobile/style.css",
+         "/chat.js": "mobile/chat.js", "/chat.css": "mobile/chat.css",
          "/theme.js": "theme.js", "/prompt.js": "prompt.js",  # dieselben Dateien wie am PC
          "/manifest.json": "mobile/manifest.json", "/sw.js": "mobile/sw.js", "/icon.png": "icon-512.png",
          "/icon-192.png": "mobile/icon-192.png", "/icon-mask.png": "mobile/icon-mask.png", "/touch.png": "mobile/touch.png"}
@@ -204,7 +206,7 @@ class _Gate:
 
         async def send_safe(msg):
             if msg["type"] == "http.response.start":
-                msg = {**msg, "headers": [*msg.get("headers", []), *self.HEADERS]}
+                msg = {**msg, "headers": [*msg.get("headers", []), *self.HEADERS, *([(b"cache-control", b"no-store")] if scope["path"].startswith("/api/chat") else [])]}
             await send(msg)
 
         err = self._refuse(scope, h)
@@ -247,6 +249,11 @@ def _client(request: Request) -> tuple[str, bool]:
     if host == "127.0.0.1":
         return request.headers.get("x-forwarded-for", host)[:60], request.headers.get("x-forwarded-proto") == "https"
     return host, False
+
+
+def device(request: Request) -> str:
+    """Kennung des angemeldeten Geräts (nur der Hash seines Tokens)."""
+    return _token_key(request.cookies.get(COOKIE, ""))
 
 
 @api.post("/api/login")
@@ -590,7 +597,7 @@ def _own_lora(body: dict) -> str:
 
 # ------------------------------------------------------------------ LoRA-Browser und Löschen
 # Am PC einzeln freigeschaltet. Geprüft wird bei jeder Anfrage, die Oberfläche blendet nur passend aus.
-ALLOW = ("browser", "del_loras", "del_images")
+ALLOW = ("browser", "del_loras", "del_images", "chat")
 
 
 def _allowed() -> dict:
@@ -603,6 +610,9 @@ def _need(key: str):
         if not _allowed()[key]:
             raise HTTPException(403, "Am PC ausgeschaltet (Einstellungen → Handy).")
     return [Depends(check)]
+
+
+api.include_router(chat_phone.router, dependencies=_need("chat"))  # nur die Wege aus „shared“ (chat/api.py)
 
 
 _CATS = {"charakter": "character", "stil": "style", "kleidung": "clothing", "pose": "poses", "sonstiges": "concept", "ort": "background"}
@@ -836,7 +846,7 @@ _seen: dict[str, float] = {}  # Auftrag -> wann das Handy zuletzt nachgefragt ha
 
 
 def _subs() -> dict[str, dict]:
-    """Geräte mit eingeschalteten Meldungen: {Sitzung: {endpoint, p256dh, auth, pc}}"""
+    """Geräte mit eingeschalteten Meldungen: {Sitzung: {endpoint, p256dh, auth, pc, chat, quiet}}"""
     p = _cfg().get("push")
     return {k: v for k, v in p.items() if isinstance(v, dict)} if isinstance(p, dict) else {}
 
@@ -851,7 +861,7 @@ def _push_key() -> str:
     return k
 
 
-def _push(sessions: list[str], title: str, body: str, tag: str) -> str | None:
+def _push(sessions: list[str], title: str, body: str, tag: str, **more) -> str | None:
     """An diese Geräte melden. Rückgabe: letzter Fehler oder None."""
     err = None
     for k in sessions:
@@ -859,7 +869,7 @@ def _push(sessions: list[str], title: str, body: str, tag: str) -> str | None:
         if not sub:
             continue
         try:
-            webpush.send(sub, {"title": title, "body": body[:300], "tag": tag}, _push_key())
+            webpush.send(sub, {"title": title, "body": body[:300], "tag": tag, **more}, _push_key())
         except webpush.Gone:
             err = "Das Handy nimmt keine Meldungen mehr an – bitte dort neu einschalten."
             with _s_lock:
@@ -901,7 +911,7 @@ def push_state(request: Request):
         key = webpush.public_key(_push_key())
     except ImportError:
         raise HTTPException(503, "Am PC fehlt ein Paket. Dort im Update-Center die Pakete installieren.")
-    return {"key": key, "on": bool(sub), "pc": bool(sub and sub.get("pc"))}
+    return {"key": key, "on": bool(sub), "pc": bool(sub and sub.get("pc")), **chat_phone.wishes({}, sub or {})}
 
 
 @api.post("/api/push")
@@ -917,6 +927,7 @@ def push_on(body: dict, request: Request):
     except Exception:  # noqa: BLE001
         raise HTTPException(400, "Ungültige Anmeldung für Meldungen.")
     me = _token_key(request.cookies.get(COOKIE, ""))
+    sub |= chat_phone.wishes(body, _subs().get(me) or {})
     with _s_lock:  # dasselbe Gerät nach neuer Anmeldung: alten Eintrag ersetzen, sonst käme alles doppelt
         _save(push={**{k: v for k, v in _subs().items() if v.get("endpoint") != sub["endpoint"]}, me: sub})
     return {"ok": True}
