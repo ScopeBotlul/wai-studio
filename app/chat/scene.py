@@ -76,7 +76,7 @@ def speaker(c, chat: int, t: dict, extra=lambda f: 0) -> int:
 
     def score(f: dict) -> float:
         quiet = next((i for i, m in enumerate(ms) if m["sender"] == f["id"]), len(ms) + 1)
-        call = last and re.search(rf"\b(?:{'|'.join(re.escape(n) for n in f['name'].split() if len(n) > 2)})\b", last["text"], re.I)
+        call = last and people.spot(f["name"], last["text"], every=True) is not None
         talks = f["card"].get("redselig") or (f["card"].get("gruppe") or {}).get("redet") or 0.5
         return float(talks) + extra(f) + 0.06 * quiet - (0.6 if quiet == 1 else 0) + (0 if not call else 5 if last["sender"] == me else 0.9) + rng.random() * 0.35
     return max(free, key=score)["id"]
@@ -92,12 +92,12 @@ def _text(x: dict, m: dict) -> str | None:
 def card(fig: dict, tok: dict) -> str:
     k = fig["card"]
     parts = [k["karte"]] + [f"{head}: {k[key]}" for key, head in (("redet", "So redet {n}"), ("will", "Was {n} will")) if k.get(key)]
-    return people.fill("\n".join(parts), tok | {"n": fig["name"].split()[0]})
+    return people.fill("\n".join(parts), tok | {"n": people.short(fig["name"])})
 
 
 # ------------------------------------------------------------------ Text für das Modell
 def messages(x: dict, hint: str) -> list[dict]:
-    me, tok, solo = x["me"]["name"], x["me"]["tok"] | {"n": x["fig"]["name"].split()[0]}, len(x["figs"]) == 1
+    me, tok, solo = x["me"]["name"], x["me"]["tok"] | {"n": people.short(x["fig"]["name"])}, len(x["figs"]) == 1
     a = people.asset("rollen")
     rules = a["regeln"] if solo else ["Du erzählst eine Geschichte auf Deutsch, zusammen mit {me}. Mehrere Figuren kommen darin vor. Du schreibst immer nur für die eine, die am Ende genannt wird, und nie, was {me} oder die "
                                       "anderen sagen, tun, denken oder fühlen."] + [(t := r.replace("{n}", "die Figur"))[0].upper() + t[1:] for r in a["regeln"][1:]] + ["Die Figuren reagieren aufeinander: Sie widersprechen, helfen, streiten, verheimlichen etwas."]
@@ -128,7 +128,7 @@ def messages(x: dict, hint: str) -> list[dict]:
 
 def _hint(x: dict, rng: random.Random, extra: str = "") -> str:
     lo, hi = people.asset("rollen")["länge"][x["length"]]
-    n = x["fig"]["name"].split()[0]
+    n = people.short(x["fig"]["name"])
     turnabout = rng.choice(["", "", f" {n} will gerade etwas Bestimmtes.", " Etwas in der Umgebung ändert sich.", f" {n} überrascht.", " Fang mitten in der Bewegung an.", " Fang mit dem an, was gesagt wird.", " Mehr reden, weniger beschreiben."])
     return f"[Nur {x['fig']['name']}, {lo} bis {hi} Wörter.{turnabout}{extra}]"
 

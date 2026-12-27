@@ -25,8 +25,7 @@ def is_group(c, chat: int) -> bool:
 
 def called(name: str, text: str) -> int | None:
     """An welcher Stelle steht der Vorname im Text?"""
-    m = re.search(rf"\b{re.escape(name.split()[0])}\b", text, re.I)
-    return m.start() if m else None
+    return people.spot(name, text)
 
 
 def listing(names: list[str]) -> str:
@@ -89,7 +88,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     system = people.fill("\n\n".join(p for p in parts if p), tok)
 
     # Lage: was sie gerade tut, wie es ihr geht. Warum, geht die anderen nichts an
-    doing = world.doing(c, fig, me, n)
+    doing = world.doing(c, fig, me, n, chat)
     busy = doing.startswith("Genau jetzt")
     s = [doing if own or busy else "Nebenbei, und nur wichtig, wenn jemand danach fragt: " + doing]
     if rel.get("conflict"):
@@ -109,7 +108,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     to_her = [m for m, t in fresh[-3:] if called(fig["name"], t) is not None]
     cue = "" if own or not fresh else f"{name(to_her[-1])} hat dich angesprochen." if to_her else f"{name(fresh[-1][0])} hat gerade geschrieben." if fresh[-1][0]["sender"] != me["id"] else ""
     since_his = [m for m in ms if m["id"] > max((q["id"] for q in ms if q["sender"] == me["id"]), default=0)]
-    knows = {f["slot"]: f["text"] for f in shared + private if f["slot"] in ("beruf", "alter", "wohnort")}
+    knows = {f["slot"]: f["text"] for f in private + shared if f["slot"] in ("beruf", "alter", "wohnort") and (f in shared or f["slot"] in check.asked(asks))}  # Privates nur, wenn er selbst danach fragt
     return {"chat": chat, "who": who, "rev": ch["rev"], "me": me, "fig": fig, "stage": rel["stage"], "rel": rel, "turns": turns, "new": [t for _, t in fresh], "asks": asks, "last": last,
             "last_id": max((m["id"] for m in ms if m["sender"] == me["id"]), default=0), "system": system, "state": " ".join(s), "calm": doing, "doing": "" if busy else doing, "extra": extra, "knows": knows, "said": said,
             "now": n, "thread": None, "lived": lived, "own": people.fill(own["text"], me["tok"] | fig["tok"]) if own else None, "told": "\n".join([facts_text, *(f["text"] for f in shared + private), said]),
@@ -117,7 +116,8 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
             "fresh": [m["id"] for m in ms if m["sender"] == me["id"] and "schutz" not in m["extra"]],
             "check_ids": [m["id"] for m in ms if m["sender"] == me["id"] and m["extra"].get("schutz") == "prüfen"], "last_mine": mine[-1]["id"] if mine else 0,
             "names": names, "cue": cue, "group": {"names": [f["name"] for f in others], "title": ch["title"], "answered": bool(since_his), "all": listing([me["name"], *(f["name"] for f in figs.values())]),
-                                                  "private": [f["text"] for f in private if f["text"] not in answer] + [f["text"] for f in mind.open_threads(c, who, me["id"]) if f["via"] != f"gruppe:{chat}"]}}
+                                                  "private": [f["text"] for f in private if f["text"] not in answer] + [f["text"] for f in mind.open_threads(c, who, me["id"]) if f["via"] != f"gruppe:{chat}"]
+                                                             + mind.alone(c, who, chat, n)}}
 
 
 def flaw(x: dict, msgs: list[str], context: str) -> str | None:
@@ -147,6 +147,18 @@ def answers(c, chat: int, text: str, reply: int | None = None) -> dict | None:
     if _ALL.search(text):
         return {"rest": min(len(figs), 2 + (rng.random() < 0.4))}
     return {"rest": 1 if rng.random() < 0.4 else 2}
+
+
+def still(t: dict | None, more: dict | None, again: list[int]) -> dict | None:
+    """Wer noch antworten sollte, soll das weiterhin: Ein „haha“ hinterher nimmt die Frage davor nicht zurück.
+    again: Deren Antwort war schon fertig, aber noch nicht zu sehen, sie überlegen neu."""
+    if t and (t.get("zusehen") or t.get("leise")):
+        return more
+    left, more_ = t if t and t["state"] in ("geplant", "läuft", "wartet") else {}, more or {}
+    if not left and not again:
+        return more
+    wen = list(dict.fromkeys([*again, *left.get("wen", []), *more_.get("wen", [])]))[:3]
+    return {"rest": min(3, max(len(again) + left.get("rest", 0), more_.get("rest", 1), len(wen)))} | ({"wen": wen} if wen else {})
 
 
 def speaker(c, chat: int, t: dict) -> int:

@@ -241,3 +241,29 @@ def doing(card: dict, seed, t: float) -> str:
         if lo <= hour < hi and (kind == "immer" or (kind == "frei") == free):
             return random.Random(f"{seed}:{d.date()}:{n}:{d.hour // 2}").choice(choice)
     return "Du bist zu Hause."
+
+
+# ------------------------------------------------------------------ Rufnamen
+_BEFORE = set("der die das dr doktor prof professor professorin frau herr graf gräfin baron baronin fürst fürstin könig königin prinz prinzessin meister meisterin kapitän lord lady sir schwester bruder pater onkel tante oma opa".split())
+
+
+def short(name: str) -> str:
+    """So heißt sie in Sätzen: der Vorname, mit Artikel oder Titel davor der ganze Name („Der Fährmann“, „Dr. Kern“)."""
+    first = name.split()[0]
+    return name if first.strip(".").lower() in _BEFORE else first
+
+
+def words(name: str) -> list[str]:
+    """Womit man sie anspricht: alle Teile des Namens ohne Artikel, Titel und „von“. Nie leer."""
+    parts = name.split()
+    while len(parts) > 1 and parts[0].strip(".").lower() in _BEFORE:
+        parts = parts[1:]
+    return [p for i, p in enumerate(parts) if not i or p.lower() not in ("von", "van", "vom", "zu", "zum", "zur", "de", "der", "und")]
+
+
+def spot(name: str, text: str, every: bool = False) -> int | None:
+    """An welcher Stelle im Text ist sie gemeint? every: auch mit dem Nachnamen. „jo“ heißt meistens ja und „alte“ selten Der Alte:
+    Sehr kurze Namen und solche hinter Artikel oder Titel zählen nur großgeschrieben, der ganze Name immer."""
+    bare = " " not in short(name)
+    look = [(w, bare and len(w) > 2) for w in words(name)[:None if every else 1]] + [(name, len(name) > 2)]
+    return min((m.start() for w, small in look if (m := re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, re.I if small else 0))), default=None)
