@@ -1102,6 +1102,8 @@ def _job(job: dict, cancelled):
     if not ok:
         _forget(w, mark)
         return
+    while time.time() - ENGINE.worked < 2 and not _users_first() and not cancelled():  # Endlos und Comic schicken das nächste Bild erst, wenn das vorige fertig ist
+        time.sleep(0.1)
     if _users_first() or low and not _idle():
         return _later(w, mark, low)
     before = llm.LLM.model if llm.LLM.alive() else None, ENGINE.ckpt_name if ENGINE.pipe is not None else None

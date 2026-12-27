@@ -92,6 +92,13 @@ def worn(msgs: list[str], recent: list[str], his: list[str]) -> list[str]:
     return [w for w in topics("\n".join(msgs)) if len(w) >= 6 and not near(w, _TOO_PLAIN) and not near(w, now) and sum(near(w, o) for o in old) >= 2]
 
 
+def stale(msgs: list[str], recent: list[str]) -> int:
+    """Wie oft sie in ihren letzten zwölf Antworten schon genauso angefangen hat („schön für dich“)."""
+    line = [re.findall(r"[^\W_]+", m.lower()) for m in (*msgs, *recent[-12:])]
+    heads, old = {" ".join(w[:3]) for w in line[:len(msgs)] if len(w) >= 3}, [f" {' '.join(w)} " for w in line[len(msgs):]]
+    return max((sum(f" {h} " in o for o in old) for h in heads), default=0)
+
+
 TELL = re.compile(r"\berzähl\w*\b.{0,25}\b(?:von dir|über dich|von euch)\b|\bstell dich (?:mal |doch |bitte |kurz )*vor\b", re.I)
 _BACK = re.compile(r"^\W*(?:(?:und|ja|ok|hm|na|puh|okay|äh)\W+)*was (?:genau )?(?:(?:willst|möchtest|magst) du|soll ich|interessiert dich)(?: (?:denn|genau|so|alles|da|dir|über mich|von mir|konkret))*(?: (?:wissen|hören|erzählen|sagen))?\W*$", re.I)
 _SORRY = re.compile(r"\b(?:tut mir|bedau[e]?re)\b.{0,20}\bleid\b|\bmein beileid\b", re.I)

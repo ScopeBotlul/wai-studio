@@ -4048,7 +4048,7 @@ const STATUS = {
     CtxMenu.open(ev.clientX, ev.clientY, [
       { label: e.loaded && loadedName === MODELS.current ? `✓ ${esc(name)} ist geladen` : `⬆ ${esc(name)} laden`,
         off: e.loaded && loadedName === MODELS.current, act: () => this.loadModel() },
-      { label: '⬇ Entladen (Grafikspeicher freigeben)', off: !e.loaded, act: () => this.unloadModel() },
+      { label: '⬇ Entladen (Grafikspeicher freigeben)', act: () => this.unloadModel() },
       ...(busy ? [{ label: `<span class="hint">Läuft gerade: ${esc(e.state)} – wird danach ausgeführt</span>`, off: true, act: () => {} }] : []),
     ]);
   },

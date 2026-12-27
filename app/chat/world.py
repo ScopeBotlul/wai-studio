@@ -223,6 +223,7 @@ def advance(c, n: float) -> dict:
     done, figs = st.setdefault("bis", {}), []
     for r in c.execute("SELECT id FROM person WHERE kind = 'figur' AND archived = 0 ORDER BY id").fetchall():
         fig = people.figure(c, r["id"])
+        people.cool(c, r["id"], n)
         if not life(fig):
             continue
         figs.append(fig)
@@ -500,7 +501,9 @@ def reason(c, chat: int, fig: dict, me: dict, rel: dict, n: float, rng: random.R
         return None
     if rel.get("conflict"):
         r = c.execute("SELECT MAX(w_at) FROM relation_log WHERE a = ? AND b = ? AND what = 'Streit'", (pid, me["id"])).fetchone()[0] or n
-        if n - r > 30 * HOUR and stage in ("vertraut", "eng") and not count and not _done(c, chat, "streit", 3, n):
+        if rel.get("sorry") and n - rel["sorry"] > 14 * HOUR and stage != "fremd" and not count and not _done(c, chat, "streit", 3, n):
+            return {"key": "streit", "text": "{me} hat sich bei dir entschuldigt, und du hast darüber geschlafen. Du gehst einen kleinen Schritt auf {ihn} zu, auf deine Art und ohne großes Gerede."}
+        if n - r > 30 * HOUR and stage in ("vertraut", "eng") and not rel.get("sorry") and not count and not _done(c, chat, "streit", 3, n):
             return {"key": "streit", "text": "Zwischen euch ist noch Streit. Du bist nicht fertig damit, aber die Stille nervt dich. Du schreibst etwas Knappes dazu, ohne nachzugeben."}
         return None
     silent = max(c.execute("SELECT MAX(w_at) FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL", (chat, me["id"])).fetchone()[0] or 0, _met(c, chat, pid)[1])

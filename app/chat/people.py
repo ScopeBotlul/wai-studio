@@ -88,11 +88,32 @@ def members(c, chat: int) -> list[int]:
     return [r[0] for r in c.execute("SELECT m.person FROM chat_member m JOIN person p ON p.id = m.person WHERE m.chat = ? AND p.kind != 'ich' ORDER BY m.joined, m.person", (chat,)).fetchall()]
 
 
+GRUDGE, SORRY = 10 * 86400, 2 * 86400  # So lange trägt sie etwas höchstens nach: ohne Entschuldigung, und ab der ersten ehrlichen
+
+
+def quarrel(c, a: int, b: int, n: float) -> dict | None:
+    """Offener Streit: {"text": worum es geht, "sorry": wann er sich dafür entschuldigt hat, sonst None}. Mit der Zeit ist er von selbst vorbei."""
+    if (text := db.open_conflict(c, a, b)) is None:
+        return None
+    hurt, at = c.execute(f"SELECT id, w_at FROM relation_log WHERE a = ? AND b = ? AND what = 'Streit' AND {db.live('relation_log')} ORDER BY id DESC LIMIT 1", (a, b)).fetchone()
+    sorry = c.execute(f"SELECT MIN(w_at) FROM relation_log WHERE a = ? AND b = ? AND what = 'Entschuldigung' AND id > ? AND {db.live('relation_log')}", (a, b, hurt)).fetchone()[0]
+    return None if n - at > GRUDGE or sorry and n - sorry > SORRY else {"text": text, "sorry": sorry}
+
+
+def cool(c, a: int, n: float):
+    """Wer lange genug geschmollt hat, lässt es gut sein."""
+    for (b,) in c.execute("SELECT b FROM relation WHERE a = ? AND conflict IS NOT NULL", (a,)).fetchall():
+        if db.open_conflict(c, a, b) and not quarrel(c, a, b, n):
+            db.insert(c, "relation_log", a=a, b=b, w_at=int(n), what="Streit vorbei", cause="")
+            c.execute("UPDATE relation SET conflict = NULL WHERE a = ? AND b = ?", (a, b))
+
+
 def relation(c, a: int, b: int) -> dict:
     r = c.execute("SELECT * FROM relation WHERE a = ? AND b = ?", (a, b)).fetchone()
     if r:  # Der Anlass kann aus einer gerade gelöschten Nachricht stammen
-        return dict(r) | {"conflict": r["conflict"] and db.open_conflict(c, a, b)}
-    return {"a": a, "b": b, "stage": "fremd", "trust": 30, "romance": 0, "label": "", "conflict": None, "w_since": None, "w_changed": None}
+        q = quarrel(c, a, b, clock.now(c)) if r["conflict"] else None
+        return dict(r) | {"conflict": q and q["text"], "sorry": q and q["sorry"]}
+    return {"a": a, "b": b, "stage": "fremd", "trust": 30, "romance": 0, "label": "", "conflict": None, "sorry": None, "w_since": None, "w_changed": None}
 
 
 # ------------------------------------------------------------------ einrichten

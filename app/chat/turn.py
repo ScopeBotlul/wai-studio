@@ -132,7 +132,7 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
         if fresh:
             for g, s in zip(fresh, _judge(srv, x, [g["msgs"] for g in fresh], rng)):
                 low = " ".join(g["msgs"]).lower()
-                g["note"] = s + (1.5 if any(k in low and k not in everything for k in mind.leaks(card)) else 0) + min(2.4, 1.2 * len(check.worn(g["msgs"], recent, his)))
+                g["note"] = s + (1.5 if any(k in low and k not in everything for k in mind.leaks(card)) else 0) + min(2.4, 1.2 * len(check.worn(g["msgs"], recent, his))) + min(3, 1.2 * check.stale(g["msgs"], recent))
                 if g["haltung"] not in a["stark"]:  # Abwechslung: sonst ahmt sie ihre letzten Antworten nach (immer zwei Nachrichten …)
                     g["note"] += 0.8 * (len(g["msgs"]) > count) + 0.6 * (len(before) == 2 and before == [len(g["msgs"])] * 2)
             scored += fresh
@@ -227,6 +227,38 @@ def framed(srv, w: db.World, chat: int, texts: list[str], who: str) -> bool:
     return old[1]
 
 
+_OFF = re.compile(r"\b(?:\w*absag\w*|abgesagt|abblasen|(?:schaff\w*|kann|kannst|klappt|komm\w*|geht|wird|pack\w*) (?:[^\W\d_]+ ){0,5}(?:nicht|nich|nichts|net)|sag\w* (?:[^\W\d_]+ ){0,5}ab|fäll\w* (?:[^\W\d_]+ ){0,4}aus|ausfallen|ohne mich|dazwischen\w*|(?:ein )?ander(?:mal|es mal)|muss passen|bin raus)\b", re.I)
+
+
+def called_off(srv, w: db.World, x: dict) -> bool:
+    """Sagt der Nutzer gerade eine Verabredung ab, gilt das, bevor sie antwortet. Die Auswertung kommt erst nach dem Gespräch: Bis dahin stünde sie vor dem Kino und fragte, wo er bleibt."""
+    if not x["new"] or not _OFF.search(x["last"]):
+        return False
+    with w.read() as c:
+        ps = mind.plans(c, x["chat"], x["who"], x["now"])[:6]
+    if not ps:
+        return False
+    me = x["me"]["name"]
+    d = srv.ask_json([{"role": "user", "content":
+        f"{_log(x, [t for t in x['turns'][-8:] if t[0] != 'zeit'])}\n\nVERABREDET\n" + "\n".join(f"{i}. {p['title']} ({clock.long_label(p['w_start'])})" for i, p in enumerate(ps, 1))
+        + f"\n\nJetzt ist {clock.long_label(x['now'])}. Sagt {me} mit {people.genitive(me)} letzter Nachricht eine dieser Verabredungen ab?\n"
+          "stand: „abgesagt“ nur, wenn danach feststeht, dass dieses Treffen ausfällt; „verschoben“, wenn es zu einer anderen Zeit stattfinden soll; „nein“ bei Zweifeln, Fragen, Witzen und wenn es um etwas anderes geht.\n"
+          "nummer: welche Verabredung, sonst 0."}],
+        {"type": "object", "properties": {"stand": {"enum": ["nein", "verschoben", "abgesagt"]}, "nummer": {"type": "integer", "minimum": 0, "maximum": len(ps)}}, "required": ["stand", "nummer"], "additionalProperties": False}, n=30, temp=0, seed=1)
+    if not isinstance(d, dict) or d.get("stand") != "abgesagt" or not 1 <= d.get("nummer", 0) <= len(ps):
+        return False
+    p = ps[d["nummer"] - 1]
+    with w.write() as c:
+        if c.execute("SELECT 1 FROM message WHERE id = ? AND deleted IS NULL", (x["last_id"],)).fetchone() is None:
+            return False
+        # In einer Gruppe steht sie bei jeder Figur: Abgesagt ist sie für alle
+        for (i,) in c.execute(f"SELECT id FROM plan WHERE chat = ? AND kind = 'treffen' AND status IN ('vorgeschlagen', 'angenommen') AND (id = ? OR ABS(w_start - ?) < 1800) AND {db.live('plan')}", (p["chat"], p["id"], p["w_start"])).fetchall():
+            db.replace(c, "plan", i, x["last_id"], status="abgelehnt")
+    from . import chats
+    chats.changed(w.id, x["chat"])
+    return True
+
+
 def pause_for(text: str) -> float:
     """So lange „tippt“ sie an der nächsten Nachricht."""
     return min(4.0, 0.8 + 0.05 * len(text))
@@ -250,6 +282,8 @@ def run(job: dict, cancelled):
         return
     srv = jobs.load(MODEL, cancelled)
     if clear_up(srv, w, x) and (x := look()) is None:
+        return
+    if called_off(srv, w, x) and (x := look()) is None:
         return
     if x["group"]:
         with w.read() as c:

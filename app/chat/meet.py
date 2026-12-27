@@ -89,7 +89,7 @@ def card(c, fig: dict, me: dict, mt: dict, crowd: bool) -> str:
     old = mind.meetings(c, fig["id"], home if crowd else None)
     out.append(f"So war es, als sie sich getroffen haben (du: {name}):\n" + "\n".join("- " + t for t in old) if old else f"{name} und {{me}} waren bisher noch nie verabredet, das hier ist das erste Mal.")
     if rel["conflict"]:
-        out.append(f"Zwischen beiden ist Streit offen: {rel['conflict'].rstrip('.')}." if not crowd else f"Zwischen {name} und {{me}} ist noch Streit offen. Worum es geht, sagt {name} nicht vor allen.")
+        out.append(f"Zwischen beiden ist Streit offen: {rel['conflict'].rstrip('.')}." + (" {me} hat sich dafür schon entschuldigt." if rel.get("sorry") else "") if not crowd else f"Zwischen {name} und {{me}} ist noch Streit offen. Worum es geht, sagt {name} nicht vor allen.")
     if f := mind.feeling(c, fig["id"], n):
         out.append(f"{name} ist gerade {f['text']}" + (f": {f['cause'].rstrip('.')}." if f["cause"] and not crowd else "."))
     if r := fresh(c, fig["id"], n):

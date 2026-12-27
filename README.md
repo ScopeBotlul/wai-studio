@@ -136,6 +136,8 @@ Eigener Bereich in der Seitenleiste. Es gibt zwei Arten von Chats:
 
 **Grenzen:** Der Chat ist für Erwachsene, und alle Figuren sind erwachsen. Sexuelle Inhalte gibt es nicht, auch nicht über einen Schalter. Texte und Bilder werden auf dem PC geprüft, bevor man sie sieht; ohne die Bildprüfung gibt es keine Bilder. Die Figuren sind erfunden, können sich irren und ersetzen keinen Rat von Fachleuten.
 
+**Wenn es ernst wird:** Klingt eine Nachricht nach echter Not, steht darunter ein Hinweis mit Telefonnummern von echten Menschen (für Deutschland), und die Figur hört zu, statt Witze zu machen. Der Hinweis lässt sich ausblenden. Er erkennt nicht alles und ersetzt keine Hilfe.
+
 **Privates:** Alles liegt unverschlüsselt in `data/chat` und verlässt den PC nicht. Gelöschtes verschwindet nach kurzer Zeit zum Rückgängigmachen auch aus den Sicherungen.
 
 ### Gesichts-Fix (wie ADetailer)

@@ -286,14 +286,14 @@ def _bond(c, x: dict) -> dict:
         if (r["what"], r["cause"]) == last:  # Derselbe Streit steht nach jedem Gespräch wieder da
             continue
         last, fixed = (r["what"], r["cause"]), _fixed(c, "relation_log", r["id"])
-        what = {"Vertrauen gestiegen": "Das Vertrauen ist gewachsen", "Vertrauen gesunken": "Das Vertrauen hat gelitten", "Streit": "Streit", "Streit beigelegt": "Streit beigelegt", "Streit vorbei": "Der Streit ist verraucht"}.get(r["what"])
+        what = {"Vertrauen gestiegen": "Das Vertrauen ist gewachsen", "Vertrauen gesunken": "Das Vertrauen hat gelitten", "Streit": "Streit", "Entschuldigung": "Du hast dich entschuldigt", "Streit beigelegt": "Streit beigelegt", "Streit vorbei": "Der Streit ist verraucht"}.get(r["what"])
         what = what or (f"Ihr seid jetzt „{r['what'][6:]}“" if r["what"].startswith("Stufe ") else r["what"])
-        cause = "Das war dein Eingriff." if fixed else "Er war lange kein Thema mehr." if r["what"] == "Streit vorbei" else r["cause"]
-        log.append({"when": _day_label(r["w_at"], x["n"]), "what": what, "cause": cause, "kind": "gut" if re.search(r"gestiegen|beigelegt|vorbei|Stufe", r["what"]) else "schlecht", "origin": [] if fixed else _origin(c, x, "relation_log", r["id"])})
+        cause = "Das war dein Eingriff." if fixed else "Mit der Zeit war es wieder gut." if r["what"] == "Streit vorbei" else r["cause"]
+        log.append({"when": _day_label(r["w_at"], x["n"]), "what": what, "cause": cause, "kind": "gut" if re.search(r"gestiegen|beigelegt|vorbei|Stufe|Entschuldigung", r["what"]) else "schlecht", "origin": [] if fixed else _origin(c, x, "relation_log", r["id"])})
     met = c.execute("SELECT e.w_at, p.text FROM event e JOIN perception p ON p.event = e.id WHERE e.kind = 'kennenlernen' AND p.person = ? ORDER BY e.id LIMIT 1", (pid,)).fetchone()
     if met:
         log.insert(0, {"when": _day_label(met["w_at"], x["n"]), "what": "Ihr habt euch kennengelernt", "cause": _say(x, met["text"]), "kind": "", "origin": []})
-    return {"stage": rel["stage"], "trust": rel["trust"], "words": f"{name} {_trust(rel['trust'])}.", "since": clock.since(rel["w_since"] or x["n"], x["n"]), "conflict": rel["conflict"], "log": log[::-1]}
+    return {"stage": rel["stage"], "trust": rel["trust"], "words": f"{name} {_trust(rel['trust'])}.", "since": clock.since(rel["w_since"] or x["n"], x["n"]), "conflict": rel["conflict"] and rel["conflict"] + (" Du hast dich schon entschuldigt, jetzt braucht es nur noch etwas Zeit." if rel["sorry"] else ""), "log": log[::-1]}
 
 
 def _others(c, x: dict) -> list[dict]:
@@ -665,7 +665,7 @@ def _brief(c, x: dict) -> str:
     said, moods = _said(c, x, t0), _moods(c, x)
     feel = [f"Du bist {'sehr ' if m['strength'] == 3 else ''}{m['text']}" + (f": {m['cause'].rstrip('.')}." if m["cause"] else ".") for m in moods]
     if x["rel"]["conflict"]:
-        feel.append(f"Zwischen dir und {me['name']} ist Streit offen: {x['rel']['conflict'].rstrip('.')}.")
+        feel.append(f"Zwischen dir und {me['name']} ist Streit offen: {x['rel']['conflict'].rstrip('.')}." + (f" {me['name']} hat sich dafür schon entschuldigt." if x["rel"]["sorry"] else ""))
     next_ = [f"- Heute, {p['from']}: {p['text']}" for p in _plan(c, x) if p["state"] == "kommt" and p["kind"] == "termin"] + [f"- {q['when']}: {q['text']}" for q in _soon(c, x) if q["when"].startswith(clock.DAYS[(d.weekday() + 1) % 7])] + [f"- {q['when']}: {q['text']}" for q in _dates(c, x) if q["state"] == "fest"][:2]
     quiet = not lived and not said
     words = "25 bis 50" if quiet else "60 bis 110"

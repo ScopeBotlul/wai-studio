@@ -29,7 +29,7 @@ code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; }
 .mem-bar { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
 .mem-bar i { display: block; height: 100%; background: var(--accent); }
 .sidebar { position: fixed; top: 48px; bottom: 0; left: 0; width: 200px; background: var(--panel); border-right: 1px solid var(--line);
-  display: flex; flex-direction: column; padding: 10px 8px; gap: 3px; }
+  display: flex; flex-direction: column; padding: 10px 8px; gap: 3px; overflow-y: auto; scrollbar-width: thin; }
 .sidebar button { all: unset; cursor: pointer; padding: 10px 12px; border-radius: 8px; color: var(--muted); display: flex; align-items: center; gap: 10px; }
 .sidebar button i { font-style: normal; width: 18px; text-align: center; }
 .sidebar button:hover { background: var(--panel2); color: var(--text); }

@@ -305,7 +305,8 @@ def _situation(c, fig: dict, me: dict, rel: dict, facts: list, new: bool, own: b
     calm.append(world.doing(c, fig, me, n))
     s.append(calm[-1] if own or calm[-1].startswith("Genau jetzt") else people.fill("Nebenbei, und nur wichtig, wenn {me} danach fragt: ", tok) + calm[-1])
     if rel.get("conflict"):
-        s.append(f"Zwischen euch ist noch Streit offen: {rel['conflict'].rstrip('.')}.")
+        s.append(f"Zwischen euch war Streit: {rel['conflict'].rstrip('.')}. " + people.fill(f"{{me}} hat sich dafür entschuldigt ({clock.ago(rel['sorry'], n)}). Vergessen ist es noch nicht, aber du gehst wieder auf {{ihn}} zu und hältst es {{ihm}} nicht mehr vor.", tok)
+                 if rel.get("sorry") else f"Zwischen euch ist noch Streit offen: {rel['conflict'].rstrip('.')}. " + people.fill("Du bist kühl und machst es {ihm} nicht leicht. Gibt {er} es aber ehrlich zu oder entschuldigt sich, merkt man, dass es bei dir ankommt.", tok))
     if f := feeling(c, fig["id"], n):
         s.append(f"Du bist {'sehr ' if f['strength'] == 3 else ''}{f['text']}" + (f": {f['cause'].rstrip('.')}." if f["cause"] else "."))
     return " ".join(s), " ".join(calm), "" if calm[-1].startswith("Genau jetzt") else calm[-1]
@@ -353,10 +354,14 @@ def meeting(c, chat: int, who: int, query: str, n: float) -> str | None:
                     (who, chat, n - 2 * 3600, n - 3 * 86400)).fetchone()
     if was:
         return f"Ihr wart verabredet ({clock.label(was['w_start'])}): {was['title'].rstrip('.')}. Ob es geklappt hat und wie es war, steht hier noch nicht: Behaupte nichts darüber."
+    off = c.execute(f"SELECT plan.title, plan.w_start FROM plan JOIN replaced r ON r.tbl = 'plan' AND r.row = plan.id AND r.undone = 0 AND r.by IS NULL JOIN message m ON m.id = r.message AND m.sender != ? AND m.kind = 'text' AND m.deleted IS NULL "
+                    f"WHERE plan.person = ? AND plan.kind = 'treffen' AND plan.status = 'abgelehnt' AND m.chat = ? AND m.w_at > ? AND plan.w_start > ? AND {db.live('plan')} ORDER BY r.id DESC LIMIT 1",
+                    (who, who, chat, n - 36 * 3600, n - 12 * 3600)).fetchone()
+    gone = f"Abgesagt und damit erledigt: {off['title'].rstrip('.')} ({clock.label(off['w_start'])}). Du gehst nicht hin und wartest nirgends." if off else None
     r = next(iter(plans(c, chat, who, n)), None)
     if not r or not (r["status"] == "angenommen" and r["w_start"] - n < 30 * 3600 or _WHEN.search(query) or check.topics(r["title"]) & check.topics(query)):
-        return None
-    return f"Ihr seid verabredet: {r['title']} Das ist {clock.label(r['w_start'])}." if r["status"] == "angenommen" else f"Noch nicht fest ausgemacht: {r['title']}"
+        return gone
+    return (gone + " " if gone else "") + (f"Ihr seid verabredet: {r['title']} Das ist {clock.label(r['w_start'])}." if r["status"] == "angenommen" else f"Noch nicht fest ausgemacht: {r['title']}")
 
 
 def look(c, chat: int, who: int, own: dict | None = None, at: float | None = None) -> dict:
