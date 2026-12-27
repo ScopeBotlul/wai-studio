@@ -52,6 +52,10 @@ def mac_chip() -> str:
 def info() -> dict | None:
     """Name und Speicher für die Anzeige oben. Auf dem Mac teilen sich Programm und Modell den Arbeitsspeicher –
     „gesamt“ ist dort der Teil, den macOS dem Grafikteil höchstens gibt."""
+    from . import nvml
+    n = nvml.info()  # ohne PyTorch: dessen Abfrage belegt selbst dauerhaft Grafikspeicher
+    if n and cuda_ok():
+        return {"name": n["name"], "vram_used_gb": round(n["used"] / 1e9, 1), "vram_total_gb": round(n["total"] / 1e9, 1)}
     try:
         import torch
     except Exception:  # noqa: BLE001

@@ -10,9 +10,9 @@ import inspect
 import io
 import json
 import math
-import queue
 import random
 import re
+import sys
 import threading
 import time
 import traceback
@@ -23,6 +23,7 @@ from pathlib import Path
 from PIL import Image, ImageFilter, ImageOps, PngImagePlugin
 
 from .config import OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, load_config
+from .jobqueue import LOW, NORMAL, JobQueue
 from .models import find_checkpoint, find_lora, list_checkpoints
 
 MAX_SEED = 2**32 - 1
@@ -443,6 +444,11 @@ def photochar_paste(full: Image.Image, gen: Image.Image, box: tuple[int, int, in
 
 
 # ---------------------------------------------------------------- Engine
+def is_chat(job: dict) -> bool:
+    """Auftrag des Chats (kein Bild)? Er taucht in keiner Bild-Liste auf und meldet nichts."""
+    return (job.get("params") or {}).get("mode") == "chat"
+
+
 class Engine:
     def __init__(self):
         self.pipe = None
@@ -461,7 +467,8 @@ class Engine:
         self.family = None
         self.jobs: dict[str, dict] = {}
         self.order: list[str] = []
-        self.q: queue.Queue = queue.Queue()
+        self.q = JobQueue()
+        self._current: dict | None = None       # laufender Auftrag
         self.state = "bereit"
         self._lock = threading.Lock()
         # Grafikkarte: Worker (Generierung, Entladen) und Steuerbild-Vorschau (Tiefe) nie gleichzeitig
@@ -478,7 +485,7 @@ class Engine:
         d = {"loaded": self.pipe is not None, "checkpoint": self.ckpt_name, "state": self.state,
              "vpred": self.vpred, "family": self.family,
              "device": self.device, "loras_in_memory": list(dict(self.loaded_loras).values()),
-             "ip_adapter": self.ip_variant, "queue": self.q.qsize(), "gpu": None, "mac_save": self.mac_save}
+             "ip_adapter": self.ip_variant, "queue": self.q.qsize(NORMAL), "gpu": None, "mac_save": self.mac_save}
         if importlib.util.find_spec("torch"):
             from . import gpu
             d["gpu"] = gpu.info()
@@ -487,12 +494,12 @@ class Engine:
         return d
 
     # ---------------------------------------------------- Jobs
-    def submit(self, params: dict) -> str:
+    def submit(self, params: dict, prio: int = NORMAL) -> str:
         job_id = uuid.uuid4().hex[:12]
         job = {"id": job_id, "status": "wartet", "step": 0, "total": 1, "preview": None,
                "images": [], "error": None, "message": "In Warteschlange", "params": params,
                "created": time.time(), "cancel": False, "current": 0, "count": int(params.get("batch", 1)),
-               "control_preview": None, "faces": None, "warnings": []}  # Schlüssel vorab: Abfragen laufen parallel
+               "control_preview": None, "faces": None, "warnings": [], "prio": prio}  # Schlüssel vorab: Abfragen laufen parallel
         with self._lock:
             self.jobs[job_id] = job
             self.order.append(job_id)
@@ -502,8 +509,25 @@ class Engine:
                 for j in drop[:len(self.order) - 200]:
                     self.jobs.pop(j, None)
                     self.order.remove(j)
-        self.q.put(job_id)
+        self.q.put(job_id, prio)
+        self._make_way(prio)
         return job_id
+
+    def _make_way(self, prio: int = NORMAL):
+        """Hintergrund-Aufträge des Chats weichen allem anderen: abbrechen, der Worker reiht sie wieder ein."""
+        with self._lock:
+            cur = self._current
+            if prio >= LOW or cur is None or cur["prio"] != LOW:
+                return
+            cur["yield"] = True
+        self._chat_llm("interrupt")
+
+    @staticmethod
+    def _chat_llm(action: str):
+        """Sprachmodell des Chats beenden (stop) oder seine Anfrage abbrechen (interrupt) – falls es je geladen wurde."""
+        m = sys.modules.get(__package__ + ".chat.llm")
+        if m is not None:
+            getattr(m.LLM, action)()
 
     def waiting(self, key: str) -> int:
         """Wie viele wartende/laufende Aufträge diesen Parameter gesetzt haben (z. B. „lora_preview“)."""
@@ -518,47 +542,99 @@ class Engine:
                 return None
             snap = dict(job)  # Kopie in einem Schritt – der Worker kann währenddessen Schlüssel ergänzen
             if snap.get("status") == "wartet":  # Platz in der Warteschlange (1 = als Nächstes)
-                waiting = [j for j in self.jobs.values() if j.get("status") == "wartet" and not j.get("cancel")]
+                waiting = sorted((j for j in self.jobs.values() if j.get("status") == "wartet" and not j.get("cancel")),
+                                 key=lambda j: j.get("prio", NORMAL))
                 snap["queue_pos"] = next((i + 1 for i, j in enumerate(waiting) if j is job), None)
-        return {k: v for k, v in snap.items() if k not in ("params", "cancel")}
+        return {k: v for k, v in snap.items() if k not in ("params", "cancel", "yield", "prio")}
+
+    def chat_job(self, job_id: str) -> bool:
+        with self._lock:
+            j = self.jobs.get(job_id)
+        return bool(j and is_chat(j))
 
     def cancel(self, job_id: str):
         with self._lock:
             job = self.jobs.get(job_id)
         if job:
-            job["cancel"] = True
+            self._cancel([job])
 
     def cancel_all(self):
+        """Alle Bilder, Videos und Trainings abbrechen (der Chat hat eigene Knöpfe)."""
         with self._lock:
-            jobs = list(self.jobs.values())
-        for j in jobs:
-            if j["status"] in ("wartet", "läuft"):
-                j["cancel"] = True
+            jobs = [j for j in self.jobs.values() if not is_chat(j)]
+        self._cancel(jobs)
+
+    def _cancel(self, jobs: list[dict]):
+        """Wartende sind sofort abgebrochen, laufende beim nächsten Schritt. Der Übergang „wartet“ → … geschieht nur
+        unter _lock: So gewinnt immer genau einer, der Abbruch oder der Worker."""
+        ended, chat = [], False
+        with self._lock:
+            for j in jobs:
+                if j["status"] == "wartet":
+                    j.update(cancel=True, status="abgebrochen", message="Abgebrochen")
+                    ended.append(j)
+                elif j["status"] == "läuft":
+                    j["cancel"] = True
+                    chat = chat or is_chat(j)
+        if chat:
+            self._chat_llm("interrupt")
+        for j in ended:
+            self.q.remove(j["id"])
+            self._finish(j)
 
     def unload(self):
         self.q.put("__unload__")
+        self._make_way()
+
+    def _finish(self, job: dict):
+        """Auftrag ist zu Ende (fertig, Fehler oder abgebrochen). Nie unter _lock aufrufen."""
+        # Die letzten 200 Aufträge bleiben für die Statusabfrage im Speicher – ohne ihre großen Teile:
+        # Eingabebilder (Bild → Bild, Maske, Referenz, Pose, Video-Startbild) und die Zwischenvorschau
+        job["preview"] = None
+        pp = job.get("params") or {}
+        for k in ("image", "init_image", "mask", "pose_image"):
+            pp.pop(k, None)
+        for k in ("ip", "controlnet"):
+            if isinstance(pp.get(k), dict):
+                pp[k] = {kk: vv for kk, vv in pp[k].items() if kk not in ("images", "image")}
+        if is_chat(job):  # Ergebnis steht in der Datenbank des Chats
+            with self._lock:
+                self.jobs.pop(job["id"], None)
+                if job["id"] in self.order:
+                    self.order.remove(job["id"])
+            try:
+                from .chat import jobs
+                jobs.finished(job)
+            except Exception as e:  # noqa: BLE001 – darf nie den Arbeits-Thread beenden
+                print("[Chat]", type(e).__name__, e)
 
     def _worker(self):
         while True:
-            job_id = self.q.get()
+            job_id, prio = self.q.get()
             if job_id == "__unload__":
-                with self._gpu:
-                    self._free()
-                    from . import video
-                    video.unload()
+                try:
+                    with self._gpu:
+                        self._chat_llm("stop")
+                        self._free()
+                        from . import video
+                        video.unload()
+                except Exception as e:  # noqa: BLE001
+                    print("Entladen:", e)
+                self.q.done(prio)
                 continue
             with self._lock:
                 job = self.jobs.get(job_id)
-            if not job or job["cancel"]:
-                if job:
-                    job["status"], job["message"] = "abgebrochen", "Abgebrochen"
-                continue
-            job["status"] = "läuft"
+                if not job or job["status"] != "wartet":
+                    continue  # inzwischen abgebrochen
+                job["status"], self._current = "läuft", job
             self.state = "generiert"
-            t0 = time.time()
+            t0, again = time.time(), False
             try:
                 with self._gpu:
                     self._run_job(job)
+                again = self._again(job)
+                if again:
+                    continue
                 if job["status"] == "läuft":
                     job["status"] = "abgebrochen" if job["cancel"] else "fertig"
                     job["message"] = "Abgebrochen" if job["cancel"] else "Fertig"
@@ -576,22 +652,30 @@ class Engine:
                 job["status"], job["error"], job["message"] = "fehler", msg, f"Fehler: {msg}"
             finally:
                 self.state = "bereit"
-                # Die letzten 200 Aufträge bleiben für die Statusabfrage im Speicher – ohne ihre großen Teile:
-                # Eingabebilder (Bild → Bild, Maske, Referenz, Pose, Video-Startbild) und die Zwischenvorschau
-                job["preview"] = None
-                pp = job.get("params") or {}
-                for k in ("image", "init_image", "mask", "pose_image"):
-                    pp.pop(k, None)
-                for k in ("ip", "controlnet"):
-                    if isinstance(pp.get(k), dict):
-                        pp[k] = {kk: vv for kk, vv in pp[k].items() if kk not in ("images", "image")}
-                from . import gpu
-                gpu.empty_cache()
+                with self._lock:
+                    self._current = None
+                if not again:
+                    self._finish(job)
+                if not is_chat(job):
+                    from . import gpu
+                    gpu.empty_cache()
+                self.q.done(prio)
             try:
                 from . import notify
                 notify.job_done(job, t0)
             except Exception as e:  # noqa: BLE001 – eine Meldung darf nie den Arbeits-Thread beenden
                 print("Benachrichtigung:", e)
+
+    def _again(self, job: dict) -> bool:
+        """Wurde ein Chat-Auftrag unterbrochen, ohne dass ihn jemand abgebrochen hat (ein Bild geht vor), kommt er
+        zurück an die Spitze seiner Stufe."""
+        with self._lock:
+            job.pop("yield", None)
+            if not job.pop("yielded", False) or job["cancel"]:
+                return False
+            job["status"], job["message"] = "wartet", "In Warteschlange"
+        self.q.put(job["id"], job["prio"], front=True)
+        return True
 
     # ---------------------------------------------------- Modell
     def _free(self):
@@ -993,6 +1077,7 @@ class Engine:
             if not self._gpu.acquire(timeout=120):
                 raise RuntimeError("Die Grafikkarte ist gerade belegt – Tiefen-Vorschau bitte gleich noch einmal versuchen.")
             try:
+                self._chat_llm("stop")
                 if self.depth_estimator is None:
                     import torch
                     from transformers import pipeline as hf_pipeline
@@ -1079,11 +1164,15 @@ class Engine:
 
     # ---------------------------------------------------- Hauptablauf
     def _run_job(self, job: dict):
+        p = job["params"]
+        if is_chat(job):
+            from .chat import jobs
+            return jobs.run(self, job)
+        self._chat_llm("stop")  # das Sprachmodell des Chats macht Platz
         import torch
         from diffusers import (StableDiffusionXLControlNetPipeline, StableDiffusionXLImg2ImgPipeline,
                                StableDiffusionXLInpaintPipeline)
 
-        p = job["params"]
         from . import video
         if p.get("mode") == "video":  # Bild → Video (Wan 2.2) – eigenes Modell, Bild-Modell wird dafür entladen
             return video.run(self, job, p)

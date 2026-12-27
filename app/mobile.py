@@ -36,7 +36,7 @@ from PIL import Image, ImageOps
 from . import config as config_mod
 from . import webpush
 from .config import OUTPUT_DIR, WEB_DIR, app_version, load_config
-from .engine import ENGINE, SAMPLERS, decode_image, to_data_url
+from .engine import ENGINE, SAMPLERS, decode_image, is_chat, to_data_url
 
 PORT = 7870
 MIN_PASSWORD = 8
@@ -291,7 +291,8 @@ _MODES = {"video": "Video", "train": "LoRA-Training", "load": "Modell laden", "u
 def state():
     cfg = load_config()
     with ENGINE._lock:
-        jobs = [j for j in ENGINE.jobs.values() if j.get("status") in ("wartet", "läuft") and not j.get("cancel")]
+        jobs = [j for j in ENGINE.jobs.values() if j.get("status") in ("wartet", "läuft") and not j.get("cancel")
+                and not is_chat(j)]
     return {"version": app_version(), "model": Path(ENGINE.ckpt_name or cfg.get("checkpoint") or "").stem,
             "samplers": SAMPLERS, "styles": [s.get("name", "") for s in cfg.get("styles") or []],
             "feat": 2,  # 1: Alben, Teilen, Foto, 2: Buzz-Preise; fehlt die Angabe, läuft am PC noch eine ältere Version und die Seite blendet das aus
@@ -419,7 +420,7 @@ def generate(body: dict, request: Request):
 @api.get("/api/jobs/{job_id}")
 def job(job_id: str, pv: str = ""):
     """Stand eines Auftrags. pv = Kennung der Zwischenvorschau, die das Handy schon hat (spart mobile Daten)."""
-    j = ENGINE.get_job(job_id)
+    j = None if ENGINE.chat_job(job_id) else ENGINE.get_job(job_id)
     if not j:
         raise HTTPException(404, "Auftrag unbekannt")
     _seen[job_id] = time.time()
@@ -435,6 +436,8 @@ def job(job_id: str, pv: str = ""):
 
 @api.post("/api/jobs/{job_id}/cancel")
 def cancel(job_id: str):
+    if ENGINE.chat_job(job_id):
+        raise HTTPException(404, "Auftrag unbekannt")
     ENGINE.cancel(job_id)
     return {"ok": True}
 

@@ -3431,7 +3431,7 @@ const GAL = {
 
 // ============================================================ Update-Center
 const UPD = {
-  flags: { ckpt: false, noob: false, lora: 0, app: false }, famDone: 0, appInfo: null, py: null, video: null, loraState: null, lorasLoaded: false, checking: false, updPending: new Set(),
+  flags: { ckpt: false, noob: false, lora: 0, app: false }, famDone: 0, appInfo: null, py: null, video: null, chat: null, loraState: null, lorasLoaded: false, checking: false, updPending: new Set(),
   init() {
     $$('#upd-nav button').forEach(b => b.onclick = () => this.show(b.dataset.s));
     this.show(localStorage.getItem('wai-upd-page') || 'overview');
@@ -3449,7 +3449,7 @@ const UPD = {
   async checkApp() {
     try { const r = await api('/api/updates/app'); this.flags.app = !!r.update_available; this.badge(); } catch { /* egal */ }
   },
-  async refresh() { this.checkpoint(); this.local(); this.app(); this.renderLoras(); this.python(); if (typeof VIDUPD !== 'undefined') VIDUPD.render(); if (typeof PCHELP !== 'undefined') PCHELP.render(); },
+  async refresh() { this.checkpoint(); this.local(); this.app(); this.renderLoras(); this.python(); if (typeof VIDUPD !== 'undefined') VIDUPD.render(); CHATUPD.render(); if (typeof PCHELP !== 'undefined') PCHELP.render(); },
   /* Python-Version + fehlende/zu alte Pakete (aus requirements.txt) – mit einem Knopf alles reparieren */
   async python() {
     const el = $('#upd-python'); if (!el) return;
@@ -3518,6 +3518,7 @@ const UPD = {
     $$('#tab-updates .set-page').forEach(p => p.classList.toggle('active', p.dataset.s === k));
     localStorage.setItem('wai-upd-page', k);
     if (k === 'video' && typeof VIDUPD !== 'undefined') VIDUPD.render();
+    if (k === 'chat' && typeof CHATUPD !== 'undefined') CHATUPD.render();
     this.nav();
   },
   /* Zähler in der Bereichsleiste + Kacheln der Übersicht */
@@ -3542,6 +3543,7 @@ const UPD = {
         last ? `Zuletzt geprüft: ${last}` : 'Automatisch einmal täglich'],
       ['video', '🎬', 'Video-Modelle', !v ? ['', '–'] : v.installed ? ['ok', `✓ ${v.installed} von ${v.total} installiert`] : ['', 'Nicht installiert'],
         'Wan 2.2 für Bild → Video'],
+      ['chat', '💬', 'Chat', CHATUPD.tile(this.chat), 'Sprachmodelle für Figuren'],
       ['downloads', '⬇', 'Downloads', dl ? ['busy', dl > 1 ? `${dl} Downloads laufen` : '1 Download läuft'] : ['', 'Keine aktiven Downloads'], ''],
       ['system', '🐍', 'Python & Pakete', !py ? ['', 'Prüfe …'] : pyBad ? ['warn', py.python_ok ? `${py.problems.length} Paket${py.problems.length > 1 ? 'e' : ''} fehlen / zu alt` : `Python ${py.python} passt nicht`] : ['ok', '✓ Alles vorhanden'],
         py ? `Python ${py.python}${py.torch ? ' · PyTorch ' + py.torch.split('+')[0] : ''}` : ''],

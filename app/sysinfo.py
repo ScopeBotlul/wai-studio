@@ -7,6 +7,8 @@ import re
 import subprocess
 import sys
 
+from .config import MODELS_DIR
+
 NOWIN = 0x08000000  # CREATE_NO_WINDOW
 
 
@@ -124,6 +126,8 @@ def top_processes(n: int = 12) -> list[dict]:
             name = "WAI Studio (anderes Fenster)"
         elif name.startswith("python") and "comfyui" in cmd:
             name = "ComfyUI"
+        elif name == "llama-server" and str(MODELS_DIR / "llm").lower() in cmd:
+            name = "WAI Studio (Sprachmodell)"
         a = agg.setdefault(name, {"name": name, "gb": 0.0, "count": 0})
         a["gb"] += (r.get("PrivateMemorySize64") or 0) / 1024 ** 3
         a["count"] += 1

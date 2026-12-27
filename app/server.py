@@ -30,9 +30,11 @@ from . import video as video_mod
 from . import config as config_mod
 from .config import (CHECKPOINT_DIR, COMIC_DIR, LORA_DIR, OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, WEB_DIR, app_version,
                      load_config, read_json, save_config, write_json)
-from .engine import CONTROLNETS, ENGINE, IP_ADAPTERS, SAMPLERS, decode_image, read_png_info, to_data_url
+from .engine import CONTROLNETS, ENGINE, IP_ADAPTERS, SAMPLERS, decode_image, is_chat, read_png_info, to_data_url
+from .chat import api as chat_api, packages as chat_packages
 
 app = FastAPI(title="WAI Studio")
+app.include_router(chat_api.pc)
 
 
 # ------------------------------------------------------------------ Schutz vor fremden Webseiten
@@ -159,7 +161,9 @@ def _busy(skip_selfupdate: bool = False) -> str | None:
     """Was gerade läuft und durch Neustart/Umbau abgebrochen würde (None = nichts)."""
     with ENGINE._lock:
         jobs = [j for j in ENGINE.jobs.values()
-                if j.get("status") == "läuft" or (j.get("status") == "wartet" and not j.get("cancel"))]
+                if j.get("status") == "läuft" or (j.get("status") == "wartet" and not j.get("cancel") and not is_chat(j))]
+    if jobs and all(is_chat(j) for j in jobs):
+        return "Der Chat schreibt gerade."
     if jobs:
         modes = {(j.get("params") or {}).get("mode") for j in jobs}
         return ("Ein LoRA-Training läuft noch." if "train" in modes else
@@ -168,7 +172,7 @@ def _busy(skip_selfupdate: bool = False) -> str | None:
         return "Eine Paket-Installation läuft noch."
     if not skip_selfupdate and selfupdate.state().get("running"):
         return "Das Programm-Update läuft noch."
-    if downloads.active() or any(d.get("status") in ("startet", "lädt") for d in list(video_mod._dl.values())):
+    if downloads.active() or chat_packages.active() or any(d.get("status") in ("startet", "lädt") for d in list(video_mod._dl.values())):
         return "Es laufen noch Downloads."
     return None
 
@@ -1336,6 +1340,9 @@ def folders_detect():
 # ------------------------------------------------------------------ Generierung
 @app.post("/api/generate")
 def generate(body: dict):
+    body = {k: v for k, v in body.items() if not k.startswith("_") and k != "store"}  # interne Angaben setzt nur das Programm
+    if body.get("mode") == "chat":
+        raise HTTPException(400, "Unbekannter Modus")
     return {"job_id": ENGINE.submit(body)}
 
 
@@ -1343,7 +1350,7 @@ def generate(body: dict):
 def jobs_list(active: bool = False):
     """Aufträge (active=1: nur wartende und laufende) – z. B. für Warnungen vor Neustart/Update."""
     with ENGINE._lock:
-        jobs = list(ENGINE.jobs.values())
+        jobs = [j for j in ENGINE.jobs.values() if not is_chat(j)]
     out = []
     for j in jobs:
         if active and j.get("status") not in ("wartet", "läuft"):
@@ -1356,7 +1363,7 @@ def jobs_list(active: bool = False):
 
 @app.get("/api/jobs/{job_id}")
 def job(job_id: str):
-    j = ENGINE.get_job(job_id)
+    j = None if ENGINE.chat_job(job_id) else ENGINE.get_job(job_id)
     if not j:
         raise HTTPException(404, "Job unbekannt")
     return j
@@ -1397,6 +1404,8 @@ def keep_image(body: dict):
 
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel_job(job_id: str):
+    if ENGINE.chat_job(job_id):
+        raise HTTPException(404, "Job unbekannt")
     ENGINE.cancel(job_id)
     return {"ok": True}
 

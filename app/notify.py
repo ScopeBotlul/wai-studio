@@ -85,15 +85,16 @@ class _Group:
 
 
 def _jobs_busy() -> bool:
-    from .engine import ENGINE
+    from .engine import ENGINE, is_chat
     with ENGINE._lock:
         return any(j.get("status") == "läuft" or (j.get("status") == "wartet" and not j.get("cancel"))
-                   for j in ENGINE.jobs.values())
+                   for j in ENGINE.jobs.values() if not is_chat(j))
 
 
 def _downloads_busy() -> bool:
     from . import downloads, video
-    return downloads.active() or any(d.get("status") in ("startet", "lädt") for d in list(video._dl.values()))
+    from .chat import packages
+    return downloads.active() or packages.active() or any(d.get("status") in ("startet", "lädt") for d in list(video._dl.values()))
 
 
 _jobs, _loads = _Group(_jobs_busy), _Group(_downloads_busy)
@@ -103,7 +104,7 @@ def job_done(job: dict, started: float):
     """Vom Arbeits-Thread der Engine nach jedem Auftrag. Abgebrochenes und reines Modell-Laden zählt nicht."""
     p = job.get("params") or {}
     mode = p.get("mode")
-    if mode == "load":
+    if mode in ("load", "chat"):  # der Chat meldet sich selbst
         return
     if p.get("_remote"):  # vom Handy gestartet: dort melden, am PC wartet niemand darauf
         from . import mobile

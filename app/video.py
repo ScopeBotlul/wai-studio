@@ -213,19 +213,20 @@ def cancel_download(mid: str):
         _dl[mid]["cancel"] = True
 
 
-def _fetch(repo: str, path: str, dest: Path, size: int, st: dict, base: int):
-    """Eine Datei direkt von Hugging Face laden: in <Ziel>.part, fortsetzbar (Range), Abbruch wirkt sofort."""
+def _fetch(repo: str, path: str, dest: Path, size: int, st: dict, base: int, url: str | None = None, check=None):
+    """Eine Datei direkt von Hugging Face laden: in <Ziel>.part, fortsetzbar (Range), Abbruch wirkt sofort.
+    url: andere feste Adresse (dann ohne Hugging-Face-Anmeldung), check(part): Prüfung vor dem Umbenennen."""
     import requests
     from huggingface_hub import hf_hub_url
     from huggingface_hub.utils import build_hf_headers
     part = dest.with_name(dest.name + ".part")
-    url = hf_hub_url(repo, path)
+    direct, url = bool(url), url or hf_hub_url(repo, path)
     attempt = 0
     while True:
         done = part.stat().st_size if part.exists() else 0
         if size and done >= size:
             break
-        h = build_hf_headers()
+        h = {"Accept-Encoding": "identity"} if direct else build_hf_headers()
         if done:
             h["Range"] = f"bytes={done}-"
         try:
@@ -264,6 +265,8 @@ def _fetch(repo: str, path: str, dest: Path, size: int, st: dict, base: int):
     if size and part.stat().st_size != size:
         part.unlink(missing_ok=True)
         raise RuntimeError(f"{Path(path).name}: Datei unvollständig – bitte erneut starten.")
+    if check:
+        check(part)
     part.replace(dest)
 
 
@@ -706,6 +709,7 @@ def _gpu_others() -> list[tuple[str, float]]:
 def _gpu_others_query() -> list[tuple[str, float]]:
     import os
     import subprocess
+    import sys
     if os.name != "nt":
         return []
     ps = (r"(Get-Counter '\GPU Process Memory(*)\Dedicated Usage' -ErrorAction SilentlyContinue).CounterSamples | "
@@ -722,6 +726,8 @@ def _gpu_others_query() -> list[tuple[str, float]]:
     except Exception:  # noqa: BLE001
         total = 64e9
     usage: dict[str, float] = {}
+    chat = sys.modules.get(__package__ + ".chat.llm")
+    chat_pid = chat.LLM.pid() if chat else None
     for line in out.splitlines():
         try:
             pid, name, b = line.strip().split("|")
@@ -730,7 +736,7 @@ def _gpu_others_query() -> list[tuple[str, float]]:
             continue
         if int(pid) == os.getpid() or b > total:  # eigener Prozess; unsinnige Werte (kommen bei manchen Programmen vor)
             continue
-        name = {"dwm": "Windows-Desktop"}.get(name, name)
+        name = "Sprachmodell (Chat)" if int(pid) == chat_pid else {"dwm": "Windows-Desktop"}.get(name, name)
         usage[name] = usage.get(name, 0) + b / 1e9
     return sorted(((n, g) for n, g in usage.items() if g >= 0.3), key=lambda x: -x[1])
 

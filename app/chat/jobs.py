@@ -1,0 +1,54 @@
+"""Chat-Aufträge in der Warteschlange der Engine: Platz auf der Grafikkarte schaffen, Modell laden, Aufgabe ausführen.
+
+Ein Auftrag enthält nur Kennungen, nie Text: Alles andere liest die Aufgabe selbst aus der Datenbank."""
+from __future__ import annotations
+
+from ..engine import ENGINE
+from ..jobqueue import HIGH, LOW
+from . import llm
+
+HANDLERS: dict = {}   # Art -> Funktion(job, cancelled); trägt sich beim Laden des jeweiligen Moduls ein
+FINISHED: dict = {}   # Art -> Funktion(job), sobald der Auftrag endgültig zu Ende ist (auch bei Abbruch in der Schlange)
+
+
+def submit(kind: str, *, background: bool = False, **ids) -> str:
+    if kind not in HANDLERS:
+        raise ValueError(f"Unbekannte Chat-Aufgabe: {kind}")
+    return ENGINE.submit({"mode": "chat", "kind": kind, **ids}, LOW if background else HIGH)
+
+
+def run(engine, job: dict):
+    """Vom Arbeits-Thread der Engine, der dabei ENGINE._gpu hält."""
+    llm.LLM.begin()
+
+    def cancelled() -> bool:
+        return bool(job["cancel"] or job.get("yield"))
+    try:
+        if cancelled():
+            raise llm.Interrupted
+        HANDLERS[job["params"]["kind"]](job, cancelled)
+    except llm.Interrupted:
+        job["yielded"] = True  # macht einem Bild oder einer Antwort Platz und kommt danach wieder dran
+
+
+def finished(job: dict):
+    f = FINISHED.get((job.get("params") or {}).get("kind"))
+    if f:
+        f(job)
+
+
+def load(mid: str, cancelled=None) -> llm.Server:
+    """Sprachmodell bereitstellen. Prüft zuerst, ob es überhaupt passt – sonst bliebe das Bild-Modell umsonst weg."""
+    srv = llm.LLM
+    if srv.alive() and srv.model == mid:
+        srv.ensure(mid)
+        return srv
+    srv.stop()
+    from .. import upscaler, video
+    llm.plan(mid, llm.vram_room(), 1 << 30 if video._pipe is not None else llm.ram_free())
+    if ENGINE.pipe is not None or ENGINE.depth_estimator is not None or ENGINE.controlnets:
+        ENGINE._free()
+    video.unload()
+    upscaler.release()
+    srv.ensure(mid, cancelled)
+    return srv
