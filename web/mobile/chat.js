@@ -470,7 +470,7 @@ const Chat = {
     if (v.meet) return this.menu(this.title(), [['‹ Zurück zum Chat', () => this.open(v.meet.home)], ['🗑 Treffen abbrechen', async () => {
       if (await this.sure('Die Szene verwerfen? Das Treffen steht danach wieder offen, und niemand weiß etwas davon.', 'Verwerfen')) this.meet({}, 'meet/cancel');
     }, 'danger']]);
-    this.menu(this.title(), [...(v.group ? [['👀 Zusehen', () => this.watchMenu(), '', 'Sie schreiben miteinander, ohne dass du etwas sagst.']] : []), ...(f ? [['📷 Um ein Foto bitten', () => this.photo(), '', f.lack && 'Am PC: ' + f.lack]] : []), ['⏩ Zeit vorspulen', () => this.jump()],
+    this.menu(this.title(), [...(v.group ? [['👀 Zuschauen', () => this.watchMenu(), '', 'Sie schreiben miteinander, ohne dass du etwas sagst.']] : []), ...(f ? [['📷 Um ein Foto bitten', () => this.photo(), '', f.lack && 'Am PC: ' + f.lack]] : []), ['⏩ Zeit vorspulen', () => this.jump()],
       v.paused ? ['▶ Pause beenden', () => this.act('options', { pause: false })] : [v.group ? '⏸ Gruppe pausieren' : '⏸ Kontakt pausieren', () => this.act('options', { pause: true }), '', 'Von sich aus schreibt dann niemand, bis du wieder schreibst.']]);
   },
   /* Schreibt nur eine gewöhnliche Nachricht: Ob ein Foto kommt, entscheidet die Figur */
@@ -487,7 +487,7 @@ const Chat = {
   },
   watch(body) { this.goEnd = true; this.act('watch', body); },
   watchMenu() {
-    this.menu('Zusehen', [...this.there().map(p => [`${this.first(p.name)} schreibt etwas`, () => this.watch({ who: p.id })]), ...[2, 4, 6].map(n => [`👀 ${n} Nachrichten`, () => this.watch({ n })])]);
+    this.menu('Zuschauen', [...this.there().map(p => [`${this.first(p.name)} schreibt etwas`, () => this.watch({ who: p.id })]), ...[2, 4, 6].map(n => [`👀 ${n} Nachrichten`, () => this.watch({ n })])]);
   },
 
   // ============================================================ Treffen
