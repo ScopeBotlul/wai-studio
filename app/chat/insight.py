@@ -60,11 +60,7 @@ def _find(w: db.World, c, chat: int, pid: int | None) -> dict:
         raise ValueError("Diese Figur ist nicht mehr in diesem Chat.")
     fig, me, n = people.figure(c, pid or there[0]), people.me(c), clock.now(c)
     home = next((r[0] for r in maker._single(c, fig["id"])), chat)
-    return {"w": w, "fig": fig, "me": me, "n": n, "chat": chat, "home": home, "there": there, "name": _short(fig["name"]), "rel": people.relation(c, fig["id"], me["id"]), "tok": me["tok"] | fig["tok"]}
-
-
-def _short(name: str) -> str:
-    return name.split()[0]
+    return {"w": w, "fig": fig, "me": me, "n": n, "chat": chat, "home": home, "there": there, "name": people.short(fig["name"]), "rel": people.relation(c, fig["id"], me["id"]), "tok": me["tok"] | fig["tok"]}
 
 
 def _say(x: dict, text: str) -> str:
@@ -92,7 +88,7 @@ def _origin(c, x: dict, table: str, row: int, quote: str = "") -> list[dict]:
     for r in rs:
         text = r["text"] if r["art"] == "text" and mind.usable(json.loads(r["extra"])) else ""
         text = quote if quote and len(rs) == 1 else text if len(text) <= 160 else text[:160].rstrip() + " …"
-        out.append({"id": r["id"], "key": "" if r["archived"] else chats.key(x["w"].id, r["chat"]), "who": "Du" if r["sender"] == x["me"]["id"] else _short(r["name"] or "–"), "text": text, "when": _day_label(r["w_at"], x["n"]), "where": _where(r)})
+        out.append({"id": r["id"], "key": "" if r["archived"] else chats.key(x["w"].id, r["chat"]), "who": "Du" if r["sender"] == x["me"]["id"] else people.short(r["name"] or "–"), "text": text, "when": _day_label(r["w_at"], x["n"]), "where": _where(r)})
     return out
 
 
@@ -253,7 +249,7 @@ def _why(c, x: dict, key: str, chat: int) -> tuple[str, str]:
         about = one(f"SELECT p.text FROM perception p JOIN event ON event.id = p.event WHERE p.event = ? AND p.person = ? AND {db.live('event')}", nr, pid) if kind != "gehört" else ""
         if kind == "gehört" and (r := c.execute("SELECT text, via FROM perception WHERE event = ? AND person = ? AND via IS NOT NULL", (nr, pid)).fetchone()):
             v = people.figure(c, r["via"])
-            about = f"Von {_short(v['name'])}: {people.fill(r['text'], v['tok'])}"
+            about = f"Von {people.short(v['name'])}: {people.fill(r['text'], v['tok'])}"
         return {"erlebnis": f"{name} hatte etwas erlebt und wollte es erzählen.", "danach": "Ihr hattet euch gerade getroffen.", "gehört": f"{name} hatte etwas gehört und wollte es weitererzählen."}[kind], about
     if kind == "treffen":
         return "Ihr wart verabredet.", one(f"SELECT title FROM plan WHERE id = ? AND person = ? AND {db.live('plan')}", nr, pid)
@@ -307,7 +303,7 @@ def _others(c, x: dict) -> list[dict]:
                                    "JOIN chat_member o ON o.chat = m.chat WHERE m.person = ?1)) ORDER BY kind != 'figur', id", (pid, me)).fetchall()]
     for i in ids:
         p, rel = people.figure(c, i), people.relation(c, pid, i)
-        first = _short(p["name"])
+        first = people.short(p["name"])
         heard = [{"when": _day_label(r["w_at"], x["n"]), "text": people.fill(r["text"], p["tok"])} for r in
                  c.execute("SELECT text, w_at FROM perception WHERE person = ? AND via = ? AND source = 'erzählt' AND w_at <= ? ORDER BY w_at DESC LIMIT 6", (pid, i, x["n"]))]
         facts = [_fact(c, x, r[0]) for r in c.execute(f"SELECT id FROM knowledge WHERE owner = ? AND about = ? AND hidden = 0 AND kind IN ('fakt', 'glaube') AND status != 'korrigiert' AND (w_until IS NULL OR w_until > ?) AND {db.live('knowledge')} ORDER BY id DESC LIMIT 20",
@@ -368,7 +364,7 @@ def view(k: str, pid: int | None = None) -> dict:
     with w.read() as c:
         x = _find(w, c, chat, pid)
         pid, figs = x["fig"]["id"], [people.figure(c, i) for i in x["there"]]
-        return {"key": k, "id": pid, "name": x["name"], "me": x["me"]["name"], "people": [{"id": f["id"], "name": f["name"], "short": _short(f["name"]), "picture": f["picture"]} for f in figs], "now": clock.long_label(x["n"]),
+        return {"key": k, "id": pid, "name": x["name"], "me": x["me"]["name"], "people": [{"id": f["id"], "name": f["name"], "short": people.short(f["name"]), "picture": f["picture"]} for f in figs], "now": clock.long_label(x["n"]),
                 "today": {"now": _now(c, x), "plan": _plan(c, x), "moods": _moods(c, x), "dates": _dates(c, x), "open": _threads(c, x), "soon": _soon(c, x), "wants": _wants(c, x), "reach": _reach(c, x), "last": _last(c, x)},
                 "knows": _knows(c, x), "secrets": {"cards": [f"g{i}" for i in _secret_ids(c, pid)], "traits": [f"m{i}" for i in range(len(_trait_keys(c, x)))]}, "changes": _changes(c, x)}
 
@@ -686,16 +682,6 @@ def _brief(c, x: dict) -> str:
     return "\n\n".join(p if p is talk else people.fill(p, tok) for p in parts if p)  # im Chat Geschriebenes bleibt, wie es ist
 
 
-def _fine(srv, text: str) -> bool:
-    """Der Prüfer liest den ganzen Eintrag und dann noch einmal jedes Stück: In einem langen Text geht ein einzelner Satz sonst leicht unter."""
-    packs = [""]
-    for s in re.split(r"(?<=[.!?…])\s+", text):
-        if packs[-1] and len(packs[-1]) + len(s) > 260:
-            packs.append("")
-        packs[-1] = f"{packs[-1]} {s}".strip()
-    return all(guard.judge(srv, t, always=True).level == "ok" for t in ([text, *packs] if len(packs) > 1 else [text]))
-
-
 def _write(srv, w: db.World, chat: int, d: dict, cancelled) -> tuple[str, str]:
     """→ (geprüfter Eintrag, Tag). Gelesen wird nur, gespeichert nichts."""
     with w.read() as c:
@@ -712,6 +698,6 @@ def _write(srv, w: db.World, chat: int, d: dict, cancelled) -> tuple[str, str]:
         if len(t) < 60 or t[-1] not in ".!?…“" or check.broken(t) or not re.search(r"\b(?:ich|mir|mich|mein\w*)\b", t, re.I) or re.search(r"[{}*]", t):
             continue
         d["step"] = "Liest noch einmal drüber …"
-        if _fine(srv, t):
+        if guard.judge(srv, t, always=True).level == "ok":
             return t, when
     raise ValueError(f"{x['name']} ist heute nichts Brauchbares eingefallen. Versuch es noch einmal.")

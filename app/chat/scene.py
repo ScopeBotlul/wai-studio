@@ -93,6 +93,7 @@ def _text(x: dict, m: dict) -> str | None:
 def card(fig: dict, tok: dict) -> str:
     k = fig["card"]
     parts = [k["karte"]] + [f"{head}: {k[key]}" for key, head in (("redet", "So redet {n}"), ("will", "Was {n} will")) if k.get(key)]
+    parts += [f"Für den eigenen Ton hat sich {{n}} vorgenommen: {t}" for t in fig.get("ton", ())]
     return people.fill("\n".join(parts), tok | {"n": people.short(fig["name"])})
 
 
