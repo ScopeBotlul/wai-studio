@@ -81,7 +81,7 @@ def shown(m, me_name: str) -> str | None:
 def rows(c, chat: int, after: int = 0, before: int | None = None) -> list[dict]:
     r = c.execute("SELECT m.id, m.sender, m.kind, m.text, m.turn, m.extra, m.w_at, substr(q.text, 1, 120) AS quote FROM message m "
                   "LEFT JOIN message q ON q.id = m.reply_to AND q.deleted IS NULL AND COALESCE(json_extract(q.extra, '$.schutz'), 'ok') = 'ok' "
-                  "WHERE m.chat = ? AND m.id > ? AND m.id <= ? AND m.deleted IS NULL ORDER BY m.id", (chat, after, before or 1 << 60)).fetchall()
+                  "WHERE m.chat = ? AND m.id > ? AND m.id <= ? AND m.deleted IS NULL ORDER BY m.id", (chat, after, 1 << 60 if before is None else before)).fetchall()
     return [dict(x) | {"extra": json.loads(x["extra"])} for x in r]
 
 

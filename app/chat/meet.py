@@ -180,9 +180,9 @@ def cancel(k: str) -> str:
     return chats.key(w.id, mt["chat"])
 
 
-def _drop(w: db.World, chat: int):
+def _drop(w: db.World, *chat: int):
     try:
-        w.drop_chat(chat)
+        w.drop_chat(*chat)
     except RuntimeError as e:  # steht in der Welt vermerkt, der Taktgeber macht weiter
         print("[Chat] Szene löschen:", e)
 
@@ -192,8 +192,8 @@ def sweep(w: db.World):
     with w.read() as c:
         old = [r[0] for r in c.execute("SELECT s.id FROM chat s WHERE s.archived = 2 AND (NOT EXISTS (SELECT 1 FROM chat h WHERE h.id = json_extract(s.settings, '$.treffen.chat')) OR "
                                        "json_extract(s.settings, '$.treffen.ende') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM message m WHERE m.kind = 'hinweis' AND json_extract(m.extra, '$.treffen.szene') = s.id))")]
-    for i in old:
-        _drop(w, i)
+    if old:
+        _drop(w, *old)
 
 
 # ------------------------------------------------------------------ was davon bleibt
@@ -259,7 +259,7 @@ def run(job: dict, cancelled):
 
 def _save(w: db.World, note: int, how: dict[int, str]):
     with w.write() as c:
-        r = c.execute("SELECT chat, extra FROM message WHERE id = ?", (note,)).fetchone()
+        r = c.execute("SELECT chat, extra FROM message WHERE id = ? AND deleted IS NULL", (note,)).fetchone()
         if r is None or "wie" in (extra := json.loads(r["extra"])):
             return
         mt, n = extra["treffen"], clock.now(c)

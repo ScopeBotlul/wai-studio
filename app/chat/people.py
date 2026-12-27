@@ -59,6 +59,7 @@ def figure(c, pid: int) -> dict:
         raise KeyError(pid)
     own = json.loads(r["card"])
     card = _template(own["vorlage"]) | own if own.get("vorlage") else own
+    card["kurz"] = fill(card.get("kurz", ""), (me(c) or {}).get("tok", {}))  # Steht in Listen und Kopfzeilen: „Toms Nachbarin“. Eine gelöschte Figur hat keine mehr
     n = clock.now(c)
     return {"id": r["id"], "kind": r["kind"], "name": r["name"], "born": r["born"], "picture": r["picture"], "card": card, "archived": bool(r["archived"]),
             "tok": figure_tokens(r["born"], n), "traits": {t["key"]: t["value"] for t in c.execute("SELECT key, value FROM trait WHERE person = ?", (pid,))}}

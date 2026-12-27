@@ -689,6 +689,7 @@ def _tidy(wid: str, active: bool = True) -> float:
         if not first:
             _shelved.add(wid)
     elif some and done != today:
+        meet.sweep(w)  # falls beim letzten Löschen etwas dazwischenkam
         w.backup()
         w.set("backup", today)
     return max(1.0, first + UNDO - now) if first else 60
@@ -776,7 +777,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
     w, chat = find(k)
     now = clock.real()
     with w.read() as c:
-        me, there = people.me(c), people.members(c, chat)
+        me, there, mt = people.me(c), people.members(c, chat), meet.of(c, chat)
         who = there[0]
         t, last = _turn(c, chat), c.execute(f"SELECT COALESCE(MAX(id), 0) FROM message WHERE chat = ? AND {SHOWN}", (chat, now, now)).fetchone()[0]
         seen = c.execute("SELECT MIN(seen) FROM chat_member WHERE chat = ? AND person != ?", (chat, me["id"])).fetchone()[0]  # in Gruppen: von allen gelesen
@@ -785,7 +786,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
         behind = _behind(t) if t and t["state"] == "läuft" else None
         out = {"tag": new, "typing": _is_typing(c, chat, now), "seen": seen, "clock": _clock(c), "unread": _unread(c, chat, me["id"], now), "options": _options(c, chat), **meet.state(c, w.id, chat, clock.now(c)),
                "paused": c.execute("SELECT contact FROM chat WHERE id = ?", (chat,)).fetchone()[0] == "pause", "initiative": world.settings(c, chat)["initiative"], "when": when(),
-               "undo": c.execute("SELECT COUNT(*) FROM message WHERE chat = ? AND deleted > ?", (chat, time.time() - UNDO)).fetchone()[0],
+               "undo": 0 if mt and mt.get("ende") else len(_back(c, chat)),
                "busy": {"who": t.get("wer"), "again": t.get("neu")} if t and t["state"] in ("geplant", "läuft") else None, "writer": hidden["sender"] if hidden else t.get("wer") if t and t["state"] == "läuft" else None,
                "status": {"state": "wartet", "text": behind, "again": False} if behind else
                {"state": t["state"], "text": t.get("text", ""), "again": t.get("again", True)} if t and t["state"] in ("wartet", "fehler") else None}
@@ -803,7 +804,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
         ids = {r["reply_to"] for r in rs if r["reply_to"]}
         replies = {r["id"]: r for r in c.execute(f"SELECT id, text, sender FROM message WHERE deleted IS NULL AND id IN ({','.join('?' * len(ids))})", tuple(ids))} if ids else {}
         fig, ch = people.figure(c, who), c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone()
-        mt, tale = meet.of(c, chat), scene.is_tale(w, c, chat)
+        tale = scene.is_tale(w, c, chat)
         if mt:
             out["meet"] = {"home": key(w.id, mt["chat"]), "when": clock.label(mt["zeit"]), "ended": bool(mt.get("ende"))}
         out |= {"mode": "rollenspiel" if tale else w.kind, "group": ch["kind"] == "gruppe", "title": ch["title"]}
@@ -852,9 +853,12 @@ def remove(k: str, ids: list[int]) -> int:
     """Ausblenden. Zehn Minuten lang geht „Rückgängig“, danach ist es endgültig weg."""
     w, chat = find(k)
     with w.write() as c:
-        now = clock.real()
-        n = sum(c.execute(f"UPDATE message SET deleted = ? WHERE id = ? AND chat = ? AND deleted IS NULL AND {SHOWN}", (time.time(), int(i), chat, now, now)).rowcount for i in ids[:500])
+        _open(c, chat)
+        now, at = clock.real(), time.time()
+        n = sum(c.execute(f"UPDATE message SET deleted = ? WHERE id = ? AND chat = ? AND deleted IS NULL AND {SHOWN}", (at, int(i), chat, now, now)).rowcount for i in ids[:500])
         if n:  # eine laufende Antwort bezieht sich vielleicht darauf
+            # Mit dem Eintrag „Treffen“ geht seine Szene, sonst wüssten alle noch zehn Minuten lang davon
+            c.execute("UPDATE message SET deleted = ? WHERE deleted IS NULL AND chat IN (SELECT json_extract(extra, '$.treffen.szene') FROM message WHERE chat = ? AND deleted = ?)", (at, chat, at))
             db.settle(c)
             c.execute("UPDATE chat SET rev = rev + 1 WHERE id = ?", (chat,))
             before = _turn(c, chat)
@@ -870,17 +874,41 @@ def remove(k: str, ids: list[int]) -> int:
     return n
 
 
+def cut(c, chat: int, mid: int) -> int:
+    """Alles nach diesem Beitrag ausblenden. Am Vermerk erkennt „Rückgängig“, was zusammengehört und wo es weiterging."""
+    return c.execute("UPDATE message SET deleted = ?, extra = json_set(extra, '$.verworfen', ?) WHERE chat = ? AND id > ? AND deleted IS NULL", (time.time(), mid, chat, mid)).rowcount
+
+
+def _back(c, chat: int) -> list:
+    """Was „Rückgängig“ als Nächstes zurückholt: das letzte Zurückspulen oder alles, was seitdem einzeln gelöscht wurde."""
+    rs = c.execute("SELECT id, deleted, json_extract(extra, '$.verworfen') AS cut FROM message WHERE chat = ? AND deleted > ? ORDER BY deleted DESC, id", (chat, time.time() - UNDO)).fetchall()
+    if rs and rs[0]["cut"] is not None:
+        return [r for r in rs if (r["deleted"], r["cut"]) == (rs[0]["deleted"], rs[0]["cut"])]
+    return rs[:next((i for i, r in enumerate(rs) if r["cut"] is not None), None)]
+
+
+def _open(c, chat: int):
+    if (meet.of(c, chat) or {}).get("ende"):  # Die Erinnerung daran ist schon geschrieben
+        raise ValueError("Dieses Treffen ist vorbei.")
+
+
 def undo(k: str) -> int:
     w, chat = find(k)
     with w.write() as c:
-        ids, before = [r[0] for r in c.execute("SELECT id FROM message WHERE chat = ? AND deleted > ?", (chat, time.time() - UNDO))], None
+        _open(c, chat)
+        rs, before = _back(c, chat), None
+        ids = [r["id"] for r in rs]
         if ids:
-            c.executemany("UPDATE message SET deleted = NULL WHERE id = ?", [(i,) for i in ids])
+            if rs[0]["cut"] is not None:  # Was nach dem Zurückspulen neu dazukam, weicht der alten Fassung. Noch einmal „Rückgängig“ tauscht zurück
+                cut(c, chat, rs[0]["cut"])
+            # Zu einem Eintrag „Treffen“ gehört, was von seiner Szene mit ihm verschwand
+            c.executemany("UPDATE message SET deleted = NULL WHERE (chat, deleted) = (SELECT json_extract(extra, '$.treffen.szene'), deleted FROM message WHERE id = ?)", [(i,) for i in ids])
+            c.executemany("UPDATE message SET deleted = NULL, extra = json_remove(extra, '$.verworfen') WHERE id = ?", [(i,) for i in ids])
             db.settle(c)
             c.execute("UPDATE chat SET rev = rev + 1 WHERE id = ?", (chat,))
             before = _turn(c, chat)
             last = c.execute("SELECT id, sender FROM message WHERE chat = ? AND deleted IS NULL AND kind IN ('text', 'gelesen') ORDER BY id DESC LIMIT 1", (chat,)).fetchone()
-            if last["sender"] == people.me(c)["id"] and (before or last["id"] in ids):  # hat sie bewusst geschwiegen, steht dort „gelesen“
+            if last and last["sender"] == people.me(c)["id"] and (before or last["id"] in ids):  # hat sie bewusst geschwiegen, steht dort „gelesen“
                 _plan(c, chat, clock.real() + SETTLE)
             elif before:
                 _set_turn(c, chat, None)
@@ -934,6 +962,7 @@ def restart(wid: str, forever: bool = False) -> bool:
     else:
         try:
             w.purge(time.time())  # Gelöschtes kommt nicht mit in die Ablage
+            meet.sweep(w)
         except Exception as e:  # noqa: BLE001 – dann holt es der Taktgeber nach
             print("[Chat] Aufräumen vor dem Ablegen:", type(e).__name__, e)
         db.archive(wid)
