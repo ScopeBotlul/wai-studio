@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import re
-from functools import lru_cache
 
 from . import check, clock, db, people, world
 
@@ -35,14 +34,30 @@ def _examples(card: dict, stage: str, head: str) -> str:
                                  for g in groups])
 
 
+def rules(fig: dict) -> list[str]:
+    """Wie sie schreibt. Steht in der Karte keine eigene Auswahl, entscheiden ihre Merkmale: Nur wer Humor hat, legt einen drauf."""
+    a, card, out = people.asset("alltag"), fig["card"], []
+    known = {r["id"]: r for r in a["regeln"]}
+    for i in card.get("regeln") or known:
+        r = known.get(i)
+        if i == "sprache" and card.get("stimme"):
+            t = a["stimmen"][card["stimme"]]
+        elif r is None or not card.get("regeln") and r.get("wenn") and fig["traits"].get(r["wenn"][0], 50) < r["wenn"][1]:
+            t = a["sonst"].get(i)
+        else:
+            t = r["text"]
+        if t:
+            out.append(t)
+    return out
+
+
+def own_tokens(fig: dict, me: dict) -> dict:
+    man = fig["card"].get("geschlecht") == "m"
+    return me["tok"] | fig["tok"] | {"name": fig["name"], "assistent": "kein Assistent und kein Unterhalter" if man else "keine Assistentin und keine Unterhalterin"}
+
+
 def system(fig: dict, stage: str, me: dict, facts: str = "") -> str:
-    a, card = people.asset("alltag"), fig["card"]
-    rules = {r["id"]: r["text"] for r in a["regeln"]}
-    if card.get("stimme"):
-        rules["sprache"] = a["stimmen"][card["stimme"]]
-    lines = [rules.get(i) or a["sonst"][i] for i in card.get("regeln") or rules]
-    man = card.get("geschlecht") == "m"
-    tok = me["tok"] | fig["tok"] | {"name": fig["name"], "assistent": "kein Assistent und kein Unterhalter" if man else "keine Assistentin und keine Unterhalterin"}
+    a, card, lines, tok = people.asset("alltag"), fig["card"], rules(fig), own_tokens(fig, me)
     parts = [a["kopf"], "WER DU BIST\n" + card["karte"] + "\n\nIhr beide: " + (card.get("stufen") or a["stufen"])[stage],
              "SO SCHREIBST DU\n" + "\n".join("- " + r for r in lines), _examples(card, stage, a["beispielkopf"]), facts, a["format"]]
     return people.fill("\n\n".join(p for p in parts if p), tok)
@@ -342,7 +357,6 @@ def samples(card: dict) -> frozenset:
     return frozenset(r for g in (card.get("beispiele") or {}).values() for ex in g for x in ex if x["wer"] == "du" for r in check.runs("\n".join(x["texte"]), 5))
 
 
-@lru_cache(maxsize=1)
-def leaks() -> list[str]:
+def leaks(card: dict) -> list[str]:
     """Dinge aus den Beispielen, die im echten Chat nichts zu suchen haben."""
-    return people.asset("alltag")["leck"]
+    return card.get("leck") or people.asset("alltag")["leck"]

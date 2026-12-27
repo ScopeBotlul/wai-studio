@@ -122,7 +122,7 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
         if fresh:
             for g, s in zip(fresh, _judge(srv, x, [g["msgs"] for g in fresh], rng)):
                 low = " ".join(g["msgs"]).lower()
-                g["note"] = s + (1.5 if any(k in low and k not in everything for k in mind.leaks()) else 0) + min(2.4, 1.2 * len(check.worn(g["msgs"], recent, his)))
+                g["note"] = s + (1.5 if any(k in low and k not in everything for k in mind.leaks(card)) else 0) + min(2.4, 1.2 * len(check.worn(g["msgs"], recent, his)))
                 if g["haltung"] not in a["stark"]:  # Abwechslung: sonst ahmt sie ihre letzten Antworten nach (immer zwei Nachrichten …)
                     g["note"] += 0.8 * (len(g["msgs"]) > count) + 0.6 * (len(before) == 2 and before == [len(g["msgs"])] * 2)
             scored += fresh

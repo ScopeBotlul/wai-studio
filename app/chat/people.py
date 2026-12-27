@@ -61,7 +61,7 @@ def figure(c, pid: int) -> dict:
     card = _template(own["vorlage"]) | own if own.get("vorlage") else own
     n = clock.now(c)
     return {"id": r["id"], "kind": r["kind"], "name": r["name"], "born": r["born"], "picture": r["picture"], "card": card, "archived": bool(r["archived"]),
-            "tok": figure_tokens(r["born"], n)}
+            "tok": figure_tokens(r["born"], n), "traits": {t["key"]: t["value"] for t in c.execute("SELECT key, value FROM trait WHERE person = ?", (pid,))}}
 
 
 def figure_tokens(born: str | None, n: float) -> dict:
@@ -139,12 +139,7 @@ def add_template(c, ref: str) -> int:
     rng, today = random.Random(f"{db.meta(c, 'seed')}:{ref}"), clock.local(n).date()
     stamp = int(clock.real())
     pid = db.insert(c, "person", kind="figur", name=t["name"], born=_born(rng, t["alter"], today), card={"vorlage": ref}, origin={"vorlage": ref}, created=stamp)
-    for k, v in t["merkmale"].items():
-        db.insert(c, "trait", person=pid, key=k, value=v)
-    for keys, text in t["eigen"]:
-        db.insert(c, "knowledge", owner=pid, about=pid, kind="eigen", slot=keys, text=text, via="vorlage", w_at=n)
-    for u in t["überraschungen"]:
-        db.insert(c, "knowledge", owner=pid, about=pid, kind="geheimnis", slot=u["wörter"], text=rng.choice(u["wahl"]), via="vorlage", hidden=1, w_at=n)
+    _self(c, pid, t, rng, n)
     ids = {}
     for u in t["umfeld"]:
         ids[u["name"]] = q = db.insert(c, "person", kind="neben", name=u["name"], born=_born(rng, u["alter"], today), card={"vorlage": f"{ref}/{u['name']}"},
@@ -169,12 +164,74 @@ def add_template(c, ref: str) -> int:
     return pid
 
 
+def _self(c, pid: int, t: dict, rng: random.Random, n: int):
+    """Was eine Figur ausmacht: Merkmale, was sie über sich weiß, und je Thema eine zufällige Überraschung."""
+    for k, v in t["merkmale"].items():
+        db.insert(c, "trait", person=pid, key=k, value=v)
+    for keys, text in t["eigen"]:
+        db.insert(c, "knowledge", owner=pid, about=pid, kind="eigen", slot=keys, text=text, via="vorlage", w_at=n)
+    for u in t["überraschungen"]:
+        db.insert(c, "knowledge", owner=pid, about=pid, kind="geheimnis", slot=u["wörter"], text=rng.choice(u["wahl"]), via="vorlage", hidden=1, w_at=n)
+
+
+# ------------------------------------------------------------------ jemand kommt dazu
+def by_template(c, ref: str) -> int | None:
+    r = c.execute("SELECT id FROM person WHERE kind = 'figur' AND archived = 0 AND json_extract(card, '$.vorlage') = ? ORDER BY id", (ref,)).fetchone()
+    return r["id"] if r else None
+
+
+def friends(c) -> list[dict]:
+    """Leute aus dem Umfeld, die selbst mitschreiben könnten. open: Es ist schon so weit, sonst sagt why, was noch fehlt."""
+    out, i, today = [], me(c), clock.local(clock.now(c)).date()
+    for r in c.execute("SELECT id, name, born, card FROM person WHERE kind = 'neben' AND archived = 0 ORDER BY id").fetchall():
+        ref = json.loads(r["card"]).get("vorlage", "")
+        host = by_template(c, ref.partition("/")[0]) if "/" in ref else None
+        if host is None or not _template(ref).get("chat"):
+            continue
+        t, name = asset(r["name"].lower()), c.execute("SELECT name FROM person WHERE id = ?", (host,)).fetchone()[0]
+        ok = STAGES.index(relation(c, host, i["id"])["stage"]) >= STAGES.index(t.get("ab", "fremd"))
+        out.append({"id": r["id"], "name": r["name"], "about": fill(t["kurz"], {"alter": guard.age(r["born"], today)}), "host": host, "open": ok,
+                    "why": "" if ok else f"{r['name']} kommt dazu, wenn {name} dich etwas besser kennt."})
+    return out
+
+
+def join(c, pid: int) -> int:
+    """Jemand aus dem Umfeld schreibt ab jetzt selbst mit: eigene Karte, eigenes Wissen, eigener Chat. Rückgabe: Nummer des Chats."""
+    f = next((f for f in friends(c) if f["id"] == pid), None)
+    if f is None:
+        raise ValueError("Diese Person schreibt schon mit, oder es gibt sie nicht mehr.")
+    if not f["open"]:
+        raise ValueError(f["why"])
+    ref, i, n = f["name"].lower(), me(c), clock.now(c)
+    t = asset(ref)
+    if re.search(rf"\b{re.escape(i['name'])}\b", _asset(ref) + _asset(t["leben"]), re.I):
+        raise ValueError(f"In {genitive(f['name'])} Leben heißt schon jemand {i['name']}. Das bringt sie durcheinander, deshalb geht es leider nicht.")
+    c.execute("UPDATE person SET kind = 'figur', card = ? WHERE id = ?", (json.dumps({"vorlage": ref}, ensure_ascii=False), pid))
+    c.execute("DELETE FROM trait WHERE person = ?", (pid,))
+    _self(c, pid, t, random.Random(f"{db.meta(c, 'seed')}:{ref}"), n)
+    # Kennenlernen aus eigener Sicht: Entweder war sie dabei, oder es beginnt gerade erst
+    text = fill(t["anfang"]["text"], i["tok"] | {"Wann": "An dem Abend"})
+    ev = c.execute("SELECT e.id, e.w_at FROM event e JOIN perception p ON p.event = e.id WHERE e.kind = 'kennenlernen' AND p.person = ? ORDER BY e.id LIMIT 1", (pid,)).fetchone()
+    if ev:
+        c.execute("UPDATE perception SET text = ? WHERE event = ? AND person = ?", (text, ev["id"], pid))
+    else:
+        e = db.insert(c, "event", w_at=n, kind="kennenlernen", text=text)
+        db.insert(c, "perception", event=e, person=pid, source="selbst", text=text, w_at=n)
+    db.insert(c, "relation", a=pid, b=i["id"], stage="fremd", trust=30, w_since=ev["w_at"] if ev else n, w_changed=n)
+    db.insert(c, "knowledge", owner=f["host"], about=i["id"], kind="fakt", slot="freunde", text=fill(t["anfang"]["mara"], i["tok"]), via="vorlage", w_at=n)
+    chat = db.insert(c, "chat", kind="einzel", settings={"initiative": t["meldet"]} if t.get("meldet") else {}, created=int(clock.real()))
+    for p in (i["id"], pid):
+        db.insert(c, "chat_member", chat=chat, person=p)
+    return chat
+
+
 # ------------------------------------------------------------------ Tagesablauf
 def doing(card: dict, seed, t: float) -> str:
-    """Was die Figur gerade macht: aus dem Tagesablauf ihrer Vorlage, für dieselbe Zeit immer gleich."""
+    """Was die Figur gerade macht: aus ihrem Tagesablauf (eigener oder ein allgemeiner), für dieselbe Zeit immer gleich."""
     d = clock.local(t)
     hour, free = d.hour + d.minute / 60, clock.free_day(t)
-    for n, (kind, lo, hi, choice) in enumerate(card.get("tag") or asset("mara")["tag"]):
+    days = asset("leben_allgemein")["tage"]
+    for n, (kind, lo, hi, choice) in enumerate(card.get("tag") or days.get(card.get("rhythmus")) or days["tags"]):
         if lo <= hour < hi and (kind == "immer" or (kind == "frei") == free):
             return random.Random(f"{seed}:{d.date()}:{n}:{d.hour // 2}").choice(choice)
     return "Du bist zu Hause."

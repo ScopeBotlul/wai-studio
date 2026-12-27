@@ -139,6 +139,33 @@ def _story(c, fig: dict, a: dict, d: date, rng: random.Random) -> int:
     return n
 
 
+def _mirror(c, fig: dict, n: float):
+    """Was zwei zusammen machen, steht bei beiden im Plan und danach bei beiden im Gedächtnis, jeweils aus eigener Sicht
+    (key „mit:<Nummer des anderen Eintrags>“). Wer später dazukommt, erinnert sich auch an die letzten Wochen."""
+    for x in life(fig)["termine"]:
+        if "mit" not in x or (other := people.by_template(c, x["mit"])) is None:
+            continue
+        for r in c.execute("SELECT * FROM plan p WHERE person = ? AND key = ? AND status IN ('angenommen', 'erledigt') AND w_start > ? AND NOT EXISTS (SELECT 1 FROM plan q WHERE q.person = ? AND q.key = 'mit:' || p.id)",
+                           (fig["id"], x["key"], n - 30 * DAY, other)).fetchall():
+            after = x["auch"][x["danach"].index(r["after"])] if r["after"] in x["danach"] else ""
+            db.insert(c, "plan", person=other, kind="alltag", title=x["mittext"], place=r["place"], w_start=r["w_start"], w_end=r["w_end"], day=r["day"], key=f"mit:{r['id']}", after=after, tell=r["tell"])
+
+
+def _agree(c):
+    """Fällt so ein Termin bei der einen aus, dann auch bei der anderen."""
+    c.execute("UPDATE plan SET status = 'abgelehnt' WHERE key LIKE 'mit:%' AND status = 'angenommen' AND (SELECT status FROM plan o WHERE o.id = CAST(substr(plan.key, 5) AS INTEGER)) = 'abgelehnt'")
+    c.execute("UPDATE plan SET status = 'abgelehnt' WHERE kind = 'alltag' AND status = 'angenommen' AND id IN (SELECT CAST(substr(key, 5) AS INTEGER) FROM plan WHERE key LIKE 'mit:%' AND status = 'abgelehnt')")
+
+
+def _what(c, fig: dict, key: str) -> str | None:
+    """„gehst du schwimmen“: wie man diesen Termin ankündigt"""
+    if not key.startswith("mit:"):
+        return next((x.get("was") for x in life(fig)["termine"] if x["key"] == key), None)
+    o = c.execute("SELECT person, key FROM plan WHERE id = ?", (int(key[4:]),)).fetchone()
+    a = life(people.figure(c, o["person"])) if o else None
+    return next((x.get("mitwas") for x in a["termine"] if x["key"] == o["key"]), None) if a else None
+
+
 def _happen(c, fig: dict, n: float):
     """Was inzwischen vorbei ist, wird zu einem Erlebnis, von dem sie erzählen kann."""
     for r in c.execute("SELECT * FROM plan WHERE person = ? AND kind = 'alltag' AND status = 'angenommen' AND w_end <= ? ORDER BY w_end", (fig["id"], n)).fetchall():
@@ -158,18 +185,23 @@ def advance(c, n: float) -> dict:
     """Die Welt bis jetzt weiterrechnen. Rückgabe: Merkzettel der Welt (meta „welt“)."""
     st, seed, today = db.meta(c, "welt") or {}, db.meta(c, "seed"), clock.local(n).date()
     until = today + timedelta(AHEAD)
-    done = st.setdefault("bis", {})
-    for r in c.execute("SELECT id FROM person WHERE kind = 'figur' AND archived = 0").fetchall():
+    done, figs = st.setdefault("bis", {}), []
+    for r in c.execute("SELECT id FROM person WHERE kind = 'figur' AND archived = 0 ORDER BY id").fetchall():
         fig = people.figure(c, r["id"])
         if not life(fig):
             continue
+        figs.append(fig)
         d = date.fromisoformat(done[str(fig["id"])]) + timedelta(1) if str(fig["id"]) in done else today
         d = max(d, today - timedelta(BACK))
         while d <= until:
             plan_day(c, fig, d, seed)
             done[str(fig["id"])] = d.isoformat()
             d += timedelta(1)
+        _mirror(c, fig, n)
+    for fig in figs:
         _yield(c, fig, n)
+    _agree(c)
+    for fig in figs:
         _happen(c, fig, n)
     db.set_meta(c, "welt", st)
     return st
@@ -228,10 +260,9 @@ def lines(c, fig: dict, query: str, n: float) -> tuple[list[str], list[int]]:
         out.append(weather_line(db.meta(c, "seed"), today + timedelta(1 if tomorrow else 0), fig["card"].get("wohnort", "deiner Stadt"), "morgen" if tomorrow else "heute"))
     soon = _SOON.search(re.sub(r"\b(?:guten|heute|gestern) morgen\b|\bschönen? \w+", "", query, flags=re.I)) and ("?" in query or re.search(r"\bhast du\b|\bzeit\b", query, re.I))
     if soon and not out:
-        what = {x["key"]: x["was"] for x in a["termine"] if x.get("was")}
         name, days = _asked_days(query, today)
-        rs = [(clock.local(r["w_start"]), what[r["key"]]) for r in c.execute("SELECT key, w_start FROM plan WHERE person = ? AND kind = 'alltag' AND status = 'angenommen' AND w_start > ? AND w_end > w_start ORDER BY w_start",
-                                                                            (fig["id"], n)) if r["key"] in what]
+        rs = [(clock.local(r["w_start"]), what) for r in c.execute("SELECT key, w_start FROM plan WHERE person = ? AND kind = 'alltag' AND status = 'angenommen' AND w_start > ? AND w_end > w_start ORDER BY w_start",
+                                                                   (fig["id"], n)).fetchall() if (what := _what(c, fig, r["key"]))]
         rs = [(t, w) for t, w in rs if t.date() in days][:3]
         out.append("Bei dir steht an: " + "; ".join(f"{'heute' if t.date() == today else 'am ' + clock.DAYS[t.weekday()]} um {t:%H:%M} {w}" for t, w in rs) + "." if rs else f"Für {name} hast du noch nichts Festes vor.")
     tp = {t for t in check.topics(query) if len(t) > 4}

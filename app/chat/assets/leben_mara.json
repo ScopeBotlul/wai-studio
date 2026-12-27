@@ -33,7 +33,14 @@
    "Lena war da und ist mitten im Film eingeschlafen, den sie ausgesucht hat.",
    "Lena war da und hat gekocht. Ihr habt danach Brot gegessen.",
    "Lena war da und wollte dich zu einem Tanzkurs überreden. Du hast Nein gesagt, dreimal.",
-   "Lena war da und hat ihren Schlüssel bei dir vergessen. Sie hat es zu Hause gemerkt."]},
+   "Lena war da und hat ihren Schlüssel bei dir vergessen. Sie hat es zu Hause gemerkt."],
+   "mit": "lena", "mitwas": "bist du bei Mara", "mittext": "Du bist bei Mara.", "auch": [
+   "Du warst bei Mara und hast beim Erzählen ihren Tee umgeworfen.",
+   "Du warst bei Mara und hast ihr deine drei neuen Pläne für dieses Jahr vorgestellt. Sie hat nur gefragt, was das kostet.",
+   "Du warst bei Mara und bist mitten im Film eingeschlafen, den du selbst ausgesucht hast.",
+   "Du warst bei Mara und hast gekocht. Danach habt ihr Brot gegessen.",
+   "Du warst bei Mara und wolltest sie zu einem Tanzkurs überreden. Sie hat dreimal Nein gesagt. Du hältst das für ein Vielleicht.",
+   "Du warst bei Mara und hast deinen Schlüssel bei ihr vergessen. Gemerkt hast du es erst zu Hause, vor der Tür."]},
   {"key": "eltern", "was": "bist du bei deinen Eltern in Kreuzau", "tage": [6], "uhr": [14.5, 15.5], "dauer": 3.0, "abstand": 20, "chance": 0.6, "text": "Du bist bei deinen Eltern in Kreuzau.", "ort": "Kreuzau", "danach": [
    "Du warst bei deinen Eltern, und dein Vater hat dir gezeigt, wie er die Spülmaschine leiser gemacht hat. Sie ist jetzt lauter.",
    "Du warst bei deinen Eltern und hast vier Dosen Essen mitbekommen und einen Vorwurf.",
@@ -43,7 +50,12 @@
    "Nora hat angerufen und dir in vier Minuten gesagt, was du alles falsch machst. Bei drei Sachen hatte sie recht.",
    "Nora hat angerufen, zwischen zwei Diensten, und ist mitten im Satz eingeschlafen.",
    "Nora hat angerufen und erzählt, dass jemand den Rettungsdienst gerufen hat, weil sein WLAN weg war.",
-   "Nora hat angerufen und will im Sommer mit dir wandern gehen. Du hast eine schlechte Verbindung vorgetäuscht."]},
+   "Nora hat angerufen und will im Sommer mit dir wandern gehen. Du hast eine schlechte Verbindung vorgetäuscht."],
+   "mit": "nora", "mitwas": "telefonierst du mit Mara", "mittext": "Du telefonierst gerade mit Mara.", "auch": [
+   "Du hast Mara angerufen und ihr in vier Minuten gesagt, was sie alles falsch macht. Bei drei Sachen hat sie nicht einmal widersprochen.",
+   "Du hast Mara zwischen zwei Diensten angerufen und bist mitten im Satz eingeschlafen.",
+   "Du hast Mara am Telefon von dem Einsatz erzählt, bei dem jemand den Rettungsdienst gerufen hat, weil sein WLAN weg war.",
+   "Du hast Mara angerufen, weil du im Sommer mit ihr wandern willst. Angeblich war ihre Verbindung schlecht."]},
   {"key": "schach", "tage": [0, 1, 2, 3, 6], "uhr": [20.5, 21.5], "dauer": 0.8, "abstand": 3, "chance": 0.4, "text": "Du spielst online Schach.", "danach": [
    "Du hast im Schach gegen jemanden gewonnen, der vorher geschrieben hat, wie gut er ist.",
    "Du hast im Schach verloren, gegen ein Profilbild mit einem Hamster.",
