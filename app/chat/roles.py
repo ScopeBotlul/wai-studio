@@ -49,15 +49,17 @@ def _last(c, chat: int):
 # ------------------------------------------------------------------ Auswahl
 def cast() -> dict:
     """Alle Figuren, die mitspielen können, und fertige Szenen für mehrere."""
-    a, w, own = people.asset("rollen"), _world(), []
+    a, w, own, known = people.asset("rollen"), _world(), [], {}
     with w.read() as c:
         me = people.me(c)
         for r in c.execute("SELECT id FROM person WHERE kind = 'figur' AND archived = 0 ORDER BY id").fetchall():
             f = people.figure(c, r["id"])
-            if not str(f["card"].get("vorlage", "")).startswith("rollen/"):
+            if str(f["card"].get("vorlage", "")).startswith("rollen/"):
+                known[f["card"]["vorlage"][7:]] = f["picture"]
+            else:
                 own.append({"id": str(r["id"]), "name": f["name"], "about": f["card"]["kurz"], "genre": f["card"].get("genre", ""), "picture": f["picture"],
                             "scene": people.fill(f["card"].get("szene", ""), me["tok"]), "own": True})
-    figs = own + [{"id": f["id"], "name": f["name"], "about": f["kurz"], "genre": f["genre"], "picture": None, "scene": people.fill(f["szene"], me["tok"]), "own": False} for f in a["figuren"]]
+    figs = own + [{"id": f["id"], "name": f["name"], "about": f["kurz"], "genre": f["genre"], "picture": known.get(f["id"]), "scene": people.fill(f["szene"], me["tok"]), "own": False} for f in a["figuren"]]
     return {"figures": figs, "rounds": [{"title": r["titel"], "figures": r["figuren"], "scene": people.fill(r["szene"], me["tok"])} for r in a["runden"]], "most": MOST, "me": me["name"],
             "model": scene.model()}
 

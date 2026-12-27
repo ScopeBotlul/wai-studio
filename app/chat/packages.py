@@ -1,4 +1,4 @@
-"""Downloads für den Chat (Update-Center → „Chat“): Laufzeit (llama.cpp) und Sprachmodelle.
+"""Downloads für den Chat (Update-Center → „Chat“): Laufzeit (llama.cpp), Sprachmodelle, Fotomodell und Bildprüfung.
 
 Jede Datei hat feste Größe und SHA-256. Geladen wird in <Ziel>.part (fortsetzbar), geprüft und erst dann umbenannt."""
 from __future__ import annotations
@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 
 from .. import nvml
-from ..config import MODELS_DIR
+from ..config import MODELS_DIR, TAGGER_DIR
 
 DIR = MODELS_DIR / "llm"
 RUNTIME = DIR / "runtime"
@@ -22,6 +22,12 @@ BUILD = "b13368"
 EXE = "llama-server.exe"
 _GH = f"https://github.com/ggml-org/llama.cpp/releases/download/{BUILD}/"
 _HF = "https://huggingface.co/{}/resolve/main/{}?download=true"
+FOTO = MODELS_DIR / "foto"
+TAGGER = ("model.onnx", "selected_tags.csv")  # liegen im Ordner des Bild-Taggers, die Bildseite benutzt sie mit
+# Das Modell für Fotos: Datei, Prüfsumme und Einstellungen stehen nur hier. Die andere Möglichkeit wäre Juggernaut XL v9: RunDiffusion/Juggernaut-XL-v9, Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors,
+# lokal Juggernaut-XL_v9.safetensors, 7105348188 Bytes, c9e3e68f89b8e38689e1097d4be4573cf308de4e3fd044c64ca697bdb4aa8bca, CreativeML OpenRAIL-M, 30 Schritte, cfg 5.0
+PHOTO = {"name": "RealVisXL V5.0", "by": "SG161222", "license": "OpenRAIL++", "repo": "SG161222/RealVisXL_V5.0", "source": "RealVisXL_V5.0_fp16.safetensors",
+         "file": "RealVisXL_V5.0_fp16.safetensors", "size": 6938065488, "sha": "6a35a7855770ae9820a3c931d4964c3817b6d9e3c6f9c4dabb5b3a94e5643b80", "steps": 30, "cfg": 4.5}
 
 PACKAGES = {
     "runtime": {
@@ -52,6 +58,21 @@ PACKAGES = {
              "ec084feca7b630e17dbdffdcc49cef07474350c0ff708be7a64eb7b2bd4d89ef"),
         ],
     },
+    "foto": {
+        "name": f"Fotos ({PHOTO['name']})", "need": False, "license": PHOTO["license"], "by": PHOTO["by"],
+        "desc": "Damit schicken dir die Figuren im Alltag Fotos und bekommen ein Profilbild. Braucht rund 8 GB Grafikspeicher und dazu die Bildprüfung.",
+        "files": [(_HF.format(PHOTO["repo"], PHOTO["source"]), PHOTO["file"], PHOTO["size"], PHOTO["sha"])],
+    },
+    "fotocheck": {
+        "name": "Bildprüfung", "need": False, "license": "Apache 2.0", "by": "Falconsai, Marqo, SmilingWolf",
+        "desc": "Prüft jedes Bild im Chat, bevor du es siehst: keine freizügigen Bilder, nur Erwachsene. Läuft nur auf diesem PC. Ohne sie gibt es im Chat keine Bilder.",
+        "files": [
+            (_HF.format("Falconsai/nsfw_image_detection", "model.safetensors"), "falconsai.safetensors", 343223968, "97b2ce64ec146884b37f98ee7944ca4891aa72f6827dc0cb10684a1cbecd5830"),
+            (_HF.format("Marqo/nsfw-image-detection-384", "model.safetensors"), "marqo_384.safetensors", 22404720, "6bf2e0f64a1d20169736c2836e3a787b12379fdc08ba87f7d94a7a3d58eeefce"),
+            (_HF.format("SmilingWolf/wd-vit-tagger-v3", TAGGER[0]), TAGGER[0], 378536310, "35f23693620b668f4d53fd3c62bf65e40af739bc52c7eb0fbc49258b58d065b6"),
+            (_HF.format("SmilingWolf/wd-vit-tagger-v3", TAGGER[1]), TAGGER[1], 308468, "298633d94d0031d2081c0893f29c82eab7f0df00b08483ba8f29d1e979441217"),
+        ],
+    },
 }
 _dl: dict[str, dict] = {}
 _lock = threading.Lock()
@@ -74,18 +95,26 @@ def runtime_exe() -> Path:
 
 
 def path(pid: str) -> Path:
-    """Modelldatei eines Sprachmodells."""
-    return DIR / PACKAGES[pid]["files"][0][1]
+    """Modelldatei eines Sprachmodells (bei anderen Paketen die erste Datei)."""
+    return target(pid, PACKAGES[pid]["files"][0][1])
+
+
+def target(pid: str, name: str) -> Path:
+    return (RUNTIME if pid == "runtime" else TAGGER_DIR if name in TAGGER else FOTO if pid in ("foto", "fotocheck") else DIR) / name
+
+
+def whole(pid: str, name: str) -> bool:
+    """Liegt diese Datei vollständig da? (Die Prüfsumme wurde beim Herunterladen verglichen.)"""
+    try:
+        return target(pid, name).stat().st_size == next(f[2] for f in PACKAGES[pid]["files"] if f[1] == name)
+    except OSError:
+        return False
 
 
 def installed(pid: str) -> bool:
     if pid == "runtime":
         return runtime_exe().is_file() and (RUNTIME / BUILD / "ggml-cuda.dll").is_file()
-    f = PACKAGES[pid]["files"][0]
-    try:
-        return path(pid).stat().st_size == f[2]  # die Prüfsumme wurde beim Herunterladen verglichen
-    except OSError:
-        return False
+    return all(whole(pid, f[1]) for f in PACKAGES[pid]["files"])
 
 
 def ready() -> bool:
@@ -97,15 +126,11 @@ def active() -> bool:
     return any(d["status"] in ("startet", "lädt", "prüft", "entpackt") for d in list(_dl.values()))
 
 
-def _target(pid: str, name: str) -> Path:
-    return (RUNTIME if pid == "runtime" else DIR) / name
-
-
 def _missing(pid: str) -> int:
     """Bytes, die noch zu laden sind (Teildateien zählen als vorhanden)."""
     n = 0
     for _, name, size, _sha in PACKAGES[pid]["files"]:
-        t = _target(pid, name)
+        t = target(pid, name)
         if t.is_file() and t.stat().st_size == size:
             continue
         part = t.with_name(name + ".part")
@@ -167,7 +192,7 @@ def _download(pid: str):
     try:
         base = 0
         for url, name, size, sha in p["files"]:
-            dest = _target(pid, name)
+            dest = target(pid, name)
             dest.parent.mkdir(parents=True, exist_ok=True)
             st.update(file=name, status="lädt")
 
@@ -182,7 +207,7 @@ def _download(pid: str):
             st["done"] = base
         if pid == "runtime":
             st.update(status="entpackt", file="")
-            _unpack([_target(pid, f[1]) for f in p["files"]])
+            _unpack([target(pid, f[1]) for f in p["files"]])
         st.update(status="fertig", speed=0, file="")
         notify.download_done(p["name"], t0)
     except InterruptedError:  # .part bleibt liegen – erneut starten setzt fort
@@ -259,8 +284,10 @@ def delete(pid: str):
     if pid == "runtime":
         shutil.rmtree(RUNTIME / BUILD, ignore_errors=True)
     else:
-        path(pid).unlink(missing_ok=True)
+        for f in PACKAGES[pid]["files"]:
+            if f[1] not in TAGGER:  # den braucht auch die Bildseite
+                target(pid, f[1]).unlink(missing_ok=True)
     for f in PACKAGES[pid]["files"]:
-        t = _target(pid, f[1])
+        t = target(pid, f[1])
         t.with_name(t.name + ".part").unlink(missing_ok=True)
     _dl.pop(pid, None)

@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException
+from fastapi.responses import FileResponse
 
-from . import chats, group, insight, maker, meet, packages, people, reflect, roles
+from . import chats, group, insight, maker, meet, packages, people, photo, reflect, roles
 
 shared = APIRouter(prefix="/api/chat")
 pc = APIRouter(prefix="/api/chat")
@@ -218,6 +219,71 @@ def role_story(k: str, body: dict = Body(...)):
 @pc.delete("/c/{k}")
 def role_drop(k: str):
     return {"ok": True, "done": _call(roles.drop, k)}
+
+
+# ------------------------------------------------------------------ Bilder: ansehen (auch am Handy), malen lassen (nur PC)
+_PRIVATE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}  # Gelöschtes soll auch nicht im Browser liegen bleiben
+
+
+@shared.get("/pic/{wid}/{mid}")
+def picture(wid: str, mid: int):
+    return FileResponse(_call(photo.file, wid, mid), media_type="image/jpeg", headers=_PRIVATE)
+
+
+@shared.get("/pic/{wid}/{mid}/klein")
+def picture_small(wid: str, mid: int):
+    return FileResponse(_call(photo.file, wid, mid, True), media_type="image/jpeg", headers=_PRIVATE)
+
+
+@pc.get("/faces/{wid}/{pid}")
+def face_state(wid: str, pid: int):
+    """Profilbild: das jetzige, die Vorschläge und wie weit das Malen ist."""
+    return _call(photo.faces, wid, pid)
+
+
+@pc.post("/faces/{wid}/{pid}")
+def face_propose(wid: str, pid: int):
+    _call(photo.propose, wid, pid)
+    return {"ok": True}
+
+
+@pc.post("/faces/{wid}/{pid}/choose")
+def face_choose(wid: str, pid: int, body: dict = Body(...)):
+    """id: dieses Bild nehmen; ohne: wieder der Buchstabe."""
+    _call(photo.choose, wid, pid, None if body.get("id") is None else _number(body, "id"))
+    return {"ok": True}
+
+
+@pc.delete("/faces/{wid}/{pid}")
+def face_stop(wid: str, pid: int):
+    _call(photo.unpropose, wid, pid)
+    return {"ok": True}
+
+
+@pc.post("/c/{k}/scene")
+def scene_picture(k: str, body: dict = Body(...)):
+    """Bild zur Szene malen, auch noch einmal."""
+    _call(photo.draw, k, _number(body, "id"))
+    return {"ok": True}
+
+
+@pc.post("/c/{k}/scene/remove")
+def scene_picture_remove(k: str, body: dict = Body(...)):
+    _call(photo.undraw, k, _number(body, "id"))
+    return {"ok": True}
+
+
+@pc.post("/c/{k}/photo/cancel")
+def photo_cancel(k: str):
+    _call(photo.cancel, k)
+    return {"ok": True}
+
+
+@pc.post("/c/{k}/photo/auto")
+def photo_auto(k: str, body: dict = Body(...)):
+    """Darf die Figur von sich aus Fotos schicken?"""
+    _call(photo.set_auto, k, body.get("on") is True)
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ einrichten, von vorn beginnen (nur PC)

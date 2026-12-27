@@ -7,7 +7,7 @@ import json
 import random
 import re
 
-from . import check, clock, db, group, guard, jobs, mind, people, world
+from . import check, clock, db, group, guard, jobs, mind, people, photo, world
 
 MODEL = "gemma26"
 DRAFTS, TEMP = 5, 0.7
@@ -101,7 +101,9 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
 
     def problem(msgs: list[str]) -> str | None:
         why = check.hard(msgs, last=last, context=context, state=x["calm"], recent=recent, me=None if x["group"] else me, name=name, knows=x["knows"], said=x["said"],
-                         job=card.get("berufswort", ""), samples=samples, haggle=haggle, doing=x["doing"])
+                         job=card.get("berufswort", ""), samples=samples, haggle=haggle, doing=x["doing"], photo=bool(x.get("foto")))
+        if not why and x.get("foto") and check._SEES.search("\n".join(msgs)):  # Es geht um ihr Foto, ihn sieht sie trotzdem nicht
+            why = "sieht den Nutzer im Chat"
         return why or (group.flaw(x, msgs, context) if x["group"] else None) or ("Grenze" if guard.scan("\n".join(msgs)).level == "nein" else None)
     got, scored, n = [], [], 0
     for rnd in range(3):
@@ -214,8 +216,8 @@ def run(job: dict, cancelled):
             if not _still(c, p):
                 return None
             if not group.is_group(c, p["chat"]):
-                return mind.look(c, p["chat"], p["person"])
-            return group.look(c, p["chat"], p["person"], group.begin(c, p["chat"], p["person"], chats._turn(c, p["chat"])))
+                return photo.wish(w, c, mind.look(c, p["chat"], p["person"]))
+            return photo.wish(w, c, group.look(c, p["chat"], p["person"], group.begin(c, p["chat"], p["person"], chats._turn(c, p["chat"]))))
     x = look()
     if x is None:
         return
@@ -236,7 +238,8 @@ def run(job: dict, cancelled):
         if x["group"] and x["group"]["answered"]:  # Es hat schon jemand geantwortet, dann sagt sie eben nichts
             return commit(w, x, r | {"msgs": [], "haltung": "schlicht", "gedanke": None}, job)
         return chats.turn_failed(w, p["chat"], p["rev"], "Keine passende Antwort gefunden.", mark=p["mark"])
-    commit(w, x, r, job)
+    if commit(w, x, r, job):
+        photo.after(srv, w, x, r["msgs"], cancelled)
 
 
 def _still(c, p: dict) -> bool:
@@ -302,7 +305,10 @@ def own(job: dict, cancelled):
             at = i["w_from"] + 60 if early else None
             fig, me = people.figure(c, p["person"]), people.me(c)
             why = _AGAIN if i["reason"] == "nachtrag" else world.reason(c, p["chat"], fig, me, people.relation(c, p["person"], me["id"]), at or clock.now(c), random.Random(rng.random()), i["reason"] == "sprung")
-            return why and ((group if group.is_group(c, p["chat"]) else mind).look(c, p["chat"], p["person"], why, at), why)
+            if not why:
+                return None
+            x = (group if group.is_group(c, p["chat"]) else mind).look(c, p["chat"], p["person"], why, at)
+            return x if early else photo.offer(w, c, x, why, rng), why
     state = rng.getstate()
     got = look()
     if got is None:
@@ -325,6 +331,7 @@ def own(job: dict, cancelled):
         return
     if deliver(w, p["impuls"], ready, "eingereiht"):
         chats.changed(w.id, p["chat"])
+        photo.after(srv, w, x, r["msgs"], cancelled)
 
 
 def close(w: db.World, imp: int, state: str, early: bool = False):

@@ -16,7 +16,7 @@ import uuid as uuidlib
 from .. import config, notify, nvml
 from ..engine import ENGINE, is_chat
 from ..jobqueue import LOW
-from . import clock, db, digest, group, guard, jobs, llm, meet, mind, packages, people, scene, turn, world
+from . import clock, db, digest, group, guard, jobs, llm, meet, mind, packages, people, photo, scene, turn, world
 
 SETTLE = 1.2          # so lange nach der letzten Nachricht wartet die Antwort
 SETTLE_TYPING = 2.5   # … wenn der Nutzer gerade weiterschreibt
@@ -32,7 +32,7 @@ BUSY_TEXT = "Die Antwort kommt, sobald auf der Grafikkarte Platz ist."
 SHOWN, HIDDEN = "(visible <= ? OR at > ?)", "(visible > ? AND at <= ?)"  # je zweimal die jetzige Zeit
 _EMOJI = "\u2190-\u2bff\ufe0f\U0001f000-\U0001fbff"
 
-WORK = {"video": "das Video", "train": "das Training", "load": "das Laden des Bild-Modells"}
+WORK = {"video": "das Video", "train": "das Training", "load": "das Laden des Bild-Modells", "chat": "das Foto"}
 
 _wake = threading.Event()
 _lock = threading.Lock()
@@ -379,6 +379,7 @@ def _look_after(wid: str) -> float:
                     _set_turn(c, r["id"], t | {"state": "geplant", "due": clock.real(), "mark": uuidlib.uuid4().hex[:12]})
             c.execute("UPDATE impulse SET state = 'offen' WHERE state = 'eingereiht'")
         _recovered.add(wid)
+    wait = min(wait, _guarded(photo.look_after, 30.0, w))
     if w.kind == "alltag":
         wait = min(wait, _guarded(_live, 30.0, w), _guarded(meet.look_after, 30.0, w, clock.real()))
     wait = min(wait, _guarded(_announce, 10.0, w))
@@ -723,8 +724,8 @@ def overview() -> dict:
                 n = _unread(c, r["id"], me["id"], now)
                 out["unread"] += n
                 out["chats"].append({"key": key(wid, r["id"]), "world": wid, "kind": r["kind"], "mode": w.kind, "title": r["title"] or (fig["name"] if len(figs) == 1 else names),
-                                     "about": people.fill(fig["card"]["kurz"], fig["tok"]) if len(figs) == 1 else names, "names": [f["name"] for f in figs], "picture": fig["picture"], "unread": n, "at": last["visible"] if last else r["created"], "typing": _is_typing(c, r["id"], now),
-                                     "last": {"text": last["text"][:120], "me": last["sender"] == me["id"], "who": mind.names(c, r["id"]).get(last["sender"], "").split(" ")[0]} if last else None})
+                                     "about": people.fill(fig["card"]["kurz"], fig["tok"]) if len(figs) == 1 else names, "names": [f["name"] for f in figs], "picture": fig["picture"], "pictures": [f["picture"] for f in figs[:2]], "unread": n, "at": last["visible"] if last else r["created"], "typing": _is_typing(c, r["id"], now),
+                                     "last": {"text": last["text"][:120] if last["kind"] == "text" else "📷 Foto", "me": last["sender"] == me["id"], "who": mind.names(c, r["id"]).get(last["sender"], "").split(" ")[0]} if last else None})
     out["chats"].sort(key=lambda x: -x["at"])
     return out
 
@@ -747,7 +748,7 @@ def _behind(t: dict) -> str | None:
         return None
     with ENGINE._lock:
         j, cur = ENGINE.jobs.get(jid), ENGINE._current
-        if not j or j["status"] != "wartet" or cur is None or is_chat(cur) or time.time() - j["created"] < 2:
+        if not j or j["status"] != "wartet" or cur is None or is_chat(cur) and cur["params"].get("kind") != "foto" or time.time() - j["created"] < 2:
             return None
         mode = cur["params"].get("mode")
     return f"Die Antwort kommt, sobald {WORK.get(mode, 'das Bild')} fertig ist."
@@ -788,7 +789,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
         hidden = c.execute(f"SELECT sender FROM message WHERE chat = ? AND {HIDDEN} ORDER BY id LIMIT 1", (chat, now, now)).fetchone()
         new = f"{_boot}-{_versions.get((w.id, chat), 0)}-{last}-{seen}"
         behind = _behind(t) if t and t["state"] == "läuft" else None
-        out = {"tag": new, "typing": _is_typing(c, chat, now), "seen": seen, "clock": _clock(c), "unread": _unread(c, chat, me["id"], now), "options": _options(c, chat), **meet.state(c, w.id, chat, clock.now(c)),
+        out = {"tag": new, "typing": _is_typing(c, chat, now), "seen": seen, "clock": _clock(c), "unread": _unread(c, chat, me["id"], now), "options": _options(c, chat), **meet.state(c, w.id, chat, clock.now(c)), **photo.state(c, w, chat),
                "paused": c.execute("SELECT contact FROM chat WHERE id = ?", (chat,)).fetchone()[0] == "pause", "initiative": world.settings(c, chat)["initiative"], "when": when(),
                "undo": 0 if mt and mt.get("ende") else len(_back(c, chat)),
                "busy": {"who": t.get("wer"), "again": t.get("neu")} if t and t["state"] in ("geplant", "läuft") else None, "writer": hidden["sender"] if hidden else t.get("wer") if t and t["state"] == "läuft" else None,
@@ -808,7 +809,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
         ids = {r["reply_to"] for r in rs if r["reply_to"]}
         replies = {r["id"]: r for r in c.execute(f"SELECT id, text, sender FROM message WHERE deleted IS NULL AND id IN ({','.join('?' * len(ids))})", tuple(ids))} if ids else {}
         fig, ch = people.figure(c, who), c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone()
-        tale = scene.is_tale(w, c, chat)
+        tale, pics = scene.is_tale(w, c, chat), photo.pictures(c, w, rs)
         if mt:
             out["meet"] = {"home": key(w.id, mt["chat"]), "when": clock.label(mt["zeit"]), "ended": bool(mt.get("ende"))}
         out |= {"mode": "rollenspiel" if tale else w.kind, "group": ch["kind"] == "gruppe", "title": ch["title"]}
@@ -822,7 +823,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
             if v:
                 now_at = json.loads(c.execute("SELECT extra FROM message WHERE id = ?", (v["message"],)).fetchone()[0]).get("fassung", 1)
                 out["versions"] = {"id": v["message"], "n": now_at, "of": v["n"]}
-        return out | {"messages": [_message(r, me["id"], replies, w.id) for r in rs], "more": more, "me": me["name"],
+        return out | {"messages": [_message(r, me["id"], replies, w.id) | pics.get(r["id"], {}) for r in rs], "more": more, "me": me["name"],
                       "person": {"id": who, "name": fig["name"], "about": people.fill(fig["card"]["kurz"], fig["tok"]), "picture": fig["picture"],
                                  "start": "" if tale else people.fill(fig["card"].get("anfang", {}).get("kurz", ""), me["tok"])}}
 
