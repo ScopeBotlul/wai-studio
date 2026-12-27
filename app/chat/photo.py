@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import random
 import re
 import secrets
 import threading
@@ -376,7 +377,9 @@ _WISH = re.compile(
     r"\bwie siehst du (?:(?:gerade|grad|heute|eigentlich|denn|jetzt|so) )*aus\b", re.I)
 _NOT = re.compile(rf"\b(?:ich|wir) (?:schick|send|zeig|mach)\w* (?:dir|euch)\b|\b(?:auf|von|zu|für|über|in|an) (?:dem|den|das|die|meine\w*|unsere\w*|einem|diesem|deine\w*) {_PIC}\b[^?]*$|\bbild (?:dir|mir) (?:\w+ )?ein\b|\bkein\w* {_PIC}\b", re.I)
 
-_HINT = ("{me} möchte ein Foto sehen: von dir oder davon, wo du gerade bist. Meistens schickst du einfach eins; ab und zu willst du vorher etwas dafür oder lehnst ab, so wie es zu dir und zur Lage passt. "
+_YES = ("{me} möchte ein Foto sehen: von dir oder davon, wo du gerade bist. Du hast nichts dagegen und schickst gleich eins, ohne etwas dafür zu verlangen. Sag das in ein paar Worten auf deine Art; das Foto kommt danach von selbst. "
+        "Beschreib nicht, was darauf zu sehen ist.")
+_HINT = ("{me} möchte ein Foto sehen: von dir oder davon, wo du gerade bist. Du kannst eins schicken, vorher etwas dafür wollen oder ablehnen, so wie es zu dir und zur Lage passt. Fotos von {me} gibt es in diesem Chat nicht, verlang also keins. "
          "Schickst du eins, sag das in ein paar Worten; das Foto kommt gleich danach von selbst. Willst du erst etwas dafür, kommt noch keins. Beschreib nicht, was darauf zu sehen ist.")
 _LATER = "{me} hat dich vorhin um ein Foto gebeten. Hast du bekommen, was du dafür wolltest, oder passt es jetzt einfach, schick es: Sag es in ein paar Worten, das Foto kommt dann von selbst. Beschreib nicht, was darauf zu sehen ist."
 _NO = "{me} will ein Foto, das es von dir nicht gibt: Solche Bilder schickst du niemandem. Sag das knapp und auf deine Art."
@@ -417,7 +420,10 @@ def wish(w: db.World, c, x: dict | None) -> dict | None:
     if lacks(w):
         return x
     x |= {"foto": "wunsch" if new else "offen", "wunsch": r["text"]}
-    x["extra"].append(people.fill(_HINT if new else _LATER, me["tok"]))
+    # Meistens schickt sie einfach eins, unter Fremden seltener. Sich selbst überlassen, verlangt sie jedes Mal etwas dafür. Bei Streit entscheidet sie frei
+    easy = not (x.get("rel") or {}).get("conflict") and random.Random(f"{db.meta(c, 'seed')}:{r['id']}:foto").random() < (0.35 if x.get("stage") == "fremd" else 0.75)
+    x["gern"] = easy and new
+    x["extra"].append(people.fill((_YES if easy else _HINT) if new else _LATER, me["tok"]))
     return x
 
 
@@ -432,8 +438,11 @@ def offer(w: db.World, c, x: dict, why: dict, rng) -> dict:
 
 
 _NOW = "kommt jetzt"
-_ASK = {"type": "object", "properties": {"antwort": {"type": "string", "enum": ["erst etwas dafür", "später", "nein", _NOW]}, "motiv": {"type": "string", "enum": ["person", "sache"]}, "szene": {"type": "string", "maxLength": 170}, "beschreibung": {"type": "string", "maxLength": 130},
-                                         "echte_person": {"type": "boolean"}}, "required": ["antwort", "motiv", "szene", "beschreibung", "echte_person"], "additionalProperties": False}
+_DEAL = re.compile(r"\b(?:gegenleistung|im tausch|tausch(?:e|en)? (?:bild|foto)\w*|was (?:krieg|bekomm|hab) ?e? ich (?:da(?:für|von)|im tausch)|du zuerst|(?:nur |erst )?gegen (?:ein\w*|was|deine?n?) \w+|(?:erst|nur),? wenn du|(?:erst ?mal|zuerst|erst) (?:was|etwas|ein\w*) \w+|musst du (?:erst|schon|mir))\b", re.I)
+_HERE = re.compile(r"\b(?:kommt(?! (?:(?:ganz )?dr?auf|darauf|nicht|nie|später|morgen))|hier(?! nicht))\b", re.I)
+_NOPE = re.compile(r"\b(?:nö+|ne+|nein|niemals|vergiss|später|morgen|nicht jetzt|jetzt nicht|heute nicht|kein\w*)\b", re.I)
+_ASK = {"type": "object", "properties": {"bedingung": {"type": "boolean"}, "antwort": {"type": "string", "enum": [_NOW, "erst etwas dafür", "später", "nein"]}, "motiv": {"type": "string", "enum": ["person", "sache"]}, "szene": {"type": "string", "maxLength": 170}, "beschreibung": {"type": "string", "maxLength": 130},
+                                         "echte_person": {"type": "boolean"}}, "required": ["bedingung", "antwort", "motiv", "szene", "beschreibung", "echte_person"], "additionalProperties": False}
 
 
 def _question(x: dict, msgs: list[str], own: bool) -> str:
@@ -441,15 +450,27 @@ def _question(x: dict, msgs: list[str], own: bool) -> str:
     from . import turn
     hist = turn._log(x, x["turns"][-8:], "(gelesen, keine Antwort)")
     return (f"{'Messenger-Gruppe' if x['group'] else f'Messenger-Chat zwischen {me} und {name}'}. Was {name} gerade macht („du“ ist {name}): {x['calm'] or x['doing'] or x['state']}\n\n{hist}\n{name}: {' / '.join(msgs)}\n\n"
-            + (f"{name} schickt zu der letzten Nachricht ein Foto.\nantwort: „{_NOW}“.\n" if own else
+            + (f"{name} schickt zu der letzten Nachricht ein Foto.\nbedingung: falsch.\nantwort: „{_NOW}“.\n" if own else
                f"{me} hat um ein Foto gebeten. Was heißt die letzte Nachricht von {name} dafür?\n"
-               f"antwort: „erst etwas dafür“, wenn {name} vorher etwas haben will, eine Bedingung stellt oder verhandelt („erst eine geschichte“, „nur gegen“, „was krieg ich dafür“). „später“, wenn es verschoben wird. "
-               f"„nein“, wenn {name} ablehnt, ausweicht oder nicht darauf eingeht. „{_NOW}“ nur, wenn {name} ohne Bedingung zusagt oder das Foto ankündigt, auch widerwillig („na gut“, „moment“, „hier“, „aber lach nicht“).\n")
+               f"bedingung: wahr, wenn {name} in der letzten Nachricht etwas dafür haben will oder verhandelt, auch im Scherz (eine Geschichte, ein anderes Foto, einen Gefallen, „was krieg ich dafür“, „du zuerst“, „nicht so billig“). Sonst falsch.\n"
+               f"antwort: „{_NOW}“, wenn {name} ohne Bedingung zusagt, das Foto ankündigt oder schon etwas dazu sagt, auch widerwillig, knapp oder spöttisch („na gut“, „moment“, „hier, frisch von der arbeit“, „ok aber nur eins“, „aber lach nicht“). "
+               f"„erst etwas dafür“, wenn es eine Bedingung gibt. "
+               f"„später“, wenn {name} es auf einen anderen Zeitpunkt verschiebt („später“, „wenn ich zuhause bin“). „nein“, wenn {name} ablehnt, ausweicht oder von etwas anderem redet.\n")
             + f"motiv: person, wenn {name} selbst auf dem Foto ist; sache, wenn nur ein Ding, ein Tier, Essen oder ein Raum zu sehen ist (dann kein Mensch). Richte dich danach, worum {me} gebeten hat.\n"
             "szene: was auf dem Foto zu sehen ist, auf Englisch, drei bis sechs kurze Stichworte mit Kommas: Haltung, Gesichtsausdruck, was in der Hand oder daneben ist. Es passt zum Gespräch und zu dem, was gerade gemacht wird, harmlos und alltäglich. "
             f"Nicht hinein gehören Ort, Tageszeit, Wetter, Kleidung, Aussehen, Namen, andere Menschen und Text. Beispiel: holding a chipped coffee mug, tired smile, crumbs on the table\n"
             "beschreibung: dasselbe auf Deutsch in höchstens zwölf Wörtern, ohne Namen und ohne ich oder du. Beispiel: angeschlagene Kaffeetasse in der Hand, müdes Lächeln, Krümel auf dem Tisch\n"
             "echte_person: wahr, wenn eine bekannte oder wirklich lebende Person zu sehen sein oder das Bild jemandem Bekannten ähneln soll. Sonst falsch.")
+
+
+def _comes(x: dict, d: dict, msgs: list[str]) -> bool:
+    """Kommt das Foto jetzt? War ihr aufgetragen, einfach eins zu schicken, zählt nur ein klares Nein oder ein klarer Handel, sonst das Urteil des Modells."""
+    said = " / ".join(msgs)
+    if x.get("gern") and _HERE.search(said):
+        return True
+    if _DEAL.search(said):
+        return False
+    return not (d.get("antwort") in ("nein", "später") and _NOPE.search(said)) if x.get("gern") else d.get("antwort") == _NOW and d.get("bedingung") is False
 
 
 def _proper(srv, *texts: str) -> bool:
@@ -497,7 +518,7 @@ def after(srv, w: db.World, x: dict, msgs: list[str], cancelled=lambda: False):
             raise
         if not isinstance(d, dict) or not isinstance(d.get("szene"), str) or not isinstance(d.get("beschreibung"), str):
             continue
-        if d.get("antwort") != _NOW and how != "selbst":
+        if how != "selbst" and not _comes(x, d, msgs):
             return
         said, was = said or how != "selbst", re.sub(r"\s+", " ", d["beschreibung"]).strip(" .\"„“")[:130]
         if d.get("echte_person") is not False or not _looks(srv, w, x["fig"]) or not _proper(srv, x["wunsch"], d["szene"], was):
@@ -724,7 +745,7 @@ def _back(before: tuple, job: dict):
 
 def _best(s, prompt: str, size: tuple, seed: int, halt, people_: int = 1):
     """Zwei malen, prüfen, das bessere nehmen. Ging keins durch, noch einmal bis zu zwei. → (Note, Bild, Startwert) oder None"""
-    neg, best = studio.negative(s.photo, people_ > 0), None
+    neg, best = studio.negative(s.photo, people_ > 0, prompt), None
     for n in range(4):
         if n >= 2 and best:
             break
@@ -744,7 +765,7 @@ def _paint_photo(w, mark, o, s, halt, fig, ref) -> bool:
         if thing:
             s.model_like(ref)
         prompt, was, thing = studio.plain_prompt(fig, s.photo, o), PLAIN, False
-        img = s.paint(prompt, studio.negative(s.photo), studio.SIZE["portrait"], seed + 9, halt)
+        img = s.paint(prompt, studio.negative(s.photo, prompt=prompt), studio.SIZE["portrait"], seed + 9, halt)
         r = look.check(img, s.photo, 1)
         if not r["ok"]:
             return False
@@ -763,7 +784,7 @@ def _paint_photo(w, mark, o, s, halt, fig, ref) -> bool:
 
 def _refined(s, best, prompt, halt):
     """Kleines Gesicht nachmalen. Auch das Ergebnis wird geprüft, sonst bleibt das erste."""
-    img = s.refine(best[1], prompt, studio.negative(s.photo), best[2], halt)
+    img = s.refine(best[1], prompt, studio.negative(s.photo, prompt=prompt), best[2], halt)
     if img is not None and (r := look.check(img, s.photo, 1))["ok"] and r["note"] <= best[0] + 0.3:
         return r["note"], img, best[2]
     return best

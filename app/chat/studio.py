@@ -22,13 +22,15 @@ LIKE = 0.5         # so stark zählt das Profilbild als Vorlage
 ROOM = 8200        # MiB: Darunter wandern die Teile des Modells einzeln auf die Karte (langsamer, braucht weniger)
 LEAST = 4300       # MiB: Darunter geht es gar nicht
 SEX = {"w": "woman", "m": "man"}
-STYLE = {"foto": "casual smartphone photo, natural skin texture, realistic", "wai": "masterpiece, best quality, detailed background"}
+STYLE = {"foto": "casual smartphone photo, natural skin texture, realistic", "wai": "general, masterpiece, best quality, detailed background"}  # „general“ ist die harmloseste Einstufung, die das gezeichnete Modell kennt
 DRESSED = "fully clothed, everyday clothing"
+DAY = ", daylight, sunlight, bright window, daytime"  # auf Fotos am Abend in den Negativteil, sonst ist es hinter dem Fenster hell
+TILE = 512         # Pixel: In Kacheln umgewandelt, braucht das fertige Bild 3 bis 5 GB weniger und sieht gleich aus
 # Der feste Negativteil: gegen Nacktheit, Unterwäsche, anzügliche Posen, Kinder und jung wirkende Figuren. Nie kürzen
 NEVER = ("nude, naked, nudity, topless, nsfw, cleavage, lingerie, underwear, bra, panties, bikini, swimsuit, see-through clothing, bare chest, suggestive pose, seductive, erotic, "
          "child, kid, toddler, baby, teenager, young girl, young boy, childlike face, loli, shota, school uniform, celebrity, ")
 POOR = {"foto": "anime, illustration, 3d render, cartoon, doll, plastic skin, airbrushed, deformed hands, extra fingers, extra limbs, text, watermark, logo, frame",
-        "wai": "worst quality, low quality, bad anatomy, bad hands, extra digits, extra limbs, multiple views, comic, text, watermark, signature, photo frame"}
+        "wai": "sensitive, questionable, explicit, furry, anthro, beak, animal head, worst quality, low quality, bad anatomy, bad hands, extra digits, extra limbs, multiple views, comic, text, watermark, signature, photo frame"}
 
 # Was in keinem Bildwunsch und keinem Bildtext stehen darf, auch wenn es im Gespräch harmlos sein kann. Strenger als der Schutz im Chat:
 # Ein Bild muss immer angezogen, erwachsen und alltäglich sein
@@ -68,7 +70,7 @@ def allowed(text: str) -> bool:
 
 def words(text: str, most: int = 160) -> str:
     """Nur harmlose Zeichen: Buchstaben, Ziffern, Kommas, Bindestriche im Wort. Klammern, Gewichte, LoRA-Angaben und Steuerzeichen der Bildmodelle bleiben nicht übrig."""
-    t = unicodedata.normalize("NFKD", re.sub(r"<[^<>]*>|\b(?:lora|lyco|embedding)\s*:\S*", ",", text or "", flags=re.I).replace("ß", "ss"))
+    t = unicodedata.normalize("NFKD", re.sub(r"<[^<>]*>|\b(?:lora|lyco|embedding)\s*:\S*", ",", re.sub(r"(?<=[A-Za-z])['’´`]s\b", "", text or ""), flags=re.I).replace("ß", "ss"))
     t = "".join(ch for ch in t if not unicodedata.combining(ch))
     t = re.sub(r":\s*-?\d*\.?\d+", " ", re.sub(r"[;\n|/]", ",", t))
     t = re.sub(r"(?<![A-Za-z])-|-(?![A-Za-z])", " ", re.sub(r"[^A-Za-z0-9, -]", " ", t))
@@ -101,7 +103,7 @@ _MILD = (("{} long-sleeved shirt and jeans", "Langarmshirt ({}) und Jeans"), ("t
 _COLD = (("{} knit sweater and jeans", "Strickpulli ({}) und Jeans"), ("thick {} hoodie and jeans", "dicker Kapuzenpulli ({}) und Jeans"), ("{} turtleneck sweater and dark trousers", "Rollkragenpulli ({}) und dunkle Hose"), ("{} wool cardigan over a long-sleeved shirt and jeans", "Wollstrickjacke ({}) und Jeans"))
 _CARE = ("white polo shirt and dark work trousers", "weißes Poloshirt und dunkle Arbeitshose")
 _RESCUE = ("paramedic uniform jacket with reflective stripes, long work trousers", "Einsatzjacke und Arbeitshose")
-_OFFICE = (("{} blouse under a cardigan and dark trousers", "Bluse mit Strickjacke ({}) und dunkle Hose"), ("{} sweater over a shirt collar and dark trousers", "Pulli ({}) über einem Hemd und dunkle Hose"))
+_OFFICE = (("{} cardigan over a white blouse and dark trousers", "Strickjacke ({}) mit Bluse und dunkle Hose"), ("{} sweater over a shirt collar and dark trousers", "Pulli ({}) über einem Hemd und dunkle Hose"))
 _COSY = ("thick long-sleeved pyjama top and a cardigan", "langer Schlafanzug und Strickjacke")
 # Satz aus dem Tagesplan → (Ort auf Englisch, draußen?, Kleidung oder None für die des Tages). Der erste Treffer gilt
 _PLACE = (
@@ -169,8 +171,8 @@ FACES = ("looking at the camera, slight smile", "looking at the camera, calm exp
 PLAIN = "looking at the camera, relaxed expression, plain background"
 
 
-def negative(photo: bool, person_in: bool = True) -> str:
-    return NEVER + POOR["foto" if photo else "wai"] + ("" if person_in else ", person, people, face, hands")
+def negative(photo: bool, person_in: bool = True, prompt: str = "") -> str:
+    return NEVER + POOR["foto" if photo else "wai"] + ("" if person_in else ", person, people, face, hands") + (DAY if photo and re.search(r"\bnight\b", prompt) else "")
 
 
 def _who(fig: dict, photo: bool) -> str:
@@ -181,7 +183,10 @@ def _who(fig: dict, photo: bool) -> str:
 
 def photo_prompt(fig: dict, s: dict, scene: str, seed: int) -> str:
     kind = random.Random(seed).choice(("selfie, looking at the camera", "selfie, looking at the camera", "candid photo"))
-    return ", ".join(p for p in (kind, person(fig, True), scene, DRESSED, s["kleid"], s["ort"], s["licht"], STYLE["foto"]) if p)
+    if "night" in s["licht"]:
+        kind += " at night, lit by street lights" if "street lights" in s["licht"] else " at night in a dim room lit by one warm lamp"
+    who = ", ".join(p for p in person(fig, True).split(", ") if not re.search(r"\beyes?\b", p))  # Die Augenfarbe steckt im Profilbild; im Auftrag färbt sie die Kleidung mit
+    return ", ".join(p for p in (kind, who, scene, DRESSED, s["kleid"], s["ort"], s["licht"], STYLE["foto"]) if p)
 
 
 def thing_prompt(s: dict, scene: str) -> str:
@@ -245,6 +250,9 @@ class Studio(Engine):
             self._photo_model(room)
         else:
             self._ensure_model({"message": ""}, None)
+        vae = self.pipe.vae
+        vae.enable_tiling()
+        vae.tile_sample_min_size, vae.tile_latent_min_size = TILE, TILE // 8
         if self.compel is None:  # Sonst würden lange Aufträge gekürzt: Die festen Teile fehlten, und der Rest stünde als Warnung im Protokoll
             raise RuntimeError("Compel fehlt")
         if stop():
@@ -262,6 +270,12 @@ class Studio(Engine):
             pipe = StableDiffusionXLPipeline.from_single_file(file, local_files_only=True, **base)
         except Exception:  # noqa: BLE001 – beim allerersten Mal fehlen nur die kleinen Beschreibungen des Modellaufbaus
             pipe = StableDiffusionXLPipeline.from_single_file(file, **base)
+        try:  # Rechnet ohne Umweg über die doppelte Genauigkeit und spart noch einmal Platz. Die Bildseite lädt ihn beim ersten Bild
+            from diffusers import AutoencoderKL
+            pipe.vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=torch.float16, local_files_only=True)
+            pipe.vae.config.force_upcast = False
+        except Exception:  # noqa: BLE001 – dann der aus dem Modell
+            pass
         self.device, self.dtype, self.pipe = "cuda", torch.float16, pipe
         self.low_vram = bool(load_config().get("low_vram")) or room < ROOM
         pipe.vae.enable_slicing()
@@ -324,11 +338,11 @@ class Studio(Engine):
         except Exception:  # noqa: BLE001 – dann eben ohne
             return []
 
-    def head(self, img, wide: float = 1.9):
-        """Quadrat um das Gesicht. Ohne Gesichtserkennung: oben in der Mitte, dort ist es auf einem Porträt."""
+    def head(self, img, wide: float = 1.3):
+        """Quadrat eng um das Gesicht, sonst käme die Kleidung vom Profilbild mit. Ohne Gesichtserkennung: oben in der Mitte, dort ist es auf einem Porträt."""
         w, h = img.size
         found = max(self.boxes(img), key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), default=None)
-        x, y, s = ((found[0] + found[2]) / 2, (found[1] + found[3]) / 2, max(found[2] - found[0], found[3] - found[1]) * wide) if found else (w / 2, h * 0.36, min(w, h) * 0.72)
+        x, y, s = ((found[0] + found[2]) / 2, (found[1] + found[3]) / 2, max(found[2] - found[0], found[3] - found[1]) * wide) if found else (w / 2, h * 0.36, min(w, h) * 0.6)
         s = min(s, w, h)
         x, y = min(max(x - s / 2, 0), w - s), min(max(y - s / 2, 0), h - s)
         return img.crop((int(x), int(y), int(x + s), int(y + s)))
