@@ -36,6 +36,11 @@ ASKED = {"fremd": ["was machst du grad so", "wie war dein tag", "ich bin so müd
          "vertraut": ["ich kann heute doch nicht", "mein opa ist gestern gestorben", "ich hab den job!!", "sorry, hab deinen geburtstag vergessen", "du hast mein ladekabel noch", "ich glaub ich hab mist gebaut", "erzähl mal was", "du bist echt das letzte"]}
 MOST_FACTS, MOST_SAMPLES, FACT = 14, 8, 300
 TOWNS = ("Oldenburg", "Kassel", "Erfurt", "Bamberg", "Kiel", "Rostock", "Freiburg", "Göttingen", "Trier", "Chemnitz", "Augsburg", "Münster", "Lübeck", "Würzburg", "Halle", "Bielefeld", "Koblenz", "Ulm", "Magdeburg", "Osnabrück", "Regensburg", "Saarbrücken")
+# Sagt der Wunsch nichts dazu, gibt der Zufall eine Richtung vor: Sonst korrigiert jede zweite Figur Rechtschreibung
+FLAWS = ("kommt immer zu spät und hat jedes Mal eine Erklärung", "hört beim Zuhören nach einer Minute weg", "leiht sich Sachen und gibt sie nicht zurück", "muss immer das letzte Wort haben", "sagt zu allem ja und sagt dann ab",
+         "ist geizig, auch bei drei Euro", "erzählt dieselbe Geschichte dreimal", "ist sofort beleidigt, wenn man nicht antwortet", "gibt ungefragt Ratschläge", "drückt sich vor jeder Entscheidung", "macht aus allem einen Wettbewerb",
+         "lästert und bereut es dann", "gibt Fehler erst zu, wenn es gar nicht mehr anders geht", "vergisst Geburtstage und Verabredungen", "weiß alles besser, auch wenn es nicht stimmt", "fängt zehn Sachen an und bringt keine zu Ende",
+         "ist misstrauisch und fragt dreimal nach", "wird ruppig, wenn sie Hunger hat", "tut so, als wäre alles egal", "plant für alle anderen mit, ohne zu fragen", "verspricht viel zu viel", "kann nicht um Hilfe bitten")
 _work: dict[str, dict] = {}
 
 
@@ -339,9 +344,10 @@ def _ask(srv, q: str, schema: dict, n: int, seed: int, temp: float = 0.9) -> dic
     raise ValueError("Dem Modell ist dazu nichts Brauchbares eingefallen. Beschreib die Figur etwas anders.")
 
 
+_SEX = {"Frau": "w", "Mann": "m", "divers": "d"}
 _LOOK = "aussehen: Aussehen auf Englisch als kurze Stichworte mit Kommas, beginnt mit „adult woman“, „adult man“ oder „adult person“ und dem Alter („… years old“): Haare, Augen, Statur, Kleidung, ein besonderes Merkmal. Schlicht, nichts Freizügiges.\n"
 _GOOD = ("Halte dich genau an den Wunsch. Was er offen lässt, füllst du konkret und glaubwürdig aus. Schreib natürliches Deutsch in einfachen Sätzen, mit konkreten Eigenheiten statt Eigenschaftswörtern, ohne Klischees und Superlative. "
-         "Die Figur hat auch eine Schwäche, die wirklich nervt. Sie ist erfunden, erwachsen (mindestens 18), und nichts an ihr ist sexuell gemeint.\n")
+         "Die Figur hat auch eine Schwäche, die wirklich nervt%s. Sie ist erfunden, erwachsen (mindestens 18), und nichts an ihr ist sexuell gemeint.\n")
 
 
 def _draft(srv, w: db.World, d: dict, cancelled) -> dict:
@@ -360,11 +366,13 @@ def _draft(srv, w: db.World, d: dict, cancelled) -> dict:
         taken += [x["name"].split()[0] for x in people.asset("rollen")["figuren"]]
     wish = d["idea"] or "Überrasch mich mit einem Menschen, den man gern kennenlernen würde." if d["kind"] == "alltag" else d["idea"] or "Überrasch mich mit einer Figur, mit der man sofort etwas erleben will."
     letters = ", ".join(rng.sample("ABCDEFGHIJKLMNOPRSTVWY", 4))
-    head = f"WUNSCH: {wish}\n\n{_GOOD}name: %s. Steht im Wunsch kein Name, fängt er mit einem dieser Buchstaben an: {letters}. Nicht erlaubt: {', '.join(sorted(set(taken)))}.\nalter: eine Zahl ab 18, passend zum Rest.\n"
+    flaw = f" (sagt der Wunsch dazu nichts, dann etwa: {rng.choice(FLAWS)})"
+    head = f"WUNSCH: {wish}\n\n{_GOOD % flaw}name: %s. Steht im Wunsch kein Name, fängt er mit einem dieser Buchstaben an: {letters}. Nicht erlaubt: {', '.join(sorted(set(taken)))}.\nalter: eine Zahl ab 18, passend zum Rest.\ngeschlecht: Frau, Mann oder divers, passend zu Name und Beruf.\n"
     step("Denkt sich die Figur aus …")
-    f = (_draft_life if d["kind"] == "alltag" else _draft_role)(srv, me, head, rng, seed, step)
+    f = (_draft_life if d["kind"] == "alltag" else _draft_role)(srv, me, head, rng, seed, step, sorted(set(taken)))
     step("Prüft die Figur …")
     f["alter"] = max(guard.ADULT, min(110, int(f["alter"])))
+    f["geschlecht"] = _SEX[f["geschlecht"]]
     try:
         f = tidy(d["kind"], f)
     except ValueError:  # fast immer der Name: Den kann der Nutzer selbst eintragen
@@ -394,25 +402,26 @@ def _saved(srv, f: dict) -> dict:
     return f
 
 
-def _draft_life(srv, me: dict, head: str, rng: random.Random, seed: int, step) -> dict:
+def _draft_life(srv, me: dict, head: str, rng: random.Random, seed: int, step, taken=()) -> dict:
     name = me["name"]
     q = (f"Entwirf eine Figur für einen Messenger-Chat. {name} schreibt dort mit ihr wie mit einem echten Menschen: Sie lebt heute, hat einen Alltag und eine eigene Meinung.\n" + head % "Vorname, passend zu Alter und Herkunft"
          + f"wohnort: eine echte Stadt oder ein Ort in Deutschland, ohne Zusatz (wenn der Wunsch nichts sagt: {rng.choice(TOWNS)}).\nberuf: ein bis drei Wörter.\n"
          "kurz: Beruf und eine Eigenheit, zusammen höchstens sechs Wörter, ohne Namen und Alter, zum Beispiel „Buchhalterin, trocken“.\n"
          "karte: 70 bis 120 Wörter, an die Figur gerichtet („Du bist …, … Jahre alt, wohnst in … und bist …“). Dann: wie sie mit Leuten umgeht, worüber sie lacht, was sie aufregt, ihre nervige Schwäche, und wie sie ist, wenn es jemandem wirklich schlecht geht. "
-         "Nur, was man beim Schreiben merkt.\n"
+         "Nur, was man beim Schreiben merkt. Am Handy gibt es nur Text: keine Sprachnachrichten, Bilder, Links oder Emojis erwähnen, und auch keine Marotten mit Satzzeichen.\n"
          f"kennen: ein oder zwei Sätze, woher sich die Figur und {name} kennen, nur mit „ihr“ und „euch“, ohne „du“ und „ich“, zum Beispiel „Ihr habt euch im Waschsalon kennengelernt, als beide Maschinen gleichzeitig ausfielen.“\n"
          "stufe: fremd (gerade erst kennengelernt), bekannt (seit einigen Wochen) oder vertraut (enge Freunde), so wie der Wunsch es sagt, sonst fremd.\n"
          "rhythmus: tags, nachts (Nachtarbeit) oder frei (Studium, selbstständig, Rente).\n"
          "stimme: wie sie tippt: locker (klein, halbe Sätze), ordentlich (Großschreibung und Punkt), sprunghaft (schnell, viele Gedanken) oder wortkarg.\n"
          "Zahlen von 0 bis 100, deutlich verschieden: humor (macht Witze), durchsetzung (verhandelt, gibt nicht nach), fehler (baut Mist und macht ihn wieder gut), strategie (blufft, verrät nichts), stolz (nachtragend, wenn verletzt), eifersucht.\n" + _LOOK)
     pc = {"type": "integer", "minimum": 0, "maximum": 100}
-    a = _ask(srv, q, _obj(name=_str(24), alter={"type": "integer", "minimum": 18, "maximum": 99}, geschlecht={"enum": ["w", "m", "d"]}, wohnort=_str(38), beruf=_str(50), kurz=_str(58), karte=_str(1000), kennen=_str(320), stufe={"enum": list(STAGES)},
+    a = _ask(srv, q, _obj(name=_str(24), alter={"type": "integer", "minimum": 18, "maximum": 99}, geschlecht={"enum": list(_SEX)}, wohnort=_str(38), beruf=_str(50), kurz=_str(58), karte=_str(1000), kennen=_str(320), stufe={"enum": list(STAGES)},
                           rhythmus={"enum": list(RHYTHM)}, stimme={"enum": list(VOICES)}, **{k: pc for k in TRAITS}, aussehen=_str(320)), 700, seed)
     who = f"FIGUR\n{a['name']}, {a['alter']}, {a['beruf']} in {a['wohnort']}. {a['karte']}"
     step(f"Erfindet {people.genitive(a['name'])} Leben …")
     q = (f"{who}\n\nSchreib auf, was {a['name']} über das eigene Leben weiß, an {a['name']} gerichtet („Du …“). Zu jedem Stichwort ein oder zwei kurze Sätze, höchstens 30 Wörter, mit Namen, Orten und Einzelheiten, die zur Beschreibung passen und sich nicht widersprechen. "
-         "Alltäglich und glaubwürdig, gern etwas Komisches.\n"
+         "Alltäglich und glaubwürdig, gern etwas Komisches. Jedes Stichwort bringt etwas Neues, die auffälligste Eigenheit aus der Beschreibung kommt höchstens einmal vor. Schreib sachlich in ganzen Sätzen mit Punkt am Ende, nicht so, wie die Figur tippt.\n"
+         f"Namen anderer Leute fangen mit diesen Buchstaben an, jeder höchstens einmal: {', '.join(rng.sample('ABCDEFGHIJKLMNOPRSTUVWYZ', 7))}. Nicht erlaubt: {', '.join([*taken, me['name']])}.\n"
          "Arbeit: wo genau, mit wem, was daran nervt. Wohnung: wie und mit wem. Familie: Eltern und Geschwister mit Namen. Freunde: ein oder zwei mit Namen. Freizeit: was sie wirklich macht. Liebe: der aktuelle Stand. Essen: was geht immer, was nie. Macke: eine schräge Angewohnheit.\n"
          "Traum, Angst, Früher: je ein Satz, den sie niemandem einfach so erzählt. Keine Gewalt, nichts Sexuelles, nichts aus der Kindheit über Verliebtheit.")
     b = _ask(srv, q, _obj(**{k: _str(230) for k in [*TOPICS, *SECRETS]}), 900, seed + 10)
@@ -425,7 +434,7 @@ def _draft_life(srv, me: dict, head: str, rng: random.Random, seed: int, step) -
             i += 1
             lines.append(f"a{i}: {r}")
     q = (f"{who}\nSo tippt {a['name']}: {people.asset('alltag')['stimmen'][a['stimme']]}\n\nSchreib zu jeder Nachricht, was {a['name']} am Handy antwortet. Meistens eine Nachricht, manchmal zwei, jede höchstens 14 Wörter. "
-         "Echte getippte Antworten, an denen man genau diese Figur erkennt: mal schlicht, mal mit einer Eigenheit, mal frech. Keine Emojis, keine Sternchen, keine Rückfrage aus Höflichkeit, kein „Das klingt …“, nicht jedes Mal der Beruf. "
+         "Echte getippte Antworten, an denen man genau diese Figur erkennt: die meisten schlicht, nur zwei oder drei mit einer Eigenheit, mal frech. Nur Text: keine Bilder, keine Sprachnachrichten, nichts in Klammern. Höchstens ein Ausrufezeichen am Stück. Keine Emojis, keine Sternchen, keine Rückfrage aus Höflichkeit, kein „Das klingt …“, nicht jedes Mal der Beruf. "
          "Ist jemand gestorben, kein Witz.\n\n" + "\n".join(lines))
     ms = {"type": "array", "items": _str(110), "minItems": 1, "maxItems": 2}
     e = _ask(srv, q, _obj(**{f"a{n + 1}": ms for n in range(i)}), 800, seed + 20, 0.8)
@@ -434,25 +443,36 @@ def _draft_life(srv, me: dict, head: str, rng: random.Random, seed: int, step) -
         ex[s] = []
         for r in rows:
             i += 1
-            du = [t for t in (chats._clean(str(x)).strip(' "„“') for x in e[f"a{i}"]) if t and "*" not in t]
+            du = [t for t in (re.sub(r"([!?])\1+", r"\1", chats._clean(str(x)).strip(' "„“')) for x in e[f"a{i}"]) if t and not re.search(r"[*\[\]]", t)]
             if du:
                 ex[s].append({"er": r, "du": "\n".join(du)})
     return a | {"merkmale": {k: a[k] for k in TRAITS}, "wissen": [{"thema": k, "text": b[k]} for k in TOPICS], "geheimnisse": [{"thema": k, "text": b[k]} for k in SECRETS], "beispiele": ex}
 
 
-def _draft_role(srv, me: dict, head: str, rng: random.Random, seed: int, step) -> dict:
+def _draft_role(srv, me: dict, head: str, rng: random.Random, seed: int, step, taken=()) -> dict:
     name = me["name"]
     q = (f"Entwirf eine Figur für ein Rollenspiel in Textform. {name} spielt sich selbst oder eine eigene Rolle, das Modell spielt die Figur. Jede Zeit und jede Welt ist möglich.\n" + head % "Vor- und Nachname oder Rufname, passend zur Welt"
          + "genre: ein Wort, zum Beispiel Abenteuer, Krimi, Grusel, Komödie, Romantik, Alltag, Fantasy.\nkurz: höchstens acht Wörter, wer das ist, ohne Namen und Alter, zum Beispiel „müder Privatdetektiv in einem Nachtzug, 1931“.\n"
          "karte: 70 bis 120 Wörter in der dritten Person: „Name, Alter, …“, dann Aussehen in einem Satz, was sie kann, wovor sie sich drückt, eine Eigenheit, die man sofort sieht, und ein Widerspruch.\n"
          "redet: ein bis drei kurze Sätze, wie sie spricht. will: ein bis drei Sätze, was sie gerade unbedingt will und was sie verschweigt.\n"
          f"szene: 40 bis 80 Wörter, wo und wann es spielt und was gerade los ist, mit einem Problem, das sofort drängt, und warum {name} dabei ist. {name} wird mit Namen genannt.\n" + _LOOK)
-    a = _ask(srv, q, _obj(name=_str(29), alter={"type": "integer", "minimum": 18, "maximum": 110}, geschlecht={"enum": ["w", "m", "d"]}, genre=_str(20), kurz=_str(78), karte=_str(1000), redet=_str(320), will=_str(420), szene=_str(800), aussehen=_str(320)), 900, seed)
+    a = _ask(srv, q, _obj(name=_str(29), alter={"type": "integer", "minimum": 18, "maximum": 110}, geschlecht={"enum": list(_SEX)}, genre=_str(20), kurz=_str(78), karte=_str(1000), redet=_str(320), will=_str(420), szene=_str(800), aussehen=_str(320)), 900, seed)
     step(f"Schreibt, wie es mit {a['name'].split()[0]} beginnt …")
     q = (f"FIGUR\n{a['name']}: {a['karte']}\nSo redet die Figur: {a['redet']}\nWas sie will: {a['will']}\n\nSZENE\n{a['szene']}\n\nSchreib den ersten Beitrag dieser Geschichte: 60 bis 110 Wörter, Präsens, {a['name'].split()[0]} in der dritten Person, {name} wird mit „du“ angesprochen. "
          f"Handlung ist normaler Text, Gesprochenes steht in „…“. Fang mitten im Geschehen an, mit etwas Konkretem, das man sieht oder hört. Du schreibst nie, was {name} sagt, tut, denkt oder fühlt. Hör auf, wenn {name} an der Reihe ist.")
     b = _ask(srv, q, _obj(anfang=_str(1100)), 420, seed + 10, 0.85)
-    return a | {"redselig": 50, "anfang": b["anfang"].strip()}
+    return a | {"redselig": 50, "anfang": _quotes(b["anfang"].strip()), "redet": _quotes(a["redet"])}
+
+
+def _quotes(t: str) -> str:
+    """Gerade und gemischte Anführungszeichen paarweise zu „…“ machen."""
+    on = False
+
+    def turn_(_m):
+        nonlocal on
+        on = not on
+        return "„" if on else "“"
+    return re.sub(r'["“”„»«]', turn_, t) + ("“" if on else "")
 
 
 # ------------------------------------------------------------------ speichern

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 
 from . import chats, clock, db, digest, group, guard, jobs, llm, mind, packages, people, scene, turn, world
 
@@ -14,6 +15,7 @@ EARLY = 30 * 60        # so lange vorher kann es schon losgehen
 LATE = 3 * 86400       # so lange danach fragt die Seite noch, wie es war
 TOGETHER = 2 * 3600    # näher beieinander ist es dieselbe Verabredung
 MAX_TEXT = 1500
+_HELLO = re.compile(r"^(?:(?:hallo|hey|hi|liebe[rs]?)\b[^.:!?]{0,30}[,:!.] *)?(?:(?:hier|das)\b[^.:!?]{0,60}\b(?:erinnerung|zusammenfassung)\b[^.:!?]{0,40}: *)?", re.I)  # „Hallo Mara, hier ist die Erinnerung:“
 _tries: dict[tuple, dict] = {}
 
 
@@ -64,6 +66,12 @@ def _setting(c, d: dict, figs: list[dict], n: float) -> str:
     return t + " " + world.weather_line(db.meta(c, "seed"), clock.local(at).date(), figs[0]["card"].get("wohnort", "der Stadt"))
 
 
+def fresh(c, who: int, n: float):
+    """Was ihr gerade erst passiert ist und sie noch niemandem erzählt hat → (event, text)"""
+    return c.execute("SELECT event, text FROM perception WHERE person = ? AND source = 'selbst' AND told = 0 AND tell > 1 AND w_at > ? AND w_at <= ? AND event IN (SELECT id FROM event WHERE kind = 'alltag') ORDER BY tell DESC, w_at DESC LIMIT 1",
+                     (who, n - 30 * 3600, n)).fetchone()
+
+
 def card(c, fig: dict, me: dict, mt: dict, crowd: bool) -> str:
     """Die Figur mit allem, was sie über den Nutzer weiß. In einer Runde bleibt draußen, was er ihr einzeln erzählt hat."""
     n, home, name = clock.now(c), mt["chat"], fig["name"].split()[0]
@@ -83,9 +91,7 @@ def card(c, fig: dict, me: dict, mt: dict, crowd: bool) -> str:
         out.append(f"Zwischen beiden ist Streit offen: {rel['conflict'].rstrip('.')}." if not crowd else f"Zwischen {name} und {{me}} ist noch Streit offen. Worum es geht, sagt {name} nicht vor allen.")
     if f := mind.feeling(c, fig["id"], n):
         out.append(f"{name} ist gerade {f['text']}" + (f": {f['cause'].rstrip('.')}." if f["cause"] and not crowd else "."))
-    r = c.execute("SELECT text FROM perception WHERE person = ? AND source = 'selbst' AND told = 0 AND tell > 1 AND w_at > ? AND w_at <= ? AND event IN (SELECT id FROM event WHERE kind = 'alltag') ORDER BY tell DESC, w_at DESC LIMIT 1",
-                  (fig["id"], n - 30 * 3600, n)).fetchone()
-    if r:
+    if r := fresh(c, fig["id"], n):
         out.append(f"Das ist {name} gerade erst passiert, wenn es passt, erzählt {name} davon (du: {name}): {people.fill(r['text'], tok)}")
     who = mind.names(c, home)
     said = [f"{who.get(m['sender'], '–')}: {t}" for m in mind.rows(c, home)[-24:] if m["kind"] == "text" and (t := mind.shown(m, me["name"]) if m["sender"] == me["id"] else m["text"])][-8:]
@@ -218,9 +224,10 @@ def look_after(w: db.World, now: float) -> float:
 def _memory(srv, me: str, fig: dict, story: str, played: bool) -> str:
     name = fig["name"].split()[0]
     q = (f"Fasse zusammen, was bei diesem Treffen passiert ist. Schreib an {name} gerichtet, als Erinnerung: „du“ ist {name}, {me} heißt {me}. Höchstens 90 Wörter, einfache Sätze in der Vergangenheit, in zeitlicher Reihenfolge. "
-         f"Wichtig ist, was ihr gemacht habt, worüber ihr geredet habt, was {me} von sich erzählt hat, was komisch, peinlich oder schön war, Abmachungen und wie ihr auseinandergegangen seid. Namen und Zahlen genau wie im Text. Erfinde nichts.\n"
+         f"Wichtig ist, was ihr gemacht habt, worüber ihr geredet habt, was {me} von sich erzählt hat, was komisch, peinlich oder schön war, Abmachungen und wie ihr auseinandergegangen seid. Namen und Zahlen genau wie im Text. Erfinde nichts. Fang ohne Anrede und ohne Einleitung gleich mit dem Ersten an, was passiert ist. Was nur für später geplant ist, steht da als Plan, nicht als geschehen.\n"
          + (f"In der Geschichte schreibt {me} selbst in der Ich-Form, und „du“ ist dort {me}." if played else f"{me} hat aufgeschrieben, wie es war. „Ich“ ist dort {me}."))
-    return digest._short(srv, q, story, 90)
+    t = _HELLO.sub("", digest._short(srv, q, story, 90)).strip()
+    return t[:1].upper() + t[1:]
 
 
 def run(job: dict, cancelled):

@@ -323,12 +323,12 @@ def lines(c, fig: dict, query: str, n: float) -> tuple[list[str], list[int]]:
     return out, ids
 
 
-def told(c, who: int, ids: list[int], text: str):
-    """Hat sie das Erlebnis in ihrer Antwort wirklich erwähnt?"""
+def told(c, who: int, ids: list[int], text: str, need: int = 1):
+    """Hat sie das Erlebnis in ihrer Antwort wirklich erwähnt? need: so viele gemeinsame Wörter (lange Texte streifen vieles)."""
     tp = check.topics(text)
     for i in ids:
         r = c.execute("SELECT text FROM perception WHERE event = ? AND person = ?", (i, who)).fetchone()
-        if r and tp & check.topics(r["text"]):
+        if r and len(tp & (own := check.topics(r["text"]))) >= max(1, min(need, len(own))):
             c.execute("UPDATE perception SET told = 1 WHERE event = ? AND person = ?", (i, who))
 
 

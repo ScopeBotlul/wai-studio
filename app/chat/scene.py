@@ -10,7 +10,7 @@ import random
 import re
 from difflib import SequenceMatcher
 
-from . import check, clock, db, guard, jobs, mind, packages, people, turn
+from . import check, clock, db, guard, jobs, mind, packages, people, turn, world
 
 TRIES = 4
 ROUND = 2        # so viele Figuren antworten in einer Gruppe höchstens hintereinander
@@ -50,14 +50,15 @@ def look(c, chat: int, who: int, until: int | None = None) -> dict:
     ch, me = c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone(), people.me(c)
     s = json.loads(ch["settings"])
     figs = {r["person"]: people.figure(c, r["person"]) for r in c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ? ORDER BY joined, person", (chat, me["id"])).fetchall()}
-    me["rolle"], mt = s.get("rolle", ""), s.get("treffen")
+    me["rolle"], mt, lived = s.get("rolle", ""), s.get("treffen"), None
     if mt:  # Treffen im Alltag: Die Figur weiß, was sie aus dem Messenger weiß
         from . import meet
         figs[who]["card"] = figs[who]["card"] | {"karte": meet.card(c, figs[who], me, mt, len(figs) > 1)}
+        lived = meet.fresh(c, who, clock.now(c))
     cut, old = told(c, chat, until)
     ms = mind._fit([m for m in mind.rows(c, chat, cut, until and until - 1) if m["kind"] in ("text", "hinweis")])
     mine = [m for m in ms if m["sender"] != me["id"]]
-    return {"chat": chat, "who": who, "rev": ch["rev"], "meet": bool(mt), "me": me, "fig": figs[who], "figs": figs, "names": {i: f["name"] for i, f in figs.items()} | {me["id"]: me["name"]}, "ms": ms, "old": old, "scene": s.get("szene") or figs[who]["card"].get("szene", ""),
+    return {"chat": chat, "who": who, "rev": ch["rev"], "meet": bool(mt), "lived": [lived["event"]] if lived else [], "me": me, "fig": figs[who], "figs": figs, "names": {i: f["name"] for i, f in figs.items()} | {me["id"]: me["name"]}, "ms": ms, "old": old, "scene": s.get("szene") or figs[who]["card"].get("szene", ""),
             "length": s.get("länge") if s.get("länge") in ("kurz", "mittel", "lang") else "mittel", "last_id": max((m["id"] for m in ms), default=0),
             "fresh": [m["id"] for m in ms if (m["sender"] == me["id"] or m["extra"].get("geändert")) and m["kind"] == "text" and "schutz" not in m["extra"]],
             "check_ids": [m["id"] for m in ms if m["extra"].get("schutz") == "prüfen"], "last_mine": mine[-1]["id"] if mine else 0}
@@ -266,6 +267,8 @@ def commit(w: db.World, x: dict, text: str | None, t: dict, job: dict) -> bool:
             version(c, old, text)
         else:
             db.insert(c, "message", chat=x["chat"], sender=x["who"], text=text, turn=job["id"], w_at=n, at=now, visible=now)
+        if text:
+            world.told(c, x["who"], x["lived"], text, 2)
         c.execute("UPDATE chat SET turn = NULL WHERE id = ?", (x["chat"],))
         if rest > 0:
             chats._plan(c, x["chat"], now + 0.2, rest=rest)
