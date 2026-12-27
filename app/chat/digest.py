@@ -254,6 +254,11 @@ def _replaces(new: dict, olds: list[dict], names: set[str]) -> int | None:
     return hits[0][1] if hits and hits[0][0] and (len(hits) == 1 or hits[1][0] < hits[0][0]) else None
 
 
+def _day(t: float, later: int = 0) -> str:
+    d = clock.local(t).date() + timedelta(days=later)
+    return f"{clock.DAYS[d.weekday()]}, {d.day}. {clock.MONTHS[d.month - 1]} {d.year}"
+
+
 def _vet(srv, x: dict, cand: list[dict], row: str = "") -> list[dict]:
     """Die neuen Sätze noch einmal einzeln ansehen: Stimmt der Satz, und steht er schon in den Notizen? Setzt „swap“ (Nummer der alten Notiz)."""
     if not cand:
@@ -272,12 +277,12 @@ def _vet(srv, x: dict, cand: list[dict], row: str = "") -> list[dict]:
             t = (mind.shown(r, me) if r["sender"] == x["me"]["id"] else r["text"]) if r["kind"] == "text" else ""
             if t and (r["id"] <= m["id"] or r["sender"] == m["sender"]):  # was davor stand und wie es bei derselben Person weitergeht
                 said.append(f"{x['names'].get(r['sender'], '–')}: „{t}“")
-        items.append(f"{i + 1}) {c['text']}\n   Stelle im Chat: {' – '.join(said)}")
+        items.append(f"{i + 1}) {c['text']}\n   Stelle im Chat, geschrieben am {_day(m['w_at'])} („morgen“ ist also {_day(m['w_at'], 1)}): {' – '.join(said)}")
     q = (f"Aus {_where(x)} sind neue Notizen entstanden. Prüfe jede einzeln.\n\nALTE NOTIZEN\n" + ("\n".join(f"[{i + 1}] {t}" for i, (_, t) in enumerate(notes)) or "(keine)")
          + "\n\nNEUE NOTIZEN\n" + "\n".join(items) + "\n\n"
          + (f"Sicher ist: {row} Was davon gelogen war, steht so nicht da.\n\n" if row else "") +
          "art: „ernst gemeint“ ist der Normalfall, auch bei ungewöhnlichen Namen, Hobbys und Ängsten und bei Dingen, die locker oder lustig erzählt werden. „Witz oder Bluff“ nur, wenn die Aussage selbst offensichtlich nicht wahr sein soll. "
-         "„steht so nicht da“, wenn die Notiz etwas hinzudichtet oder Personen oder Themen verwechselt. „schon vorbei“, wenn sie etwas als bevorstehend hinstellt, das schon war. „nur in diesem Moment“, wenn es morgen nicht mehr stimmt.\n"
+         "„steht so nicht da“, wenn die Notiz etwas hinzudichtet oder Personen oder Themen verwechselt. Steht in der Notiz der richtige Tag oder das Datum statt „morgen“ oder „am Samstag“, ist das nicht hinzugedichtet. „schon vorbei“, wenn sie etwas als bevorstehend hinstellt, das schon war. „nur in diesem Moment“, wenn es morgen nicht mehr stimmt.\n"
          "urteil: „steht schon da“, wenn eine alte Notiz dasselbe sagt und die neue nichts hinzufügt; „widerspricht“, wenn die alte Notiz dadurch nicht mehr stimmt; sonst „neu“.\n"
          "nummer: Nummer dieser alten Notiz in eckigen Klammern, bei „neu“ 0.")
     ks = [str(i + 1) for i in range(len(cand))]
