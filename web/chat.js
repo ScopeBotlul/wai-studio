@@ -135,9 +135,10 @@ const CHAT = {
     el.innerHTML = `<div class="ch-group"><span>Alltag</span><button class="btn tiny" id="ch-more" title="Mit jemand anderem schreiben oder eine Gruppe erstellen">✚ Neu</button></div>` + life.map(item).join('') + `<div class="ch-group"><span>Rollenspiel</span><button class="btn tiny" id="ch-new" title="Neue Geschichte beginnen">✚ Neu</button></div>` + tales.map(item).join('')
       + (tales.length ? '' : '<div class="hint ch-none">Erlebe Geschichten mit Figuren: Abenteuer, Krimi, Grusel, Komödie, Romantik.</div>') + '<div class="ch-foot hint">Alle Figuren sind erfunden. Alles bleibt auf diesem PC.</div>';
     $('#ch-new', el).onclick = () => STORY.create(); $('#ch-more', el).onclick = () => GROUP.create();
-    $$('.ch-item', el).forEach(b => b.onclick = () => { if (b.dataset.k !== this.key) this.select(b.dataset.k); $('#ch-in').focus(); });
+    $$('.ch-item', el).forEach(b => b.onclick = () => { INSIGHT.close(); if (b.dataset.k !== this.key) this.select(b.dataset.k); $('#ch-in').focus(); });
   },
   select(k) {
+    if (this.key !== k) INSIGHT.close();
     const other = this.key !== k;
     if (this.key !== k) { this.view = null; this.msgs = []; this.reply = null; this.seenId = null; $('#ch-log').innerHTML = ''; $('#ch-log')._html = ''; this.find(false); this.bar(); }
     if (this.key !== k) this.pending = this.unsent(k).map(p => ({ ...p, key: k, error: p.error || 'Noch nicht gesendet.' }));
@@ -216,7 +217,7 @@ const CHAT = {
   down(text) { const b = $('#ch-down'); b.textContent = text; b.classList.remove('hidden'); },
   toEnd() { const l = $('#ch-log'); l.scrollTop = l.scrollHeight; $('#ch-down').classList.add('hidden'); this.seen(); },
   seen() {
-    if (!this.view?.unread || !this.shown() || !document.hasFocus() || !this.atEnd()) return;
+    if (INSIGHT.on || !this.view?.unread || !this.shown() || !document.hasFocus() || !this.atEnd()) return;
     const last = this.msgs[this.msgs.length - 1]; if (!last || this.seenId === last.id) return;
     this.seenId = last.id; this.view.unread = 0;
     post(`/api/chat/c/${this.key}/seen`, { id: last.id }).then(() => this.list()).then(() => this.drawList()).catch(() => { this.seenId = null; });
@@ -268,12 +269,13 @@ const CHAT = {
     const about = v.meet ? v.meet.when : group && !v.title ? 'Gruppe' : there.length > 1 ? there.map(p => p.name).join(', ') : v.person.about;
     const c = v.clock, html = `${there.length > 1 ? this.pair(there.map(p => p.name)) : this.avatar(v.meet ? v.person.name : this.title(v), v.person.picture)}<div class="ch-t"><b>${esc(this.title(v))}</b><small>${v.typing ? `<i>${busy ? esc(busy) + ' ' : ''}schreibt …</i>` : esc(about)}</small></div>
       ${!tale && c.lead > 60 ? `<span class="chip act" title="Die Zeit im Chat ist der echten voraus. Gehst du weg, bleibt sie stehen, bis die echte Uhr sie eingeholt hat.">⏩ Hier ist es ${esc(c.label)}</span>` : ''}
-      <button class="btn small" data-h="find" title="Suchen">🔍</button>${v.meet ? v.meet.ended ? '' : '<button class="btn small primary" data-h="end" title="Danach geht es im Chat weiter">✓ Treffen beenden</button>' : tale ? '<button class="btn small" data-h="scene" title="Szene, eigene Rolle und Länge der Antworten">⚙ Szene</button>' : (group ? '<button class="btn small" data-h="watch" title="Zusehen, wie sie miteinander schreiben">👀 Zusehen</button>' : '') + '<button class="btn small" data-h="jump" title="Zeit vorspulen">⏩ Zeit</button>'}<button class="btn small" data-h="more" title="Mehr">⋮</button>`;
+      <button class="btn small" data-h="find" title="Suchen">🔍</button>${tale || v.meet ? '' : '<button class="btn small" data-h="insight" title="Einblick: Tag, Wissen und Geheimnisse ansehen">💭<span class="in-word"> Einblick</span></button>'}${v.meet ? v.meet.ended ? '' : '<button class="btn small primary" data-h="end" title="Danach geht es im Chat weiter">✓ Treffen beenden</button>' : tale ? '<button class="btn small" data-h="scene" title="Szene, eigene Rolle und Länge der Antworten">⚙ Szene</button>' : (group ? '<button class="btn small" data-h="watch" title="Zusehen, wie sie miteinander schreiben">👀 Zusehen</button>' : '') + '<button class="btn small" data-h="jump" title="Zeit vorspulen">⏩ Zeit</button>'}<button class="btn small" data-h="more" title="Mehr">⋮</button>`;
     if (el.dataset.html === html) return;
     el.dataset.html = html; el.innerHTML = html;
     $('[data-h=find]', el).onclick = () => this.find($('#ch-find').classList.contains('hidden'));
     if (v.meet) { const b = $('[data-h=end]', el); if (b) b.onclick = () => MEET.end(); } else if (tale) $('[data-h=scene]', el).onclick = () => STORY.settings(); else $('[data-h=jump]', el).onclick = e => this.jumpMenu(e);
     if (group) $('[data-h=watch]', el).onclick = e => GROUP.watchMenu(e);
+    const i = $('[data-h=insight]', el); if (i) i.onclick = () => INSIGHT.show();
     $('[data-h=more]', el).onclick = e => this.menu(e);
   },
   bar() {
@@ -373,7 +375,7 @@ const CHAT = {
     if (this.view.mode === 'rollenspiel') return this.pop(ev, STORY.menu());
     if (GROUP.on(this.view)) return this.pop(ev, GROUP.menu());
     const w = this.data.chats.find(c => c.key === this.key)?.world;
-    this.pop(ev, [{ label: '⚙ Von sich aus schreiben …', act: () => this.options() }, { label: '↺ Von vorn beginnen …', act: async () => {
+    this.pop(ev, [{ label: '⚙ Von sich aus schreiben …', act: () => this.options() }, INSIGHT.item(), { label: '↺ Von vorn beginnen …', act: async () => {
       if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
       this.leave(w, false);
     } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {

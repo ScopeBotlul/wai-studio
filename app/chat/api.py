@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException
 
-from . import chats, group, maker, meet, packages, people, roles
+from . import chats, group, insight, maker, meet, packages, people, roles
 
 shared = APIRouter(prefix="/api/chat")
 pc = APIRouter(prefix="/api/chat")
@@ -286,6 +286,42 @@ def figure_save(kind: str, body: dict = Body(...)):
 @pc.delete("/figures/{kind}/{pid}")
 def figure_remove(kind: str, pid: int):
     return {"ok": True, "done": _call(maker.remove, kind, pid)}
+
+
+# ------------------------------------------------------------------ Einblick in eine Alltagsfigur (nur PC). Lesen ändert nichts
+@pc.get("/c/{k}/insight")
+def insight_view(k: str, person: int | None = None):
+    return _call(insight.view, k, person)
+
+
+@pc.get("/c/{k}/insight/card/{ref}")
+def insight_card(k: str, ref: str, person: int | None = None):
+    """Eine einzelne verdeckte Karte. In insight_view steht nur, dass es sie gibt."""
+    return _call(insight.card, k, ref, person)
+
+
+@pc.post("/c/{k}/insight/diary")
+def insight_diary(k: str, body: dict = Body(...)):
+    """Tagebucheintrag schreiben lassen. Fertig ist er unter /insight/work/{id}."""
+    return {"id": _call(insight.diary, k, _number(body, "person"))}
+
+
+@pc.post("/c/{k}/insight/change")
+def insight_change(k: str, body: dict = Body(...)):
+    """Eingreifen. Beim Berichtigen liest erst der Prüfer mit, dann kommt eine Kennung für /insight/work/{id} zurück."""
+    ref = None if body.get("what") == "streit" else _number(body, "id")
+    return {"ok": True, "work": _call(insight.change, k, str(body.get("what", "")), ref, body.get("text", ""), _number(body, "person"))}
+
+
+@pc.get("/insight/work/{key}")
+def insight_work(key: str):
+    return _call(insight.state, key)
+
+
+@pc.delete("/insight/work/{key}")
+def insight_stop(key: str):
+    _call(insight.cancel, key)
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ Update-Center → Chat
