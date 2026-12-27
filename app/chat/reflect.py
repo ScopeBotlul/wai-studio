@@ -25,6 +25,7 @@ QUOTES = 3                             # je Seite
 AWAY = 150                             # fragt die Seite so lange nicht mehr nach (neu geladen, geschlossen), wird die Prüfung abgebrochen
 MOST_TONES = 5                         # so viele Hinweise zum Ton merkt sich eine Figur
 WORD = {"beide": "beide gleich", "offen": "nicht entscheidbar"}
+RIGHT = "{} ist eher im Recht"  # ausgeschrieben: Bei einem bloßen Namen meinte das Modell mal den, der recht hat, und mal den Schuldigen
 of = people.genitive
 _work: dict[str, dict] = {}
 
@@ -172,7 +173,9 @@ def _made_up(x: dict, text: str) -> bool:
 
 def _allowed(srv, x: dict, texts: list[str]) -> set[str]:
     """Sätze des Modells, die gezeigt werden dürfen: keine Diagnose, kein Geheimnis, kein erfundenes Zitat, vom Schutz gelesen. Was nicht prüfbar ist, fehlt."""
-    good = [t for t in texts if len(t) > 3 and not _ILL.search(t) and not _spoils(x, t) and not _made_up(x, t) and not check.broken(t)]
+    said = " ".join(re.sub(r"\s+", " ", m["text"]) for m in x["ms"] if m["kind"] == "text").lower()
+    bare = lambda t: re.sub(r"„([^“]+)“", lambda m: "„…“" if m[1].strip(" .!?…").lower() in said else m[0], t)  # noqa: E731 – Wer im Chat „typisch borderline“ schreibt, dem darf man genau das vorhalten
+    good = [t for t in texts if len(t) > 3 and not _ILL.search(bare(t)) and not _spoils(x, t) and not _made_up(x, t) and not check.broken(t)]
     return set(good) if _fine(srv, good) else {t for t in good if _fine(srv, [t])}
 
 
@@ -329,10 +332,10 @@ def _verdict(srv, x: dict, head: str, against: list[dict]) -> dict:
     for one, two in (against, against[::-1]):
         a, b = x["names"][one["who"]], x["names"][two["who"]]
         d = _json(srv, f"{head}EINWAND GEGEN {a.upper()}\n{one['text']}\n\nEINWAND GEGEN {b.upper()}\n{two['text']}\n\nWessen Verhalten lässt sich in diesem Ausschnitt besser begründen, {of(a)} oder {of(b)}? Es geht nicht darum, wer netter ist oder wem es schlechter geht.\n"
-                  "grund: ein sachlicher Satz mit Namen, höchstens 25 Wörter, ohne Lob, ohne Rat und ohne wörtliche Zitate.\n"
-                  "urteil: ein Name nur, wenn der Einwand gegen die andere Person klar schwerer wiegt. „beide gleich“, wenn beide ungefähr gleich viel für sich haben. "
+                  "grund: ein sachlicher Satz mit Namen, höchstens 25 Wörter, ohne Lob, ohne Rat und ohne wörtliche Zitate: warum das Verhalten der einen Person besser begründet ist als das der anderen, oder warum sich das nicht sagen lässt.\n"
+                  f"urteil: „{RIGHT.format(a)}“ nur, wenn der Einwand gegen {b} klar schwerer wiegt, und umgekehrt. Beleidigungen, gebrochene Zusagen und Spott über echten Kummer wiegen schwer. „beide gleich“, wenn beide ungefähr gleich viel für sich haben. "
                   "„nicht entscheidbar“, wenn Wichtiges fehlt, die beiden aneinander vorbeireden oder es nur Geschmackssache ist. Das ist ein gutes und häufiges Ergebnis.",
-                  _obj(grund=_str(220), urteil={"type": "string", "enum": [a, b, *WORD.values()]}), 130)
+                  _obj(grund=_str(220), urteil={"type": "string", "enum": [RIGHT.format(a), RIGHT.format(b), *WORD.values()]}), 150)
         got.append((d.get("urteil"), _tidy(d.get("grund"), 220)) if isinstance(d, dict) else (None, ""))
     ok = _allowed(srv, x, list(dict.fromkeys(t for _, t in got)))
     word, text = got[0][0], next((t for _, t in got if t in ok), "")
@@ -342,7 +345,7 @@ def _verdict(srv, x: dict, head: str, against: list[dict]) -> dict:
     if not text:
         return {"kind": "offen", "who": None, "text": "Für ein Urteil fehlt eine brauchbare Begründung."}
     kind = next((k for k, v in WORD.items() if v == word), "seite")
-    return {"kind": kind, "who": next((i for i in x["sides"] if x["names"][i] == word), None) if kind == "seite" else None, "text": text}
+    return {"kind": kind, "who": next((i for i in x["sides"] if RIGHT.format(x["names"][i]) == word), None) if kind == "seite" else None, "text": text}
 
 
 # ------------------------------------------------------------------ andere Reaktion
