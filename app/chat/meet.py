@@ -27,12 +27,12 @@ def of(c, chat: int) -> dict | None:
 def due(c, chat: int, n: float) -> dict | None:
     """Die Verabredung, die gerade dran ist oder war und über die noch nichts feststeht."""
     there = people.members(c, chat)
-    rs = [dict(r) for r in c.execute(f"SELECT id, person, title, place, w_start FROM plan WHERE chat = ? AND kind = 'treffen' AND status = 'angenommen' AND w_start <= ? AND w_start > ? AND {db.live('plan')} ORDER BY w_start",
+    rs = [dict(r) for r in c.execute(f"SELECT id, person, title, short, place, w_start FROM plan WHERE chat = ? AND kind = 'treffen' AND status = 'angenommen' AND w_start <= ? AND w_start > ? AND {db.live('plan')} ORDER BY w_start",
                                      (chat, n + EARLY, n - LATE)) if r["person"] in there]
     rs = [r for r in rs if r["w_start"] - rs[0]["w_start"] < TOGETHER]
     if not rs:
         return None
-    return {"ids": [r["id"] for r in rs], "title": " ".join(dict.fromkeys(r["title"] for r in rs)), "place": next((r["place"] for r in rs if r["place"]), ""), "at": rs[0]["w_start"],
+    return {"ids": [r["id"] for r in rs], "title": " ".join(dict.fromkeys(r["title"] for r in rs)), "short": " · ".join(dict.fromkeys(r["short"] or r["title"] for r in rs)), "place": next((r["place"] for r in rs if r["place"]), ""), "at": rs[0]["w_start"],
             "who": [i for i in there if i in {r["person"] for r in rs}]}
 
 
@@ -45,7 +45,7 @@ def running(c, chat: int) -> int | None:
 def state(c, wid: str, chat: int, n: float) -> dict:
     """Für die Seite: was fällig ist oder gerade läuft."""
     now, d = running(c, chat), due(c, chat, n)
-    return {"due": {"title": d["title"], "when": clock.label(d["at"]), "early": d["at"] > n} if d and not now else None, "meeting": chats.key(wid, now) if now else None}
+    return {"due": {"title": d["short"], "when": clock.label(d["at"]), "early": d["at"] > n} if d and not now else None, "meeting": chats.key(wid, now) if now else None}
 
 
 def upcoming(c, chat: int, n: float) -> dict | None:
@@ -117,7 +117,7 @@ def decide(k: str, how: str, text: str = "") -> str:
         if d is None:
             raise ValueError("Gerade ist kein Treffen offen.")
         c.executemany("UPDATE plan SET status = ? WHERE id = ?", [({"szene": "fällig", "erzählt": "erledigt", "ausfall": "abgelehnt"}[how], i) for i in d["ids"]])
-        mt = {"chat": chat, "plan": d["ids"], "titel": d["title"], "zeit": int(min(d["at"], n)), "wer": d["who"]}
+        mt = {"chat": chat, "plan": d["ids"], "titel": d["title"], "kurz": d["short"], "zeit": int(min(d["at"], n)), "wer": d["who"]}
         if how == "szene":
             me, now, figs = people.me(c), clock.real(), [people.figure(c, i) for i in d["who"]]
             new = db.insert(c, "chat", kind="einzel" if len(figs) == 1 else "gruppe", archived=2, created=int(now), settings={"szene": _setting(c, d, figs, n), "länge": "mittel", "rolle": "", "treffen": mt})
@@ -126,7 +126,7 @@ def decide(k: str, how: str, text: str = "") -> str:
             chats._plan(c, new, now, rest=1)
         else:
             new = chat
-            _note(c, mt, how, text or d["title"], n)
+            _note(c, mt, how, text or d["short"], n)
     chats.changed(w.id, chat)
     chats.changed(w.id, new)
     return chats.key(w.id, new)
@@ -135,7 +135,7 @@ def decide(k: str, how: str, text: str = "") -> str:
 def _note(c, mt: dict, how: str, text: str, n: float, story: int | None = None):
     """Der Eintrag „Treffen“ im Messenger. An ihm hängt alles, was daraus wird: Wird er gelöscht, war es nie."""
     now = clock.real()
-    db.insert(c, "message", chat=mt["chat"], kind="hinweis", text=text, extra={"treffen": {"art": how, "zeit": mt["zeit"], "titel": mt["titel"], "wer": mt["wer"], "szene": story}}, w_at=int(n), at=now, visible=now, pushed=1)
+    db.insert(c, "message", chat=mt["chat"], kind="hinweis", text=text, extra={"treffen": {"art": how, "zeit": mt["zeit"], "titel": mt["titel"], "kurz": mt["kurz"], "wer": mt["wer"], "szene": story}}, w_at=int(n), at=now, visible=now, pushed=1)
     c.execute("UPDATE chat SET rev = rev + 1 WHERE id = ?", (mt["chat"],))
 
 
@@ -152,7 +152,7 @@ def end(k: str) -> str:
         n = clock.touch(c)
         c.execute("UPDATE chat SET settings = json_set(settings, '$.treffen.ende', ?), turn = NULL WHERE id = ?", (int(n), chat))
         c.executemany("UPDATE plan SET status = 'erledigt' WHERE id = ?", [(i,) for i in mt["plan"]])
-        _note(c, mt, "szene", mt["titel"], n, chat)
+        _note(c, mt, "szene", mt["kurz"], n, chat)
     chats.changed(w.id, chat)
     chats.changed(w.id, mt["chat"])
     return chats.key(w.id, mt["chat"])

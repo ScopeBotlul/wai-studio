@@ -182,6 +182,34 @@ def _yield(c, fig: dict, n: float):
               "(SELECT 1 FROM plan t WHERE t.person = ?1 AND t.kind = 'treffen' AND t.status = 'angenommen' AND t.w_start - 3600 < plan.w_end AND t.w_end + 3600 > plan.w_start)", (fig["id"], n))
 
 
+def _gossip(c, figs: list[dict], n: float, seed):
+    """Wer sich nahesteht, erzählt einander, was los war: Die andere weiß es dann aus zweiter Hand (source „erzählt“, via). Nur aus
+    ihrem eigenen Leben, nie etwas, das der Nutzer jemandem anvertraut hat. Höchstens drei Geschichten am Tag."""
+    for a in figs:
+        near = c.execute("SELECT p.id, p.name FROM relation JOIN person p ON p.id = b WHERE a = ? AND stage IN ('vertraut', 'eng') AND p.kind = 'figur' AND p.archived = 0", (a["id"],)).fetchall()
+        for b, name in near:
+            for r in c.execute("SELECT x.event, x.text, x.w_at FROM perception x JOIN event e ON e.id = x.event WHERE x.person = ? AND x.source = 'selbst' AND x.tell > 1 AND e.kind = 'alltag' AND x.w_at > ? AND x.w_at < ? "
+                               "AND NOT EXISTS (SELECT 1 FROM perception y WHERE y.event = x.event AND y.person = ?)", (a["id"], n - BACK * DAY, n - 3 * HOUR, b)).fetchall():
+                if re.search(rf"\b{re.escape(name.split()[0])}s?\b", r["text"]):
+                    continue  # das hat sie selbst miterlebt
+                rng = random.Random(f"{seed}:{r['event']}:{b}")
+                at = r["w_at"] + rng.randint(3 * HOUR, 30 * HOUR)
+                if rng.random() < 0.4 and at <= n and c.execute("SELECT COUNT(*) FROM perception WHERE source = 'erzählt' AND w_at > ? AND w_at < ?", (at - DAY, at + DAY)).fetchone()[0] < 3:
+                    db.insert(c, "perception", event=r["event"], person=b, source="erzählt", via=a["id"], text=r["text"], w_at=at)
+
+
+def _heard_of(c, fig: dict, n: float, days: float) -> list[dict]:
+    """Was ihr andere erzählt haben und sie noch nicht weitererzählt hat, das Neueste zuerst."""
+    rs = c.execute("SELECT x.event, x.text, x.w_at, x.via FROM perception x JOIN person p ON p.id = x.via WHERE x.person = ? AND x.source = 'erzählt' AND x.told = 0 AND p.archived = 0 AND x.w_at > ? AND x.w_at <= ? ORDER BY x.w_at DESC LIMIT 20",
+                   (fig["id"], n - days * DAY, n)).fetchall()
+    out = []
+    for r in rs:
+        v = people.figure(c, r["via"])
+        name = v["name"].split()[0]
+        out.append({"event": r["event"], "name": name, "raw": r["text"], "text": f"Das hat {name} dir {clock.ago(r['w_at'], n)} erzählt („du“ ist darin {name}): {people.fill(r['text'], v['tok'])}"})
+    return out
+
+
 def advance(c, n: float) -> dict:
     """Die Welt bis jetzt weiterrechnen. Rückgabe: Merkzettel der Welt (meta „welt“)."""
     st, seed, today = db.meta(c, "welt") or {}, db.meta(c, "seed"), clock.local(n).date()
@@ -204,6 +232,7 @@ def advance(c, n: float) -> dict:
     _agree(c)
     for fig in figs:
         _happen(c, fig, n)
+    _gossip(c, figs, n, seed)
     db.set_meta(c, "welt", st)
     return st
 
@@ -280,6 +309,12 @@ def lines(c, fig: dict, query: str, n: float) -> tuple[list[str], list[int]]:
                 out.append(f"Von {clock.ago(r['w_at'], n)}, falls es darum geht: {people.fill(r['text'], tok)}".replace("Von vor", "Vor", 1))
                 ids.append(r["event"])
                 break
+    if not ids:
+        for h in _heard_of(c, fig, n, 14):
+            if tp & _nouns(h["raw"]) or check.is_question(query) and re.search(rf"\b{re.escape(h['name'])}s?\b", query, re.I):
+                out.append("Falls es passt: " + h["text"])
+                ids.append(h["event"])
+                break
     if not out and _NEWS.search(query):
         for r in c.execute("SELECT event, text, w_at FROM perception WHERE person = ? AND source = 'selbst' AND told = 0 AND w_at > ? AND w_at <= ? AND event IN (SELECT id FROM event WHERE kind = 'alltag') "
                            "ORDER BY tell DESC, w_at DESC LIMIT 1", (fig["id"], n - 30 * HOUR, n)):
@@ -317,7 +352,7 @@ def _crowd(c, chat: int) -> bool:
 
 
 def _slots(fig: dict, d: date) -> list:
-    k = (life(fig) or {}).get("kontakt") or {"werktag": [[17.5, 22.5]], "frei": [[10.0, 22.5]]}
+    k = fig["card"].get("kontakt") or (life(fig) or {}).get("kontakt") or {"werktag": [[17.5, 22.5]], "frei": [[10.0, 22.5]]}
     return k["frei" if _free(d) else "werktag"]
 
 
@@ -487,6 +522,8 @@ def reason(c, chat: int, fig: dict, me: dict, rel: dict, n: float, rng: random.R
         if not _done(c, chat, f"danach:{r['id']}", 30, n):
             best.append((9, {"key": f"danach:{r['id']}", "text": f"Ihr habt euch {clock.ago(r['w_at'], n)} getroffen, jetzt bist du wieder für dich. So war es: {r['text']} Du schreibst {whom} noch eine Kleinigkeit dazu, "
                              "die nur jemand schreiben kann, der dabei war. Kein Dankeschön und keine Zusammenfassung."}))
+    if not crowd and stage != "fremd" and (h := next(iter(_heard_of(c, fig, n, 2)), None)) and not c.execute("SELECT 1 FROM impulse WHERE chat = ? AND state = 'erledigt' AND reason LIKE '%\"gehört:%' AND w_done > ?", (chat, n - 5 * DAY)).fetchone():
+        best.append((0.9, {"key": f"gehört:{h['event']}", "event": h["event"], "text": f"{h['text']} Das erzählst du {{me}} kurz weiter, in deinen eigenen Worten und so, dass klar ist, dass es {h['name']} passiert ist und nicht dir."}))
     chatted = c.execute("SELECT COUNT(*) FROM message WHERE chat = ? AND kind = 'text' AND deleted IS NULL", (chat,)).fetchone()[0]
     if chatted >= 30 and not c.execute("SELECT 1 FROM impulse WHERE chat = ? AND state = 'erledigt' AND reason LIKE '%\"frage:%' AND w_done > ?", (chat, n - 4 * DAY)).fetchone():
         left = [q for i, q in enumerate((life(fig) or {}).get("fragen", [])) if not _done(c, chat, f"frage:{i}", 400, n)]

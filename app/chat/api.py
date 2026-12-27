@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException
 
-from . import chats, group, meet, packages, people, roles
+from . import chats, group, maker, meet, packages, people, roles
 
 shared = APIRouter(prefix="/api/chat")
 pc = APIRouter(prefix="/api/chat")
@@ -245,6 +245,41 @@ def chat_restart(wid: str, body: dict = Body(...)):
 def chat_note(wid: str):
     _call(chats.dismiss_note, wid)
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ eigene Figuren (nur PC). kind = alltag oder rollenspiel
+@pc.post("/figures/{kind}/draft")
+def figure_draft(kind: str, body: dict = Body(...)):
+    """Aus einer Beschreibung (idea) ein ausgefülltes Formular machen. Fertig ist es unter /figures/work/{id}."""
+    return {"id": _call(maker.draft, kind, body.get("idea", ""))}
+
+
+@pc.get("/figures/work/{key}")
+def figure_work(key: str):
+    return _call(maker.state, key)
+
+
+@pc.delete("/figures/work/{key}")
+def figure_stop(key: str):
+    _call(maker.cancel, key)
+    return {"ok": True}
+
+
+@pc.get("/figures/{kind}/{ref}")
+def figure_form(kind: str, ref: str):
+    return _call(maker.get, kind, ref)
+
+
+@pc.post("/figures/{kind}")
+def figure_save(kind: str, body: dict = Body(...)):
+    """Neue Figur (form) oder Änderung (dazu id). Der Prüfer liest erst mit, fertig ist es unter /figures/work/{id}."""
+    pid = body.get("id")
+    return {"id": _call(maker.save, kind, body.get("form"), pid if isinstance(pid, int) and not isinstance(pid, bool) else None)}
+
+
+@pc.delete("/figures/{kind}/{pid}")
+def figure_remove(kind: str, pid: int):
+    return {"ok": True, "done": _call(maker.remove, kind, pid)}
 
 
 # ------------------------------------------------------------------ Update-Center → Chat

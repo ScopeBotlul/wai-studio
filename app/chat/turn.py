@@ -41,7 +41,7 @@ def _judge(srv, x: dict, drafts: list[list[str]], rng: random.Random) -> list[fl
     lst = "\n".join(f"{n + 1}) " + (" / ".join(drafts[i]) or "(liest und schweigt)") for n, i in enumerate(order))
     stage = people.fill((card.get("stufen") or people.asset("alltag")["stufen"])[x["stage"]], tok)
     hers, his = people.genitive(name), people.genitive(me)
-    q = (f"{'Messenger-Gruppe mit ' + g['all'] if g else f'Messenger-Chat zwischen {me} und {name}'}. {people.fill(card.get('prüfer') or card['kurz'], tok)}\n"
+    q = (f"{'Messenger-Gruppe mit ' + g['all'] if g else f'Messenger-Chat zwischen {me} und {name}'}. {people.fill(card.get('prüfer') or f'So ist {name} („du“ ist hier {name}): ' + card['karte'], tok)}\n"
          f"Beziehung{f' zu {me}' if g else ''}: {stage}\nLage („du“ ist {name}): {x['state']}{''.join(' ' + e for e in x['extra'])}\n\n{hist}\n\n"
          + (f"{name} schreibt jetzt von sich aus, ohne dass jemand etwas gefragt hat. Anlass: {x['own']}\n\n" if x["own"] else "") + f"Entwürfe für {hers} nächste Antwort (/ trennt Nachrichten):\n{lst}\n\n"
          "Prüfe jeden Entwurf streng wie ein deutscher Muttersprachler. Kleinschreibung und fehlende Punkte sind in Ordnung.\n"

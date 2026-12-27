@@ -394,6 +394,12 @@ def _matter(t: str) -> set[str]:
 _EVERY = {w.lower() for w in (*clock.DAYS, *clock.MONTHS)} | set("treffen treff sich zusammen gemeinsam uhr abend abends morgens mittag mittags nachmittag nachmittags wochenende gehen essen".split()) - {"essen"}
 
 
+def _brief(what: str, where: str) -> str:
+    """„Schlittschuhlaufen, Eishalle“: für Leiste und Karte. title ist der ganze Satz für das Modell."""
+    what = what.strip(" .")
+    return what[:1].upper() + what[1:] + (f", {where}" if what and where and where.lower() not in what.lower() else "")
+
+
 def _meetings(c, x: dict, items: list[dict], n: int):
     """Verabredungen der beiden. Eine neue löst die alte ab, wenn es um denselben Tag oder dieselbe Sache geht; wird sie nur
     noch einmal erwähnt, bleibt sie, wie sie ist."""
@@ -435,7 +441,7 @@ def _meetings(c, x: dict, items: list[dict], n: int):
                 gone.append(p)
         end = start or (clock.stamp(day, 23, 59) if day else n + 7 * 86400)
         status = "angenommen" if fixed else "vorgeschlagen"
-        pid = db.derived(c, "plan", m["ids"], person=who, chat=x["home"], kind="treffen", title=f["satz"], place=f["ort"], w_start=end, w_end=end + (2 * 3600 if start else 0), status=status)
+        pid = db.derived(c, "plan", m["ids"], person=who, chat=x["home"], kind="treffen", title=f["satz"], short=_brief(f["was"], f["ort"]), place=f["ort"], w_start=end, w_end=end + (2 * 3600 if start else 0), status=status)
         for p in gone:
             drop(p, pid)
         old.append({"id": pid, "title": f["satz"], "status": status, "w_start": end})

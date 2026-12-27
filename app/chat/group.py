@@ -224,7 +224,7 @@ def choice() -> dict:
     with w.read() as c:
         figs = [people.figure(c, r["id"]) for r in c.execute("SELECT id FROM person WHERE kind = 'figur' AND archived = 0 ORDER BY id").fetchall()]
         own = dict(c.execute("SELECT m.person, ch.id FROM chat ch JOIN chat_member m ON m.chat = ch.id WHERE ch.kind != 'gruppe' AND ch.archived = 0").fetchall())
-        return {"figures": [{"id": f["id"], "name": f["name"], "about": people.fill(f["card"]["kurz"], f["tok"]), "picture": f["picture"], "key": chats.key(w.id, own[f["id"]]) if f["id"] in own else None} for f in figs],
+        return {"figures": [{"id": f["id"], "name": f["name"], "about": people.fill(f["card"]["kurz"], f["tok"]), "picture": f["picture"], "own": bool(f["card"].get("eigene")), "key": chats.key(w.id, own[f["id"]]) if f["id"] in own else None} for f in figs],
                 "friends": [{k: f[k] for k in ("id", "name", "about", "open", "why")} for f in people.friends(c)], "most": MOST}
 
 

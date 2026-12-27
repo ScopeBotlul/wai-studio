@@ -52,8 +52,8 @@ def rules(fig: dict) -> list[str]:
 
 
 def own_tokens(fig: dict, me: dict) -> dict:
-    man = fig["card"].get("geschlecht") == "m"
-    return me["tok"] | fig["tok"] | {"name": fig["name"], "assistent": "kein Assistent und kein Unterhalter" if man else "keine Assistentin und keine Unterhalterin"}
+    sex = fig["card"].get("geschlecht")
+    return me["tok"] | fig["tok"] | {"name": fig["name"], "assistent": "kein Assistent und kein Unterhalter" if sex == "m" else "kein Programm und nicht zur Unterhaltung da" if sex == "d" else "keine Assistentin und keine Unterhalterin"}
 
 
 def system(fig: dict, stage: str, me: dict, facts: str = "") -> str:

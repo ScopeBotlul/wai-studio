@@ -5,7 +5,7 @@ const GROUP = {
   there(v) { return v.people.filter(p => !p.gone); },
   first: n => n.split(' ')[0],
   card(f, extra = '') {
-    return `<button class="st-fig" data-f="${f.id}" ${f.open === false ? 'disabled' : ''}>${CHAT.avatar(f.name, f.picture)}<span><b>${esc(f.name)}</b>${extra}<small>${esc(f.about)}</small>${f.why ? `<small>🔒 ${esc(f.why)}</small>` : ''}</span></button>`;
+    return `<button class="st-fig" data-f="${f.id}" ${f.open === false ? 'disabled' : ''}>${CHAT.avatar(f.name, f.picture)}<span><b>${esc(f.name)}</b>${extra}<small>${esc(f.about)}</small>${f.why ? `<small>🔒 ${esc(f.why)}</small>` : ''}</span>${MAKER.pen(f)}</button>`;
   },
 
   // -------------------------------------------- neuer Chat
@@ -15,7 +15,7 @@ const GROUP = {
     const pick = new Set(), all = [...d.figures, ...d.friends], by = id => all.find(f => f.id === id);
     const el = modal(`<h2>Neuer Chat</h2>
       <p class="hint">Eine Figur anklicken: Ihr schreibt zu zweit. Mehrere anklicken: Ihr schreibt in einer Gruppe, und sie antworten auch einander.</p>
-      <div class="st-figs">${d.figures.map(f => this.card(f)).join('')}${d.friends.map(f => this.card(f, f.open ? ' <span class="chip">neu</span>' : '')).join('')}</div>
+      <div class="st-figs">${d.figures.map(f => this.card(f)).join('')}${d.friends.map(f => this.card(f, f.open ? ' <span class="chip">neu</span>' : '')).join('')}${MAKER.plus()}</div>
       <label id="gr-name" class="hidden">Name der Gruppe <span class="hint">(freiwillig)</span><input maxlength="40" data-noac autocomplete="off" placeholder="Zum Beispiel: Spieleabend"></label>
       <p class="hint">Was du jemandem einzeln erzählst, bleibt dort. In der Gruppe lesen alle mit.</p>
       <button class="btn primary" id="gr-go"></button>`);
@@ -26,7 +26,8 @@ const GROUP = {
       name.classList.toggle('hidden', pick.size < 2); go.disabled = !pick.size;
       go.textContent = pick.size > 1 ? 'Gruppe erstellen' : one ? (one.key ? `Zum Chat mit ${this.first(one.name)}` : `Mit ${this.first(one.name)} schreiben`) : 'Wähle jemanden aus';
     };
-    $$('.st-fig', el).forEach(b => b.onclick = () => {
+    MAKER.bind(el, 'alltag');
+    $$('.st-fig[data-f]', el).forEach(b => b.onclick = () => {
       const id = +b.dataset.f;
       if (pick.has(id)) pick.delete(id); else if (pick.size >= d.most) return toast(`Höchstens ${d.most} Figuren.`, 'err'); else pick.add(id);
       draw();

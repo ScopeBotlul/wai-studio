@@ -56,7 +56,7 @@ CREATE TABLE plan (
   kind TEXT NOT NULL CHECK (kind IN ('alltag', 'treffen', 'vorhaben')), title TEXT NOT NULL, place TEXT NOT NULL DEFAULT '',
   w_start INTEGER NOT NULL, w_end INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'angenommen'
     CHECK (status IN ('vorgeschlagen', 'angenommen', 'abgelehnt', 'fällig', 'erledigt')), day TEXT,
-  key TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '', tell INTEGER NOT NULL DEFAULT 0);
+  key TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '', tell INTEGER NOT NULL DEFAULT 0, short TEXT NOT NULL DEFAULT '');
 CREATE INDEX plan_key ON plan (person, key, w_start);
 CREATE INDEX plan_time ON plan (person, w_start);
 CREATE TABLE event (

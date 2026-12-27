@@ -1199,6 +1199,11 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .ch-mid > span:not(.hint, .ch-av) { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 2px 10px; }
 .ch-mid.err, .ch-bar .err { color: var(--err); }
 .ch-read { align-self: flex-start; margin: 4px 0 0 10px; font-style: italic; }
+.st-fig .mk-pen { margin-left: auto; padding: 4px 8px; border-radius: 7px; color: var(--muted); } .st-fig .mk-pen:hover { background: var(--bg); color: var(--text); }
+.st-fig.mk-plus { border-style: dashed; } .mk-form { display: flex; flex-direction: column; gap: 4px; } .mk-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
+.mk-form details { margin-top: 8px; } .mk-slide { display: grid; grid-template-columns: 110px 1fr 34px; align-items: center; gap: 0 10px; margin: 6px 0; } .mk-slide small { grid-column: 2 / 4; color: var(--muted); }
+.mk-line { display: grid; grid-template-columns: 110px 1fr 30px; gap: 8px; align-items: start; margin-bottom: 6px; } .mk-line.mk-ex { grid-template-columns: 2fr 3fr 30px; } .mk-line textarea { min-height: 0; } .mk-secret textarea { filter: blur(5px); } .mk-secret textarea:focus { filter: none; }
+.mk-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; } .mk-wait { display: flex; gap: 12px; align-items: center; padding: 26px 4px; }
 .ch-meet > div { display: flex; flex-direction: column; align-items: center; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 16px; max-width: 460px; }
 .ch-meet b { color: var(--text); font-size: 13px; } .ch-meet p { margin: 4px 0 0; color: var(--text); text-align: left; font-size: 13px; } .ch-meet-acts { display: flex; gap: 6px; margin-top: 4px; }
 .ch-begin { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 420px; margin-bottom: 10px; }

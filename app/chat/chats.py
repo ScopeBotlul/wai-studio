@@ -766,7 +766,7 @@ def _message(r, me: int, replies: dict, wid: str = "") -> dict:
     if x.get("geändert"):
         d["edited"] = True
     if mt := x.get("treffen"):
-        d["meet"] = {"how": mt["art"], "title": mt["titel"], "when": clock.label(mt["zeit"]), "scene": key(wid, mt["szene"]) if mt.get("szene") else None}
+        d["meet"] = {"how": mt["art"], "title": mt["kurz"], "when": clock.label(mt["zeit"]), "scene": key(wid, mt["szene"]) if mt.get("szene") else None}
     return d
 
 

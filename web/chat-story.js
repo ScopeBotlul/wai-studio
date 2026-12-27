@@ -9,7 +9,7 @@ const STORY = {
     let auto = '', length = 'mittel';
     const el = modal(`<h2>Neue Geschichte</h2>
       <p class="hint">Hier erzählt ihr gemeinsam: Du spielst dich selbst oder eine Rolle, die Figuren reagieren. Jede Geschichte steht für sich.</p>
-      <div class="st-figs">${d.figures.map(f => `<button class="st-fig" data-f="${esc(f.id)}">${CHAT.avatar(f.name, f.picture)}<span><b>${esc(f.name)}</b>${f.genre ? ` <span class="chip">${esc(f.genre)}</span>` : ''}<small>${esc(f.about)}</small></span></button>`).join('')}</div>
+      <div class="st-figs">${d.figures.map(f => `<button class="st-fig" data-f="${esc(f.id)}">${CHAT.avatar(f.name, f.picture)}<span><b>${esc(f.name)}</b>${f.genre ? ` <span class="chip">${esc(f.genre)}</span>` : ''}<small>${esc(f.about)}</small></span>${MAKER.pen(f)}</button>`).join('')}${MAKER.plus()}</div>
       <div class="hint">Mehrere anklicken geht auch, dann reden sie miteinander. Fertige Runden: ${d.rounds.map((r, i) => `<button class="btn tiny" data-r="${i}">${esc(r.title)}</button>`).join(' ')}</div>
       <div data-guard><label>Wo spielt es, und was ist gerade los?<textarea id="st-scene" rows="4" maxlength="1500" data-noac placeholder="Zum Beispiel: Ein leerer Bahnhof, kurz nach Mitternacht. Der letzte Zug fällt aus."></textarea></label>
       <label>Wer bist du darin? <span class="hint">(freiwillig)</span><textarea id="st-role" rows="2" maxlength="600" data-noac placeholder="Zum Beispiel: ein Dieb auf der Flucht, 35, mit einem schlechten Gewissen"></textarea></label></div>
@@ -23,7 +23,8 @@ const STORY = {
       const own = pick.size === 1 ? by([...pick][0]).scene : '';
       if (scene.value === auto) { scene.value = scene.defaultValue = auto = own; }  // Selbstgeschriebenes bleibt stehen
     };
-    $$('.st-fig', el).forEach(b => b.onclick = () => {
+    MAKER.bind(el, 'rollenspiel');
+    $$('.st-fig[data-f]', el).forEach(b => b.onclick = () => {
       const id = b.dataset.f;
       if (pick.has(id)) pick.delete(id); else if (pick.size >= d.most) return toast(`Höchstens ${d.most} Figuren.`, 'err'); else pick.add(id);
       draw();
