@@ -1,4 +1,5 @@
-/* WAI Studio – Handy: zeigt Meldungen an, auch wenn die App zu ist (Server: app/webpush.py), und öffnet die App auch
+/* WAI Studio – Handy: zeigt Meldungen an, auch wenn die App zu ist (Server: app/webpush.py; chat = der Chat, um den es
+   geht: Antippen öffnet genau ihn), und öffnet die App auch
    dann, wenn der PC nicht antwortet – sie zeigt dann den Hinweis (Off in app.js). Gespeichert wird dafür nur die leere
    Oberfläche (SHELL in app.js), keine Bilder und keine Daten. Antwortet der PC, kommt immer alles frisch von dort. */
 self.addEventListener('install', () => self.skipWaiting());
@@ -29,14 +30,15 @@ async function page(q) {
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data.json(); } catch { /* ohne Inhalt: trotzdem etwas zeigen, das verlangt iOS */ }
-  e.waitUntil(self.registration.showNotification(d.title || 'WAI Studio', { body: d.body || '', tag: d.tag || 'wai', renotify: true, icon: '/icon-192.png' }));
+  e.waitUntil(self.registration.showNotification(d.title || 'WAI Studio', { body: d.body || '', tag: d.tag || 'wai', renotify: true, icon: '/icon-192.png', data: { chat: d.chat || '' } }));
 });
 
 self.addEventListener('notificationclick', e => {
+  const chat = e.notification.data?.chat || '';
   e.notification.close();
   e.waitUntil((async () => {
     const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (open.length) return open[0].focus();
-    return self.clients.openWindow('/');
+    if (open.length) { if (chat) open[0].postMessage({ chat }); return open[0].focus(); }
+    return self.clients.openWindow(chat ? '/?chat=' + encodeURIComponent(chat) : '/');
   })());
 });

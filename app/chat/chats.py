@@ -590,6 +590,8 @@ def _announce(w: db.World) -> float:
         if r["unread"] and now - r["shown"] < 600:
             names.append((r["chat"], r["name"], r["kind"] == "gruppe"))
     for chat in dict.fromkeys(q[0] for q in names):
+        from . import phone
+        threading.Thread(target=phone.announce, args=(w, chat, max(r["shown"] for r in rs if r["chat"] == chat)), daemon=True).start()
         threading.Thread(target=notify.chat, args=([q[1] for q in names if q[0] == chat], any(q[2] for q in names if q[0] == chat)), daemon=True).start()
     return wait
 

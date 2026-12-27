@@ -1,4 +1,4 @@
-"""Schnittstelle des Chats. „shared“ bekommt auch das Handy, „pc“ nur der PC."""
+"""Schnittstelle des Chats. „shared“ bekommt auch das Handy (dort mit festen Feldlisten, siehe phone.py), „pc“ nur der PC."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException
@@ -107,12 +107,12 @@ def chat_options(k: str, body: dict = Body(...)):
 
 
 # ------------------------------------------------------------------ Rollenspiel
-@shared.get("/roles")
+@pc.get("/roles")
 def role_cast():
     return _call(roles.cast)
 
 
-@shared.post("/roles/start")
+@pc.post("/roles/start")
 def role_start(body: dict = Body(...)):
     figures = body.get("figures")
     if not isinstance(figures, list):
@@ -151,18 +151,18 @@ def meet_cancel(k: str):
 
 
 # ------------------------------------------------------------------ Gruppen und neue Bekannte im Alltag
-@shared.get("/people")
+@pc.get("/people")
 def group_choice():
     return _call(group.choice)
 
 
-@shared.post("/people/{pid}")
+@pc.post("/people/{pid}")
 def group_join(pid: int):
     """Jemand aus dem Umfeld schreibt ab jetzt selbst mit."""
     return {"key": _call(group.join, pid)}
 
 
-@shared.post("/groups")
+@pc.post("/groups")
 def group_create(body: dict = Body(...)):
     ids = body.get("people")
     if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
@@ -170,7 +170,7 @@ def group_create(body: dict = Body(...)):
     return {"key": _call(group.create, ids, body.get("title", ""))}
 
 
-@shared.post("/c/{k}/group")
+@pc.post("/c/{k}/group")
 def group_change(k: str, body: dict = Body(...)):
     """Umbenennen (title), jemanden dazuholen (add) oder herausnehmen (remove)."""
     title, add, remove = body.get("title"), body.get("add"), body.get("remove")
@@ -198,24 +198,24 @@ def role_version(k: str, body: dict = Body(...)):
     return {"ok": True}
 
 
-@shared.post("/c/{k}/edit")
+@pc.post("/c/{k}/edit")
 def role_edit(k: str, body: dict = Body(...)):
     _call(roles.edit, k, _number(body, "id"), body.get("text", ""))
     return {"ok": True}
 
 
-@shared.post("/c/{k}/rewind")
+@pc.post("/c/{k}/rewind")
 def role_rewind(k: str, body: dict = Body(...)):
     return {"removed": _call(roles.rewind, k, _number(body, "id"))}
 
 
-@shared.post("/c/{k}/story")
+@pc.post("/c/{k}/story")
 def role_story(k: str, body: dict = Body(...)):
     _call(roles.story, k, body.get("scene"), body.get("length"), body.get("role"), body.get("title"))
     return {"ok": True}
 
 
-@shared.delete("/c/{k}")
+@pc.delete("/c/{k}")
 def role_drop(k: str):
     return {"ok": True, "done": _call(roles.drop, k)}
 
