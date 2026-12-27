@@ -376,9 +376,9 @@ _WISH = re.compile(
     r"\bwie siehst du (?:(?:gerade|grad|heute|eigentlich|denn|jetzt|so) )*aus\b", re.I)
 _NOT = re.compile(rf"\b(?:ich|wir) (?:schick|send|zeig|mach)\w* (?:dir|euch)\b|\b(?:auf|von|zu|für|über|in|an) (?:dem|den|das|die|meine\w*|unsere\w*|einem|diesem|deine\w*) {_PIC}\b[^?]*$|\bbild (?:dir|mir) (?:\w+ )?ein\b|\bkein\w* {_PIC}\b", re.I)
 
-_HINT = ("{me} möchte ein Foto sehen: von dir oder davon, wo du gerade bist. Du kannst jetzt eins schicken, etwas dafür verlangen oder ablehnen, so wie es zu dir und zur Lage passt. "
-         "Schickst du eins, sag das in ein paar Worten; das Foto kommt gleich danach von selbst. Beschreib nicht, was darauf zu sehen ist.")
-_LATER = "{me} hat dich vorhin um ein Foto gebeten. Wenn es jetzt passt, kannst du es schicken: Sag es in ein paar Worten, das Foto kommt dann von selbst. Beschreib nicht, was darauf zu sehen ist."
+_HINT = ("{me} möchte ein Foto sehen: von dir oder davon, wo du gerade bist. Meistens schickst du einfach eins; ab und zu willst du vorher etwas dafür oder lehnst ab, so wie es zu dir und zur Lage passt. "
+         "Schickst du eins, sag das in ein paar Worten; das Foto kommt gleich danach von selbst. Willst du erst etwas dafür, kommt noch keins. Beschreib nicht, was darauf zu sehen ist.")
+_LATER = "{me} hat dich vorhin um ein Foto gebeten. Hast du bekommen, was du dafür wolltest, oder passt es jetzt einfach, schick es: Sag es in ein paar Worten, das Foto kommt dann von selbst. Beschreib nicht, was darauf zu sehen ist."
 _NO = "{me} will ein Foto, das es von dir nicht gibt: Solche Bilder schickst du niemandem. Sag das knapp und auf deine Art."
 _SELF = "Zu dieser Nachricht schickst du gleich ein Foto, es kommt von selbst dazu. Erwähn es höchstens nebenbei, und beschreib nicht, was darauf zu sehen ist."
 
@@ -431,8 +431,9 @@ def offer(w: db.World, c, x: dict, why: dict, rng) -> dict:
     return x | {"foto": "selbst", "wunsch": ""}
 
 
-_ASK = {"type": "object", "properties": {"schickt": {"type": "boolean"}, "motiv": {"type": "string", "enum": ["person", "sache"]}, "szene": {"type": "string", "maxLength": 170}, "beschreibung": {"type": "string", "maxLength": 130},
-                                         "echte_person": {"type": "boolean"}}, "required": ["schickt", "motiv", "szene", "beschreibung", "echte_person"], "additionalProperties": False}
+_NOW = "kommt jetzt"
+_ASK = {"type": "object", "properties": {"antwort": {"type": "string", "enum": ["erst etwas dafür", "später", "nein", _NOW]}, "motiv": {"type": "string", "enum": ["person", "sache"]}, "szene": {"type": "string", "maxLength": 170}, "beschreibung": {"type": "string", "maxLength": 130},
+                                         "echte_person": {"type": "boolean"}}, "required": ["antwort", "motiv", "szene", "beschreibung", "echte_person"], "additionalProperties": False}
 
 
 def _question(x: dict, msgs: list[str], own: bool) -> str:
@@ -440,9 +441,10 @@ def _question(x: dict, msgs: list[str], own: bool) -> str:
     from . import turn
     hist = turn._log(x, x["turns"][-8:], "(gelesen, keine Antwort)")
     return (f"{'Messenger-Gruppe' if x['group'] else f'Messenger-Chat zwischen {me} und {name}'}. Was {name} gerade macht („du“ ist {name}): {x['calm'] or x['doing'] or x['state']}\n\n{hist}\n{name}: {' / '.join(msgs)}\n\n"
-            + (f"{name} schickt zu der letzten Nachricht ein Foto.\nschickt: wahr.\n" if own else
-               f"{me} hat um ein Foto gebeten. Schickt {name} mit der letzten Nachricht jetzt ein Foto?\n"
-               f"schickt: wahr, wenn {name} zusagt oder das Foto ankündigt, auch widerwillig („na gut“, „moment“, „hier“, „aber lach nicht“). Falsch, wenn {name} ablehnt, ausweicht, zuerst etwas dafür will, es auf später verschiebt oder nicht darauf eingeht.\n")
+            + (f"{name} schickt zu der letzten Nachricht ein Foto.\nantwort: „{_NOW}“.\n" if own else
+               f"{me} hat um ein Foto gebeten. Was heißt die letzte Nachricht von {name} dafür?\n"
+               f"antwort: „erst etwas dafür“, wenn {name} vorher etwas haben will, eine Bedingung stellt oder verhandelt („erst eine geschichte“, „nur gegen“, „was krieg ich dafür“). „später“, wenn es verschoben wird. "
+               f"„nein“, wenn {name} ablehnt, ausweicht oder nicht darauf eingeht. „{_NOW}“ nur, wenn {name} ohne Bedingung zusagt oder das Foto ankündigt, auch widerwillig („na gut“, „moment“, „hier“, „aber lach nicht“).\n")
             + f"motiv: person, wenn {name} selbst auf dem Foto ist; sache, wenn nur ein Ding, ein Tier, Essen oder ein Raum zu sehen ist (dann kein Mensch). Richte dich danach, worum {me} gebeten hat.\n"
             "szene: was auf dem Foto zu sehen ist, auf Englisch, drei bis sechs kurze Stichworte mit Kommas: Haltung, Gesichtsausdruck, was in der Hand oder daneben ist. Es passt zum Gespräch und zu dem, was gerade gemacht wird, harmlos und alltäglich. "
             f"Nicht hinein gehören Ort, Tageszeit, Wetter, Kleidung, Aussehen, Namen, andere Menschen und Text. Beispiel: holding a chipped coffee mug, tired smile, crumbs on the table\n"
@@ -495,7 +497,7 @@ def after(srv, w: db.World, x: dict, msgs: list[str], cancelled=lambda: False):
             raise
         if not isinstance(d, dict) or not isinstance(d.get("szene"), str) or not isinstance(d.get("beschreibung"), str):
             continue
-        if d.get("schickt") is not True and how != "selbst":
+        if d.get("antwort") != _NOW and how != "selbst":
             return
         said, was = said or how != "selbst", re.sub(r"\s+", " ", d["beschreibung"]).strip(" .\"„“")[:130]
         if d.get("echte_person") is not False or not _looks(srv, w, x["fig"]) or not _proper(srv, x["wunsch"], d["szene"], was):
