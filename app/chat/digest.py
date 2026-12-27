@@ -292,7 +292,7 @@ def _vet(srv, x: dict, cand: list[dict], row: str = "") -> list[dict]:
         mine = [f for f in x["known"] + x["open"] if f["kind"] in {"faden": ("faden",), "eigen": ("eigen",)}.get(c["kind"], ("fakt", "glaube"))]
         old = notes[v["nummer"] - 1] if 0 < v["nummer"] <= len(notes) else None
         if any(_same(c["text"], t) for _, t in whole) or old and v["urteil"] == "steht schon da" and ("¬" in _core(old[1])) == ("¬" in _core(c["text"])):
-            x["again"] += [i for i, t in whole if i and (_same(c["text"], t) or old and i == old[0])]  # In der Gruppe erzählt er, was sie schon wusste
+            x["again"] += [(i, c["m"]["ids"]) for i, t in whole if i and (_same(c["text"], t) or old and i == old[0])]  # In der Gruppe erzählt er, was sie schon wusste
             continue
         swap = old[0] if old and v["urteil"] == "widerspricht" and old[0] in {f["id"] for f in mine} else None
         if swap is None:
@@ -349,8 +349,9 @@ def _store(w: db.World, x: dict, d: dict, allowed: set[str], done: bool = True):
                        via="selbst" if f["kind"] == "eigen" else x["via"] or "gelesen", quote=f["quote"], w_at=f["m"]["w_at"], w_until=_until(f["text"], n, f["m"]["w_at"]) if faden or f["slot"] == "vorhaben" else None)
             for i in old:
                 db.replace(c, "knowledge", i, f["m"]["ids"], new, status="korrigiert", w_until=n)
-        if x["via"]:  # Was er hier erzählt hat, ist kein Geheimnis mehr
-            c.executemany("UPDATE knowledge SET via = ? WHERE id = ? AND owner = ? AND kind != 'eigen'", [(x["via"], i, who) for i in x["again"]])
+        for i, ids in x["again"] if x["via"] else []:  # Was er hier erzählt hat, ist kein Geheimnis mehr, solange die Nachricht da ist
+            if c.execute("SELECT 1 FROM knowledge WHERE id = ? AND owner = ? AND kind != 'eigen'", (i, who)).fetchone():
+                db.replace(c, "knowledge", i, ids, via=x["via"])
         for e in d["erledigt"]:
             if e["nummer"] in open_ids and (m := _proof(e["zitat"], x["new"], None)):
                 db.replace(c, "knowledge", e["nummer"], m["ids"], status="erledigt", w_until=n)

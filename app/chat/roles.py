@@ -86,22 +86,22 @@ def start(figures: list, text: str = "", length: str = "mittel", role: str = "",
         raise ValueError(f"Wähle eine bis {MOST} Figuren aus.")
     if length not in LENGTHS:
         raise ValueError("Unbekannte Länge")
-    w, text = _world(), _free_text(text, MAX_SCENE, "Die Szene")
+    w, text = _world(), chats._clean(str(text or ""))
     role, title = _free_text(role, MAX_ROLE, "Deine Rolle"), _free_text(title, 60, "Der Titel")
     with w.write() as c:
         me, now, ids = people.me(c), clock.real(), [_person(c, f) for f in figures]
         figs = [people.figure(c, i) for i in ids]
         if me["name"].lower() in {n.lower() for f in figs for n in (f["name"], *f["name"].split())}:
             raise ValueError(f"Eine der Figuren heißt auch {me['name']}. Das bringt das Modell durcheinander.")
-        own = people.fill(figs[0]["card"].get("szene", ""), me["tok"])
-        if not text and len(figs) == 1:
-            text = own
+        own = people.fill(figs[0]["card"].get("szene", ""), me["tok"]) if len(figs) == 1 else ""
+        # Ihre eigene Szene hat der Prüfer gelesen, bevor sie gespeichert wurde. Alles andere fragt hier niemand mehr nach
+        text = own if text in ("", chats._clean(own)) else _free_text(text, MAX_SCENE, "Die Szene")
         if not text:
             raise ValueError("Beschreibe kurz, wo die Szene spielt und was gerade los ist.")
         chat = db.insert(c, "chat", kind="einzel" if len(ids) == 1 else "gruppe", title=title, settings={"szene": text, "länge": length, "rolle": role}, created=int(now))
         for i, p in enumerate([me["id"], *ids]):
             db.insert(c, "chat_member", chat=chat, person=p, joined=i)
-        begin = figs[0]["card"].get("anfang") if len(figs) == 1 and text == own else None
+        begin = figs[0]["card"].get("anfang") if text == own else None
         if begin:
             db.insert(c, "message", chat=chat, sender=ids[0], text=people.fill(begin, me["tok"]), w_at=clock.now(c), at=now, visible=now, pushed=1)
         else:
@@ -114,7 +114,9 @@ def story(k: str, text=None, length=None, role=None, title=None):
     """Szene, Länge der Antworten, eigene Rolle und Titel nachträglich ändern."""
     w, chat = _find(k)
     new = {}
-    if text is not None:
+    with w.read() as c:
+        old = json.loads(c.execute("SELECT settings FROM chat WHERE id = ?", (chat,)).fetchone()[0]).get("szene", "")
+    if text is not None and chats._clean(str(text or "")) != chats._clean(old):  # die Seite schickt sie immer mit, auch unverändert
         new["szene"] = _free_text(text, MAX_SCENE, "Die Szene")
         if not new["szene"]:
             raise ValueError("Die Szene darf nicht leer sein.")
@@ -139,11 +141,14 @@ def drop(k: str) -> bool:
     with w.write() as c:
         if w.kind != "rollenspiel" and (not group.is_group(c, chat) or scene.is_tale(w, c, chat)):
             raise ValueError("Das geht nur bei Geschichten und Gruppen.")
-        t = chats._turn(c, chat)
-        c.execute("UPDATE chat SET turn = NULL, rev = rev + 1, archived = 1 WHERE id = ?", (chat,))
-    chats._stop_job(t)
+        met = [r[0] for r in c.execute("SELECT id FROM chat WHERE archived = 2 AND json_extract(settings, '$.treffen.chat') = ?", (chat,))]  # gespielte Treffen gehen mit
+        ts = [chats._turn(c, i) for i in (chat, *met)]
+        c.executemany("UPDATE chat SET turn = NULL, rev = rev + 1 WHERE id = ?", [(i,) for i in (chat, *met)])
+        c.execute("UPDATE chat SET archived = 1 WHERE id = ?", (chat,))
+    for t in ts:
+        chats._stop_job(t)
     try:
-        w.drop_chat(chat)
+        w.drop_chat(chat, *met)
         return True
     except RuntimeError as e:  # steht in der Welt vermerkt, der Taktgeber macht weiter
         print("[Chat] Geschichte löschen:", e)
@@ -188,7 +193,7 @@ def version(k: str, mid: int, n: int):
         if m is None or m["id"] != mid or v is None:
             raise ValueError("Blättern geht nur beim letzten Beitrag.")
         scene.show(c, m, n, v["text"])
-        _touched(c, chat, mid)
+        _touched(w, c, chat, mid)
     chats.changed(w.id, chat)
 
 
@@ -213,17 +218,18 @@ def edit(k: str, mid: int, text: str):
         c.execute("UPDATE variant SET text = ? WHERE message = ? AND n = ?", (text, mid, extra.get("fassung", 1)))
         if v.level == "prüfen":
             extra["schutz"] = "prüfen"
-        _touched(c, chat, mid, extra)
+        _touched(w, c, chat, mid, extra)
     chats.changed(w.id, chat)
 
 
-def _touched(c, chat: int, mid: int, extra: dict | None = None):
-    """Dieser Text kam nicht (mehr) direkt aus einem geprüften Entwurf: vor dem nächsten Beitrag prüfen, Zusammenfassungen darüber neu schreiben."""
+def _touched(w: db.World, c, chat: int, mid: int, extra: dict | None = None):
+    """Dieser Text kam nicht (mehr) direkt aus einem geprüften Entwurf: vor dem nächsten Beitrag prüfen, Zusammenfassungen darüber neu schreiben, Gemerktes vergessen."""
     if extra is None:
         extra = json.loads(c.execute("SELECT extra FROM message WHERE id = ?", (mid,)).fetchone()[0])
     c.execute("UPDATE message SET extra = ? WHERE id = ?", (json.dumps(extra | {"geändert": True}, ensure_ascii=False), mid))
     c.execute("UPDATE summary SET stale = 1, text = '' WHERE chat = ? AND ? BETWEEN first AND last", (chat, mid))
-    c.execute("UPDATE chat SET rev = rev + 1, digested = MIN(digested, ?) WHERE id = ?", (mid - 1, chat))
+    scene.relearn(w, c, chat, mid)
+    c.execute("UPDATE chat SET rev = rev + 1 WHERE id = ?", (chat,))
 
 
 def rewind(k: str, mid: int) -> int:
@@ -234,7 +240,8 @@ def rewind(k: str, mid: int) -> int:
         if m is None:
             raise ValueError("Diesen Beitrag gibt es nicht mehr.")
         before = chats._turn(c, chat)
-        n = c.execute("UPDATE message SET deleted = ? WHERE chat = ? AND id > ? AND deleted IS NULL", (clock.real(), chat, mid)).rowcount
+        n = chats.cut(c, chat, mid)
+        db.settle(c)
         c.execute("UPDATE chat SET rev = rev + 1 WHERE id = ?", (chat,))
         if m["sender"] == people.me(c)["id"]:
             chats._plan(c, chat, clock.real(), rest=rounds(c, chat))

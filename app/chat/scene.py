@@ -264,7 +264,7 @@ def commit(w: db.World, x: dict, text: str | None, t: dict, job: dict) -> bool:
                 db.insert(c, "message", chat=x["chat"], kind="hinweis", text=FADE, turn=job["id"], w_at=n, at=now, visible=now, pushed=1)
             rest = 0
         elif old is not None:
-            version(c, old, text)
+            version(w, c, old, text)
         else:
             db.insert(c, "message", chat=x["chat"], sender=x["who"], text=text, turn=job["id"], w_at=n, at=now, visible=now)
         if text:
@@ -276,13 +276,21 @@ def commit(w: db.World, x: dict, text: str | None, t: dict, job: dict) -> bool:
     return True
 
 
-def version(c, m, text: str):
-    """Neue Fassung eines Beitrags. Die bisherigen bleiben zum Zurückblättern."""
+def version(w: db.World, c, m, text: str):
+    """Neue Fassung eines Beitrags. Die bisherigen bleiben zum Zurückblättern, aber was aus ihnen gemerkt wurde, gilt nicht mehr."""
     if not c.execute("SELECT 1 FROM variant WHERE message = ?", (m["id"],)).fetchone():
         c.execute("INSERT INTO variant VALUES (?, 1, ?)", (m["id"], m["text"]))
     n = c.execute("SELECT MAX(n) FROM variant WHERE message = ?", (m["id"],)).fetchone()[0] + 1
     c.execute("INSERT INTO variant VALUES (?, ?, ?)", (m["id"], n, text))
     show(c, m, n, text)
+    relearn(w, c, m["chat"], m["id"])
+
+
+def relearn(w: db.World, c, chat: int, mid: int):
+    """Dieser Beitrag lautet jetzt anders. Nach ein paar ruhigen Minuten wird er neu ausgewertet, auch wenn danach nichts Neues mehr kommt."""
+    from . import chats
+    db.forget(c, chat, mid)
+    chats._digests[(w.id, chat)] = {"upto": c.execute("SELECT MAX(id) FROM message WHERE chat = ?", (chat,)).fetchone()[0], "at": clock.real() - 900 + chats.QUIET, "tries": 0, "done": False}  # 900: _start_digest
 
 
 def show(c, m, n: int, text: str):

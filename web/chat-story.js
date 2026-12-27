@@ -90,7 +90,7 @@ const STORY = {
   },
   async rewind(m) {
     const n = CHAT.msgs.filter(x => x.id > m.id).length;
-    if (await ask(`${n === 1 ? 'Den Beitrag' : `Die ${n} Beiträge`} danach verwerfen${m.me ? ' und neu antworten lassen' : ''}? Zehn Minuten lang geht noch „Rückgängig“.`, { ok: 'Ab hier neu' })) CHAT.act('rewind', { id: m.id });
+    if (await ask(`${n === 1 ? 'Den Beitrag' : `Die ${n} Beiträge`} danach verwerfen${m.me ? ' und neu antworten lassen' : ''}? Zehn Minuten lang geht noch „Rückgängig“. Was bis dahin neu dazukam, verschwindet dann wieder.`, { ok: 'Ab hier neu' })) CHAT.act('rewind', { id: m.id });
   },
   change(m) {
     const el = modal(`<h2>Beitrag ändern</h2><textarea id="st-edit" rows="12" maxlength="4000" data-guard data-noac spellcheck="true" lang="de">${esc(m.text)}</textarea>

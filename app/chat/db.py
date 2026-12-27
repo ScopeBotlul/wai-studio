@@ -66,7 +66,7 @@ CREATE TABLE perception (
   source TEXT NOT NULL CHECK (source IN ('selbst', 'gelesen', 'erzählt', 'foto')), via INTEGER REFERENCES person ON DELETE SET NULL,
   text TEXT NOT NULL, told INTEGER NOT NULL DEFAULT 0, tell INTEGER NOT NULL DEFAULT 0, w_at INTEGER NOT NULL, PRIMARY KEY (event, person)) WITHOUT ROWID;
 CREATE TABLE chat (
-  id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('einzel', 'gruppe')), title TEXT NOT NULL DEFAULT '', rev INTEGER NOT NULL DEFAULT 0,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL CHECK (kind IN ('einzel', 'gruppe')), title TEXT NOT NULL DEFAULT '', rev INTEGER NOT NULL DEFAULT 0,
   settings TEXT NOT NULL DEFAULT '{}', contact TEXT NOT NULL DEFAULT 'offen' CHECK (contact IN ('offen', 'pause')), pc_only INTEGER NOT NULL DEFAULT 0,
   muted INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, digested INTEGER NOT NULL DEFAULT 0, turn TEXT, created INTEGER NOT NULL);
 CREATE TABLE chat_member (
@@ -363,37 +363,27 @@ class World:
         """Ausgeblendete Nachrichten endgültig entfernen, samt allem, was nur aus ihnen entstanden ist. Danach steht ihr
         Text auch nicht mehr in freien Seiten, im Suchindex, im Journal oder in älteren Sicherungen."""
         with self.write() as c:
-            ids = [r[0] for r in c.execute("SELECT id FROM message WHERE deleted IS NOT NULL AND deleted <= ?", (before or time.time(),))]
+            ids = [r[0] for r in c.execute("SELECT id FROM message WHERE deleted IS NOT NULL AND deleted <= ?", (time.time() if before is None else before,))]
             if ids:
                 self._remove(c, ids)
         self._finish_purge()  # auch ohne Neues: Vielleicht blieb beim letzten Mal etwas liegen
         return len(ids)
 
-    def drop_chat(self, chat: int):
-        """Einen ganzen Chat endgültig löschen, auch aus den Sicherungen."""
+    def drop_chat(self, *chats: int):
+        """Ganze Chats endgültig löschen, auch aus den Sicherungen."""
         with self.write() as c:
-            self._remove(c, [r[0] for r in c.execute("SELECT id FROM message WHERE chat = ?", (chat,))])
-            c.execute("DELETE FROM chat WHERE id = ?", (chat,))
+            for chat in chats:
+                c.execute("UPDATE message SET deleted = ? WHERE chat = ? AND deleted IS NULL", (time.time(), chat))
+            settle(c)  # Was dort Älteres abgelöst hat, geht mit, also gilt das Ältere wieder
+            self._remove(c, [r[0] for chat in chats for r in c.execute("SELECT id FROM message WHERE chat = ?", (chat,))])
+            c.executemany("DELETE FROM chat WHERE id = ?", [(chat,) for chat in chats])
         self._finish_purge()
 
     def _remove(self, c, ids: list[int]):
-        c.execute("CREATE TEMP TABLE weg (id INTEGER PRIMARY KEY)")
-        c.executemany("INSERT INTO weg VALUES (?)", [(i,) for i in ids])
-        # Bonn → Köln → Berlin: Geht „Köln“, hängt Bonn ab jetzt an „Berlin“, sonst käme es nie zurück
-        while moved := c.execute("SELECT r.id, y.message, y.by FROM replaced r JOIN replaced y ON y.tbl = r.tbl AND y.row = r.by AND y.undone = 0 AND y.message NOT IN (SELECT id FROM weg) "
-                                 "WHERE r.undone = 0 AND r.message IN (SELECT id FROM weg) GROUP BY r.id").fetchall():
-            c.executemany("UPDATE replaced SET message = ?, by = ? WHERE id = ?", [(m["message"], m["by"], m["id"]) for m in moved])
-        # Eine Zusammenfassung wird unten neu geschrieben, alles andere geht, sobald eine seiner Nachrichten fehlt
-        rows = c.execute("SELECT tbl, row FROM source GROUP BY tbl, row HAVING CASE tbl WHEN 'summary' THEN SUM(message NOT IN (SELECT id FROM weg)) = 0 ELSE SUM(message IN (SELECT id FROM weg)) > 0 END").fetchall()
-        for tbl, row in rows:
-            if tbl == "relation_log":  # Was sie nicht mehr weiß, kostet auch kein Vertrauen mehr (und bringt keins)
-                r = c.execute("SELECT a, b, what FROM relation_log WHERE id = ?", (row,)).fetchone()
-                if r and (back := {"Vertrauen gesunken": 6, "Vertrauen gestiegen": -3}.get(r["what"])):
-                    c.execute("UPDATE relation SET trust = MAX(0, MIN(100, trust + ?)) WHERE a = ? AND b = ?", (back, r["a"], r["b"]))
-            if tbl in DERIVED:
-                c.execute(f"DELETE FROM {tbl} WHERE id = ?", (row,))
-        # Zusammenfassungen über gelöschte Stellen neu schreiben lassen
-        c.execute("UPDATE summary SET stale = 1, text = '' WHERE EXISTS (SELECT 1 FROM weg WHERE weg.id BETWEEN first AND last)")
+        _unlearn(c, ids)
+        # Eine Zusammenfassung ganz ohne Nachrichten geht mit, die anderen über gelöschte Stellen werden neu geschrieben
+        c.execute("DELETE FROM summary WHERE id IN (SELECT row FROM source WHERE tbl = 'summary' GROUP BY row HAVING SUM(message NOT IN (SELECT id FROM weg)) = 0)")
+        c.execute("UPDATE summary SET stale = 1, text = '' WHERE EXISTS (SELECT 1 FROM weg JOIN message m ON m.id = weg.id WHERE m.chat = summary.chat AND m.id BETWEEN first AND last)")
         gone = [r[0] for r in c.execute("SELECT file FROM media WHERE id IN (SELECT media FROM message WHERE id IN (SELECT id FROM weg)) "
                                         "AND id NOT IN (SELECT media FROM message WHERE media IS NOT NULL AND id NOT IN (SELECT id FROM weg))")]
         c.execute("DELETE FROM media WHERE id IN (SELECT media FROM message WHERE id IN (SELECT id FROM weg)) "
@@ -404,8 +394,6 @@ class World:
         c.execute("UPDATE impulse SET reason = json_remove(reason, '$.text') WHERE CASE WHEN json_valid(reason) THEN json_type(reason, '$.text') IS NOT NULL ELSE 0 END")
         c.execute("UPDATE message SET extra = json_remove(extra, '$.gedanke') WHERE json_type(extra, '$.gedanke') IS NOT NULL")
         c.execute("DROP TABLE weg")
-        for r in c.execute("SELECT a, b FROM relation WHERE conflict IS NOT NULL").fetchall():
-            c.execute("UPDATE relation SET conflict = ? WHERE a = ? AND b = ?", (open_conflict(c, r["a"], r["b"]), r["a"], r["b"]))
         # nach einem Absturz geht es hier weiter
         set_meta(c, "purge", {"files": sorted({*gone, *(meta(c, "purge") or {"files": []})["files"]})})
 
@@ -536,6 +524,39 @@ def settle(c):
             continue  # Das Neue stammt aus mehreren Nachrichten, und eine davon fehlt noch
         _put(c, r["tbl"], r["row"], json.loads(r["new"]))
         c.execute("UPDATE replaced SET undone = 0 WHERE id = ?", (r["id"],))
+
+
+def _unlearn(c, ids: list[int]):
+    """Alles entfernen, was aus diesen Nachrichten entstanden ist, außer Zusammenfassungen. Ihre Nummern stehen danach in der Tabelle „weg“."""
+    c.execute("CREATE TEMP TABLE weg (id INTEGER PRIMARY KEY)")
+    c.executemany("INSERT INTO weg VALUES (?)", [(i,) for i in ids])
+    # Bonn → Köln → Berlin: Geht „Köln“, hängt Bonn ab jetzt an „Berlin“, sonst käme es nie zurück
+    while moved := c.execute("SELECT r.id, y.message, y.by FROM replaced r JOIN replaced y ON y.tbl = r.tbl AND y.row = r.by AND y.undone = 0 AND y.message NOT IN (SELECT id FROM weg) "
+                             "WHERE r.undone = 0 AND r.message IN (SELECT id FROM weg) GROUP BY r.id").fetchall():
+        c.executemany("UPDATE replaced SET message = ?, by = ? WHERE id = ?", [(m["message"], m["by"], m["id"]) for m in moved])
+    for tbl, row in c.execute("SELECT DISTINCT tbl, row FROM source WHERE tbl != 'summary' AND message IN (SELECT id FROM weg)").fetchall():
+        if tbl == "relation_log":  # Was sie nicht mehr weiß, kostet auch kein Vertrauen mehr (und bringt keins)
+            r = c.execute("SELECT a, b, what FROM relation_log WHERE id = ?", (row,)).fetchone()
+            if r and (back := {"Vertrauen gesunken": 6, "Vertrauen gestiegen": -3}.get(r["what"])):
+                c.execute("UPDATE relation SET trust = MAX(0, MIN(100, trust + ?)) WHERE a = ? AND b = ?", (back, r["a"], r["b"]))
+        if tbl in DERIVED:
+            c.execute(f"DELETE FROM {tbl} WHERE id = ?", (row,))
+    for r in c.execute("SELECT a, b FROM relation WHERE conflict IS NOT NULL").fetchall():
+        c.execute("UPDATE relation SET conflict = ? WHERE a = ? AND b = ?", (open_conflict(c, r["a"], r["b"]), r["a"], r["b"]))
+
+
+def forget(c, chat: int, mid: int):
+    """Diese Nachricht lautet jetzt anders: Was aus dem alten Text gemerkt wurde, gilt nicht mehr, und was es abgelöst hat, gilt wieder.
+    Neu ausgewertet wird ab der eigenen Nachricht davor, mit einer Antwort allein fängt digest.work nichts an. Also gilt auch deren Auswertung nicht mehr, sonst zählte sie doppelt."""
+    first = c.execute("SELECT COALESCE(MAX(id), ?) FROM message WHERE chat = ? AND id <= ? AND kind = 'text' AND deleted IS NULL AND sender = (SELECT id FROM person WHERE kind = 'ich')", (mid, chat, mid)).fetchone()[0]
+    ids = [r[0] for r in c.execute("SELECT id FROM message WHERE chat = ? AND id BETWEEN ? AND ? AND kind != 'hinweis' AND deleted IS NULL", (chat, first, mid))]
+    c.executemany("UPDATE message SET deleted = ? WHERE id = ?", [(time.time(), i) for i in ids])
+    settle(c)
+    _unlearn(c, ids)
+    c.execute("DELETE FROM replaced WHERE message IN (SELECT id FROM weg)")  # sonst gälte gleich wieder das Neue
+    c.execute("UPDATE message SET deleted = NULL WHERE id IN (SELECT id FROM weg)")
+    c.execute("DROP TABLE weg")
+    c.execute("UPDATE chat SET digested = MIN(digested, ?) WHERE id = ?", (first - 1, chat))
 
 
 # ------------------------------------------------------------------ Welten
