@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException
 
-from . import chats, packages, people, roles
+from . import chats, group, packages, people, roles
 
 shared = APIRouter(prefix="/api/chat")
 pc = APIRouter(prefix="/api/chat")
@@ -127,6 +127,42 @@ def role_on(k: str, body: dict = Body(...)):
     """Weiterschreiben lassen: who (diese Figur) und n (so viele Beiträge)."""
     who, n = body.get("who"), body.get("n", 1)
     _call(roles.go_on, k, who if isinstance(who, int) else None, n if isinstance(n, int) else 1)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Gruppen und neue Bekannte im Alltag
+@shared.get("/people")
+def group_choice():
+    return _call(group.choice)
+
+
+@shared.post("/people/{pid}")
+def group_join(pid: int):
+    """Jemand aus dem Umfeld schreibt ab jetzt selbst mit."""
+    return {"key": _call(group.join, pid)}
+
+
+@shared.post("/groups")
+def group_create(body: dict = Body(...)):
+    ids = body.get("people")
+    if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
+        raise HTTPException(400, "Figuren fehlen")
+    return {"key": _call(group.create, ids, body.get("title", ""))}
+
+
+@shared.post("/c/{k}/group")
+def group_change(k: str, body: dict = Body(...)):
+    """Umbenennen (title), jemanden dazuholen (add) oder herausnehmen (remove)."""
+    title, add, remove = body.get("title"), body.get("add"), body.get("remove")
+    _call(group.change, k, title if isinstance(title, str) else None, add if isinstance(add, int) else None, remove if isinstance(remove, int) else None)
+    return {"ok": True}
+
+
+@shared.post("/c/{k}/watch")
+def group_watch(k: str, body: dict = Body(...)):
+    """Zusehen: who (diese Figur), n (so viele Nachrichten), topic (worum es gehen soll)."""
+    who, n = body.get("who"), body.get("n", 1)
+    _call(group.go_on, k, who if isinstance(who, int) else None, n if isinstance(n, int) else 1, str(body.get("topic") or ""))
     return {"ok": True}
 
 

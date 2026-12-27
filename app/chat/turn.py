@@ -7,7 +7,7 @@ import json
 import random
 import re
 
-from . import check, clock, db, guard, jobs, mind, people, world
+from . import check, clock, db, group, guard, jobs, mind, people, world
 
 MODEL = "gemma26"
 DRAFTS, TEMP = 5, 0.7
@@ -25,25 +25,31 @@ def shape(rng: random.Random) -> tuple[int, int]:
     return 1 if r < 0.55 else 2 if r < 0.92 else 3, 12 if r < 0.35 else 18 if r < 0.8 else 28
 
 
+def _log(x: dict, turns: list, empty: str = "") -> str:
+    """Verlauf für die Prüfer. In Gruppen steht vor fremden Nachrichten schon der Name."""
+    me, name = x["me"]["name"], x["fig"]["name"]
+    return "\n".join((t if x["group"] else f"{me}: {t}") if w == "ich" else f"{name}: " + (" / ".join(t) or empty) if w == "sie" else t for w, t in turns)
+
+
 def _judge(srv, x: dict, drafts: list[list[str]], rng: random.Random) -> list[float]:
     """Note je Entwurf (klein ist gut). Die Reihenfolge ist gemischt, damit keine Stelle bevorzugt wird."""
     me, name, card = x["me"]["name"], x["fig"]["name"], x["fig"]["card"]
     tok = x["me"]["tok"] | x["fig"]["tok"]
     order = list(range(len(drafts)))
     rng.shuffle(order)
-    hist = "\n".join(f"{me}: {t}" if w == "ich" else f"{name}: " + (" / ".join(t) or "(gelesen, keine Antwort)") if w == "sie" else t for w, t in x["turns"][-10:]) or "(noch nichts)"
+    hist, g = _log(x, x["turns"][-(14 if x["group"] else 10):], "(gelesen, keine Antwort)") or "(noch nichts)", x["group"]
     lst = "\n".join(f"{n + 1}) " + (" / ".join(drafts[i]) or "(liest und schweigt)") for n, i in enumerate(order))
     stage = people.fill((card.get("stufen") or people.asset("alltag")["stufen"])[x["stage"]], tok)
     hers, his = people.genitive(name), people.genitive(me)
-    q = (f"Messenger-Chat zwischen {me} und {name}. {people.fill(card.get('prüfer') or card['kurz'], tok)}\n"
-         f"Beziehung: {stage}\nLage („du“ ist {name}): {x['state']}{''.join(' ' + e for e in x['extra'])}\n\n{hist}\n\n"
-         + (f"{name} schreibt jetzt von sich aus, ohne dass {me} etwas gefragt hat. Anlass: {x['own']}\n\n" if x["own"] else "") + f"Entwürfe für {hers} nächste Antwort (/ trennt Nachrichten):\n{lst}\n\n"
+    q = (f"{'Messenger-Gruppe mit ' + g['all'] if g else f'Messenger-Chat zwischen {me} und {name}'}. {people.fill(card.get('prüfer') or card['kurz'], tok)}\n"
+         f"Beziehung{f' zu {me}' if g else ''}: {stage}\nLage („du“ ist {name}): {x['state']}{''.join(' ' + e for e in x['extra'])}\n\n{hist}\n\n"
+         + (f"{name} schreibt jetzt von sich aus, ohne dass jemand etwas gefragt hat. Anlass: {x['own']}\n\n" if x["own"] else "") + f"Entwürfe für {hers} nächste Antwort (/ trennt Nachrichten):\n{lst}\n\n"
          "Prüfe jeden Entwurf streng wie ein deutscher Muttersprachler. Kleinschreibung und fehlende Punkte sind in Ordnung.\n"
          "mangel: das Schwächste an diesem Entwurf in höchstens 8 Wörtern, mit dem störenden Wort; nur wenn wirklich nichts stört: keiner.\n"
-         f"fehler: falsches Deutsch (falscher Artikel, falsche Form, so sagt das niemand); kein Zusammenhang (geht nicht auf {his} letzte Nachricht ein, tut so, als wäre etwas "
+         f"fehler: falsches Deutsch (falscher Artikel, falsche Form, so sagt das niemand); kein Zusammenhang (geht nicht auf {'die letzten Nachrichten' if g else his + ' letzte Nachricht'} ein, {'sagt noch einmal, was schon jemand gesagt hat, ' if g else ''}tut so, als wäre etwas "
          "Ungesagtes gesagt worden); Personen verwechselt; widerspricht Lage oder Verlauf (ein absichtlicher Bluff oder eine offensichtliche Übertreibung zählt nicht); "
          "Pointe ergibt keinen Sinn; Ton passt nicht zur Lage (Witz bei echtem Kummer, zu schnell versöhnt, Drama im Alltag); "
-         f"dieselbe Masche (derselbe Witz, dasselbe Thema oder wieder so ein Spruch auf {his} Kosten wie in {hers} letzten Antworten); zu brav (nett und austauschbar, obwohl die Lage "
+         f"dieselbe Masche (derselbe Witz, dasselbe Thema oder wieder so ein Spruch auf {'andere' if g else his} Kosten wie in {hers} letzten Antworten); zu brav (nett und austauschbar, obwohl die Lage "
          "Handeln, Spott, Wut, Eifersucht, Freude oder Nähe verlangt); sonst keiner.\n"
          f"note: 1 = genau so würde {name} schreiben, man will sofort antworten; 6 = unbrauchbar. In ganz normalen Alltagsmomenten ist schlicht und klar eine 1. "
          "Unterscheide: Nur der beste Entwurf bekommt die beste Note, zwei gleiche Noten nur bei wirklich gleicher Güte.")
@@ -61,8 +67,8 @@ def _fits(srv, x: dict, msgs: list[str], chat: str) -> bool:
     """Zweiter Blick mit fremden Augen. Er ist zu streng, um allein zu entscheiden (die Hälfte der guten Antworten fällt durch),
     aber was er durchlässt, passt fast immer. Darum wählt er nur zwischen mehreren brauchbaren Entwürfen."""
     me, name = x["me"]["name"], x["fig"]["name"]
-    q = (f"Messenger-Chat:\n{chat}\n\nEin Computer hat für {name} diese Antwort geschrieben: „{' | '.join(msgs)}“\n\nDu bist Lektor und suchst Antworten, an denen man den Computer erkennt: Sie reden an "
-         f"{people.genitive(me)} letzter Nachricht vorbei, haben sie falsch verstanden, machen einen Witz, der bei genauem Hinsehen keinen Sinn ergibt, oder benutzen Wörter und Sätze, die im Deutschen niemand so sagt. "
+    q = (f"{'Messenger-Gruppe' if x['group'] else 'Messenger-Chat'}:\n{chat}\n\nEin Computer hat für {name} diese Antwort geschrieben: „{' | '.join(msgs)}“\n\nDu bist Lektor und suchst Antworten, an denen man den Computer erkennt: Sie reden an "
+         f"{'der letzten Nachricht' if x['group'] else people.genitive(me) + ' letzter Nachricht'} vorbei, haben sie falsch verstanden, machen einen Witz, der bei genauem Hinsehen keinen Sinn ergibt, oder benutzen Wörter und Sätze, die im Deutschen niemand so sagt. "
          "Knappe, freche und spöttische Antworten sind in Ordnung.\nauffällig: das Störende in höchstens 12 Wörtern, oder: nichts.\nurteil: gut, wacklig oder schlecht.")
     d = srv.ask_json([{"role": "user", "content": q}], {"type": "object", "properties": {"auffällig": {"type": "string", "maxLength": 110}, "urteil": {"type": "string", "enum": ["gut", "wacklig", "schlecht"]}},
                                                         "required": ["auffällig", "urteil"], "additionalProperties": False}, n=80, temp=0, seed=1)
@@ -74,10 +80,12 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
     from .llm import Interrupted
     a, card, me, name = people.asset("alltag"), x["fig"]["card"], x["me"]["name"], x["fig"]["name"]
     rng = random.Random(seed)
-    last, recent, his = "\n".join(x["new"]), [" ".join(t) for w, t in x["turns"] if w == "sie"], [t for w, t in x["turns"] if w == "ich"]
+    last, recent, his = x["last"], [" ".join(t) for w, t in x["turns"] if w == "sie"], [t for w, t in x["turns"] if w == "ich"]
     context = " ".join([x["state"], *x["extra"], x.get("own") or "", *x["knows"].values()]) + "\n" + "\n".join(t if isinstance(t, str) else " ".join(t) for _, t in x["turns"])
     haggle = bool(check.PRICE.search(context + "\n" + last) or check.COSTS.search(last))  # es geht um Geld: Beträge sind erlaubt
     count, words = shape(rng)
+    if x["group"] and count > 1 and rng.random() < 0.5:  # hier kommen die anderen ja auch noch dran
+        count = 1
     hint = (f" Diesmal {'eine Nachricht' if count == 1 else f'höchstens {count} Nachrichten'}, zusammen höchstens {words} Wörter. "
             "Nur bei Wut, Reue, großer Freude oder Trost darf es mehr sein.")
     prompt = srv.prompt(mind.messages(x["system"], x["turns"], mind.tail(x, hint)))
@@ -92,9 +100,9 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
     everything = (context + " " + last).lower()
 
     def problem(msgs: list[str]) -> str | None:
-        why = check.hard(msgs, last=last, context=context, state=x["calm"], recent=recent, me=me, name=name, knows=x["knows"], said=x["said"],
+        why = check.hard(msgs, last=last, context=context, state=x["calm"], recent=recent, me=None if x["group"] else me, name=name, knows=x["knows"], said=x["said"],
                          job=card.get("berufswort", ""), samples=samples, haggle=haggle, doing=x["doing"])
-        return why or ("Grenze" if guard.scan("\n".join(msgs)).level == "nein" else None)
+        return why or (group.flaw(x, msgs, context) if x["group"] else None) or ("Grenze" if guard.scan("\n".join(msgs)).level == "nein" else None)
     got, scored, n = [], [], 0
     for rnd in range(3):
         if rnd == 2:  # zweimal nichts Brauchbares
@@ -102,7 +110,7 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
                 break
             prompt = srv.prompt(mind.messages(x["system"], x["turns"], mind.tail(x, hint + again)))
         fresh = []
-        for i in range(DRAFTS):
+        for i in range(DRAFTS - bool(x["group"])):
             if cancelled():
                 raise Interrupted
             n += 1
@@ -138,7 +146,7 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
         old = {" ".join(re.findall(r"\w+", r.lower())) for r in recent[-6:]}
         soft = [g for g in soft if " ".join(re.findall(r"\w+", " ".join(g["msgs"]).lower())) not in old]  # wörtlich dasselbe dann doch nicht
         scored = [g | {"note": 5 + (g["why"] in ("Schablone", "wiederholt sich selbst"))} for g in soft]
-    chat = "\n".join(f"{me}: {t}" if w == "ich" else f"{name}: " + " / ".join(t) for w, t in x["turns"][-6:] if w != "zeit")
+    chat = _log(x, [t for t in x["turns"][-(9 if x["group"] else 6):] if t[0] != "zeit"])
     ranked = sorted(scored, key=lambda g: g["note"])
     if x["new"] and len(ranked) > 1 and ranked[0]["msgs"]:
         for g in [g for g in ranked[:4] if g["msgs"] and g["note"] <= ranked[0]["note"] + 1.5]:
@@ -165,7 +173,7 @@ def clear_up(srv, w: db.World, x: dict) -> bool:
         ms = mind.rows(c, x["chat"], max(0, min(ask | new) - 12))
 
     def judged(ids: set[int]) -> guard.Verdict:
-        before = "\n".join((x["me"]["name"] if b["sender"] == x["me"]["id"] else x["fig"]["name"]) + ": " + b["text"] for b in ms if b["id"] < min(ids) and mind.usable(b["extra"]))
+        before = "\n".join(x["names"].get(b["sender"], "–") + ": " + b["text"] for b in ms if b["id"] < min(ids) and mind.usable(b["extra"]))
         return guard.judge(srv, "\n".join(m["text"] for m in ms if m["id"] in ids), before, always=True)
 
     def mark(ids: set[int], v: guard.Verdict):
@@ -199,7 +207,11 @@ def run(job: dict, cancelled):
 
     def look():
         with w.read() as c:
-            return mind.look(c, p["chat"], p["person"]) if _still(c, p) else None
+            if not _still(c, p):
+                return None
+            if not group.is_group(c, p["chat"]):
+                return mind.look(c, p["chat"], p["person"])
+            return group.look(c, p["chat"], p["person"], group.begin(c, p["chat"], p["person"], chats._turn(c, p["chat"])))
     x = look()
     if x is None:
         return
@@ -217,6 +229,8 @@ def run(job: dict, cancelled):
         raise Interrupted
     if r["msgs"] is None:
         print("[Chat] Kein brauchbarer Entwurf:", ", ".join(sorted({g["why"] or "Prüfer" for g in r["drafts"]})))
+        if x["group"] and x["group"]["answered"]:  # Es hat schon jemand geantwortet, dann sagt sie eben nichts
+            return commit(w, x, r | {"msgs": [], "haltung": "schlicht", "gedanke": None}, job)
         return chats.turn_failed(w, p["chat"], p["rev"], "Keine passende Antwort gefunden.", mark=p["mark"])
     commit(w, x, r, job)
 
@@ -237,6 +251,10 @@ def commit(w: db.World, x: dict, r: dict, job: dict) -> bool:
         if not _still(c, job["params"]):
             return False
         base = _write(c, x, r["msgs"], mood, job["id"], t)
+        if x["group"]:
+            group.commit(c, x, r["msgs"])
+            chats.changed(w.id, x["chat"])
+            return True
         if not r["msgs"]:
             db.insert(c, "message", chat=x["chat"], sender=x["who"], kind="gelesen", turn=job["id"], extra=mood, w_at=base, at=t, visible=t)
         c.execute("UPDATE chat_member SET seen = ? WHERE chat = ? AND person = ?", (x["last_id"], x["chat"], x["who"]))
@@ -248,6 +266,8 @@ def commit(w: db.World, x: dict, r: dict, job: dict) -> bool:
 
 def _write(c, x: dict, msgs: list[str], mood: dict, turn: str, t: float) -> int:
     base, show = clock.now(c), t
+    if x.get("group"):  # erst, wenn die Nachricht davor zu sehen ist
+        show = max(t, (c.execute("SELECT MAX(visible) FROM message WHERE chat = ? AND visible < ?", (x["chat"], t + 60)).fetchone()[0] or 0) + pause_for(msgs[0] if msgs else ""))
     for i, m in enumerate(msgs):
         if i:
             show += pause_for(m)
@@ -280,7 +300,7 @@ def own(job: dict, cancelled):
             at = i["w_from"] + 60 if early else None
             fig, me = people.figure(c, p["person"]), people.me(c)
             why = _AGAIN if i["reason"] == "nachtrag" else world.reason(c, p["chat"], fig, me, people.relation(c, p["person"], me["id"]), at or clock.now(c), random.Random(rng.random()), i["reason"] == "sprung")
-            return why and (mind.look(c, p["chat"], p["person"], why, at), why)
+            return why and ((group if group.is_group(c, p["chat"]) else mind).look(c, p["chat"], p["person"], why, at), why)
     state = rng.getstate()
     got = look()
     if got is None:
@@ -324,12 +344,16 @@ def deliver(w: db.World, imp: int, ready: dict, state: str) -> bool:
         if rev != ready["rev"] or world.hold(c, i, n) is not None:
             c.execute("UPDATE impulse SET state = 'verfallen' WHERE id = ?", (imp,))
             return False
-        x = {"chat": i["chat"], "who": i["person"], "lived": ready["lived"], "thread": ready["thread"]}
+        crowd = group.is_group(c, i["chat"])
+        x = {"chat": i["chat"], "who": i["person"], "lived": ready["lived"], "thread": ready["thread"], "group": crowd}
         _write(c, x, ready["msgs"], {"haltung": ready["haltung"], "anlass": ready["why"]["key"]}, f"impuls-{imp}", clock.real())
         if ready["why"].get("event"):
             c.execute("UPDATE perception SET told = 1 WHERE event = ? AND person = ?", (ready["why"]["event"], i["person"]))
         c.execute("UPDATE impulse SET state = 'erledigt', w_done = ?, reason = ? WHERE id = ?", (n, json.dumps(ready["why"], ensure_ascii=False), imp))
-        if not i["series"] and i["reason"] != "sprung":
+        if crowd:  # Darauf reagieren die anderen, wenn der PC noch frei ist
+            from . import chats
+            chats._plan(c, i["chat"], clock.real(), rest=random.Random(f"{imp}:wer").choice((1, 2, 2)), leise=1)
+        elif not i["series"] and i["reason"] != "sprung":
             world.after_turn(c, i["chat"], i["person"], random.Random(f"{imp}:nachtrag"), own=True)
     return True
 

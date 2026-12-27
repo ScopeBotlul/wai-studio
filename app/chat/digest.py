@@ -8,11 +8,12 @@ from __future__ import annotations
 import re
 from datetime import date, timedelta
 
-from . import check, clock, db, guard, jobs, mind, people, turn
+from . import check, clock, db, group, guard, jobs, mind, people, turn
 from .turn import MODEL
 
 CHUNK = 30            # so viele Nachrichten auf einmal, sonst übersieht das Modell zu viel
 COMPRESS = 5600       # ab so vielen Tokens Verlauf wird die ältere Hälfte zusammengefasst
+COMPRESS_GROUP = 3000  # … in Gruppen früher: Dort liest jede Figur den Verlauf für sich
 SECTION = 3500        # … aber höchstens so viel auf einmal
 LEAST = 1000          # weniger lohnt keine Zusammenfassung
 MERGE = 900           # ab so vielen Tokens werden Zusammenfassungen zu einer
@@ -95,33 +96,43 @@ def _json(srv, q: str, schema: dict, n: int) -> dict | None:
     return srv.ask_json(ms, schema, n=n, temp=0, seed=1) or srv.ask_json(ms, schema, n=n, temp=0.4, seed=2)
 
 
-def _ask(srv, x: dict) -> dict:
-    """Je Person ein Steckbrief, dann das Verhältnis der beiden. Der Chat steht immer am Anfang, das Modell liest ihn nur einmal."""
-    me, name = x["me"]["name"], x["fig"]["name"]
+def _where(x: dict) -> str:
+    return "einer Messenger-Gruppe mit " + group.listing(list(x["names"].values())) if x["via"] else f"einem Messenger-Chat zwischen {x['me']['name']} und {x['fig']['name']}"
+
+
+def _ask(srv, x: dict, cache: dict) -> dict:
+    """Je Person ein Steckbrief, dann das Verhältnis der beiden. Der Chat steht immer am Anfang, das Modell liest ihn nur einmal.
+    cache: In Gruppen gilt der Steckbrief des Nutzers für alle Figuren."""
+    me, name, crowd = x["me"]["name"], x["fig"]["name"], bool(x["via"])
     lines, last = [], None
     for m in x["ms"]:
         if gap := clock.gap(last, m["w_at"]):
             lines.append(gap)
         last = m["w_at"]
         t = "(liest und antwortet nicht)" if m["kind"] == "gelesen" else (mind.shown(m, me) or "(entfernt)") if m["sender"] == x["me"]["id"] else m["text"]
-        lines.append(f"{'~' if m['id'] <= x['digested'] else m['nr']} {me if m['sender'] == x['me']['id'] else name}: {t}")
+        lines.append(f"{'~' if m['id'] <= x['digested'] else m['nr']} {x['names'].get(m['sender'], '–')}: {t}")
     first = clock.local(last).date()
     days = ", ".join(f"{('heute ' if not i else 'morgen ' if i == 1 else '') + clock.DAYS[(first + timedelta(i)).weekday()]} {first + timedelta(i)}" for i in range(9))
-    head = (f"Messenger-Chat zwischen {me} und {name}. Zeilen mit ~ sind schon ausgewertet und nur für den Zusammenhang da.\n\n" + "\n".join(lines)
+    head = (f"Aus {_where(x)}. Zeilen mit ~ sind schon ausgewertet und nur für den Zusammenhang da.\n\n" + "\n".join(lines)
             + f"\n\nEnde des Chats: {clock.long_label(last)}. Kalender: {days}.\n\n")
-    forms = {}
-    for p, other in ((me, name), (name, me)):
+    forms, every = {}, "die Leute in der Gruppe" if crowd else f"{me} und {name}"
+    for p, other, wrote in ((me, "jemandem aus der Gruppe" if crowd else name, x["wrote"]), (name, "jemandem aus der Gruppe" if crowd else me, x["spoke"])):
+        if not wrote or p in cache:
+            forms[p] = cache.get(p, {})
+            continue
         fields = "\n".join(f"{k}: " + people.fill(v, {"x": p, "y": other}) for k, v in FORM.items())
         q = (f"{head}Fülle einen Steckbrief über {p} aus, nur mit dem, was {p} hier selbst über das eigene Leben schreibt. Die meisten Felder bleiben leer.\n\n{fields}\n\n"
              f"zitat: die entscheidenden Wörter aus einer Nachricht von {p}, genau abgeschrieben.\n"
              f"satz: ein vollständiger deutscher Satz mit dem Namen {p}, der auch in einem Monat noch stimmt und alles Zusammengehörige enthält, zum Beispiel „{people.genitive(p)} Katze heißt Mimi und ist drei.“ "
              "Statt „morgen“ oder „nächste Woche“ steht dort der Tag aus dem Kalender.\n"
-             f"Nicht aufschreiben: was gerade eben ist, Kleinigkeiten des Tages, Witze, Bluffs, Übertreibungen, Vermutungen, Fragen und was {me} und {name} miteinander machen.")
+             f"Nicht aufschreiben: was gerade eben ist, Kleinigkeiten des Tages, Witze, Bluffs, Übertreibungen, Vermutungen, Fragen und was {every} miteinander machen.")
         forms[p] = _json(srv, q, _FORM, 1300) or {}
+        if p == me:
+            cache[p] = forms[p]
     open_ = "\n".join(f"[{f['id']}] {f['text']}" for f in x["open"]) or "(nichts)"
     plans = "\n".join(f"- {p['title']} ({clock.long_label(p['w_start'])}, {'ausgemacht' if p['status'] == 'angenommen' else 'nur vorgeschlagen'})" for p in x["plans"]) or "(keine)"
     row = x["conflict"]
-    q = (f"{head}Notiere, was zwischen {me} und {name} offen ist und wie es steht. Meistens ist alles normal und die Listen sind leer.\n\nBISHER OFFEN\n{open_}\n\nBISHER VERABREDET\n{plans}\n\n"
+    q = (f"{head}Notiere, was zwischen {me} und {name} offen ist und wie es steht.{' Was nur die anderen betrifft, lässt du weg.' if crowd else ''} Meistens ist alles normal und die Listen sind leer.\n\nBISHER OFFEN\n{open_}\n\nBISHER VERABREDET\n{plans}\n\n"
          + (f"OFFENER STREIT VON VORHER\n{row}\n\n" if row else "") +
          "treffen: nur, was in diesem Chat neu verabredet, verschoben oder abgesagt wird. Freut sich nur jemand auf ein Treffen, das schon verabredet ist, bleibt die Liste leer. was: Kaffee, Kino … "
          "tag: Datum JJJJ-MM-TT, wenn es sich ergibt, sonst leer. uhrzeit: HH:MM am 24-Stunden-Tag, sonst leer. Es gilt der letzte Vorschlag. "
@@ -137,7 +148,7 @@ def _ask(srv, x: dict) -> dict:
             f"streit: worum: ein kurzer Satz mit Namen, sonst leer. stand: „offen“ nur, wenn {me} {name} ernsthaft verletzt oder belogen hat und das am Ende nicht geklärt ist, sonst „keiner“. Necken, Handeln, ein schlechter Witz oder eine abgewimmelte Bemerkung ist kein Streit.\n") +
          f"vertrauen: grund: ein kurzer Satz mit Namen, sonst leer. stand: „gestiegen“, wenn {me} {name} etwas Persönliches anvertraut oder geholfen hat; „gesunken“, wenn {me} gelogen oder {name} im Stich gelassen hat; sonst „gleich“.\n"
          "zeile: Nummer der Nachricht, auf die es ankommt.")
-    bond = _json(srv, q, _bond(bool(row)), 900) or {"treffen": [], "versprochen": [], "nachfragen": [], "erledigt": [], "gefühl": {"grund": "", "wie": "nichts Besonderes", "stärke": 1, "zeile": 0},
+    bond = x["spoke"] and x["wrote"] and _json(srv, q, _bond(bool(row)), 900) or {"treffen": [], "versprochen": [], "nachfragen": [], "erledigt": [], "gefühl": {"grund": "", "wie": "nichts Besonderes", "stärke": 1, "zeile": 0},
                                          "streit": {"worum": "", "stand": "kein Thema" if row else "keiner", "zeile": 0}, "vertrauen": {"grund": "", "stand": "gleich", "zeile": 0}}
     d = {"fakten": forms} | bond
     return d | {"neu": _vet(srv, x, _candidates(x, d), d["streit"]["worum"] if d["streit"]["stand"] in ("offen", "weiter offen") else "")}
@@ -148,7 +159,7 @@ def _candidates(x: dict, d: dict) -> list[dict]:
     me, fig, out = x["me"], x["fig"], []
     for person, form in d["fakten"].items():
         about = me["id"] if person == me["name"] else fig["id"]
-        other = re.compile(rf"\b{re.escape(fig['name'] if about == me['id'] else me['name'])}s?\b", re.I)  # „Toms Freundin heißt Mara“: Das Verhältnis der beiden steht woanders
+        other = re.compile(rf"\b(?:{'|'.join(re.escape(n) for n in x['names'].values() if n != person)})s?\b", re.I)  # „Toms Freundin heißt Mara“: Das Verhältnis der beiden steht woanders
         for area, items in form.items():
             if about == fig["id"] and area in (*SINGLE, "beruf"):
                 continue  # ihren Beruf und ihr Alter kennt die Figur aus ihrer Karte
@@ -240,9 +251,9 @@ def _vet(srv, x: dict, cand: list[dict], row: str = "") -> list[dict]:
         for r in x["ms"][max(0, k - 2):k + 2]:
             t = (mind.shown(r, me) if r["sender"] == x["me"]["id"] else r["text"]) if r["kind"] == "text" else ""
             if t and (r["id"] <= m["id"] or r["sender"] == m["sender"]):  # was davor stand und wie es bei derselben Person weitergeht
-                said.append(f"{me if r['sender'] == x['me']['id'] else name}: „{t}“")
+                said.append(f"{x['names'].get(r['sender'], '–')}: „{t}“")
         items.append(f"{i + 1}) {c['text']}\n   Stelle im Chat: {' – '.join(said)}")
-    q = (f"Aus einem Messenger-Chat zwischen {me} und {name} sind neue Notizen entstanden. Prüfe jede einzeln.\n\nALTE NOTIZEN\n" + ("\n".join(f"[{i + 1}] {t}" for i, (_, t) in enumerate(notes)) or "(keine)")
+    q = (f"Aus {_where(x)} sind neue Notizen entstanden. Prüfe jede einzeln.\n\nALTE NOTIZEN\n" + ("\n".join(f"[{i + 1}] {t}" for i, (_, t) in enumerate(notes)) or "(keine)")
          + "\n\nNEUE NOTIZEN\n" + "\n".join(items) + "\n\n"
          + (f"Sicher ist: {row} Was davon gelogen war, steht so nicht da.\n\n" if row else "") +
          "art: „ernst gemeint“ ist der Normalfall, auch bei ungewöhnlichen Namen, Hobbys und Ängsten und bei Dingen, die locker oder lustig erzählt werden. „Witz oder Bluff“ nur, wenn die Aussage selbst offensichtlich nicht wahr sein soll. "
@@ -261,6 +272,7 @@ def _vet(srv, x: dict, cand: list[dict], row: str = "") -> list[dict]:
         mine = [f for f in x["known"] + x["open"] if f["kind"] in {"faden": ("faden",), "eigen": ("eigen",)}.get(c["kind"], ("fakt", "glaube"))]
         old = notes[v["nummer"] - 1] if 0 < v["nummer"] <= len(notes) else None
         if any(_same(c["text"], t) for _, t in notes) or old and v["urteil"] == "steht schon da" and ("¬" in _core(old[1])) == ("¬" in _core(c["text"])):
+            x["again"] += [i for i, t in notes if i and (_same(c["text"], t) or old and i == old[0])]  # In der Gruppe erzählt er, was sie schon wusste
             continue
         swap = old[0] if old and v["urteil"] == "widerspricht" and old[0] in {f["id"] for f in mine} else None
         if swap is None:
@@ -269,25 +281,31 @@ def _vet(srv, x: dict, cand: list[dict], row: str = "") -> list[dict]:
     return out
 
 
-def _load(w: db.World, chat: int) -> dict | None:
+def _load(w: db.World, chat: int) -> list[dict]:
+    """Der nächste Abschnitt, den noch niemand ausgewertet hat, je Figur aus ihrer Sicht (in Gruppen mehrere). Leer: nichts mehr da."""
     with w.read() as c:
         ch, me = c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone(), people.me(c)
-        who = c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ?", (chat, me["id"])).fetchone()[0]
         ms = [m for m in mind.rows(c, chat, ch["digested"]) if m["kind"] in ("text", "gelesen")][:CHUNK]
         if not ms:
-            return None
+            return []
         ctx = [m for m in mind.rows(c, chat, 0, ch["digested"]) if m["kind"] in ("text", "gelesen")][-6:] if ch["digested"] else []
         for i, m in enumerate(ms):
             m["nr"] = i + 1
-        fig = people.figure(c, who)
-        known = mind.facts_about(c, who, me["id"])[-40:] + mind.own_claims(c, who)[-20:]
-        own = [people.fill(fig["card"]["kurz"], fig["tok"])] + [people.fill(r["text"], me["tok"] | fig["tok"]) for r in
-                                                               c.execute("SELECT text FROM knowledge WHERE owner = ? AND about = ? AND kind = 'eigen' AND via = 'vorlage'", (who, who))]
-        return {"conflict": people.relation(c, who, me["id"])["conflict"], "own": own, "chat": chat, "me": me, "fig": fig, "ms": ctx + ms, "new": ms, "digested": ch["digested"], "upto": ms[-1]["id"], "known": known, "open": mind.open_threads(c, who, me["id"]),
-                "plans": mind.plans(c, chat, who, clock.now(c))}
+        wrote, view = {m["sender"] for m in ms if m["kind"] == "text"}, {"names": mind.names(c, chat), "via": f"gruppe:{chat}" if ch["kind"] == "gruppe" else "", "wrote": False}
+        return [_view(c, ch, me, r["person"], ctx, ms) | view | {"wrote": me["id"] in wrote, "spoke": r["person"] in wrote or not view["via"], "again": []}
+                for r in c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ? AND joined < ? ORDER BY joined, person", (chat, me["id"], ms[-1]["id"])).fetchall()]
 
 
-def _store(w: db.World, x: dict, d: dict, allowed: set[str]):
+def _view(c, ch, me: dict, who: int, ctx: list[dict], ms: list[dict]) -> dict:
+    chat, fig = ch["id"], people.figure(c, who)
+    known = mind.facts_about(c, who, me["id"])[-40:] + mind.own_claims(c, who)[-20:]
+    own = [people.fill(fig["card"]["kurz"], fig["tok"])] + [people.fill(r["text"], me["tok"] | fig["tok"]) for r in
+                                                           c.execute("SELECT text FROM knowledge WHERE owner = ? AND about = ? AND kind = 'eigen' AND via = 'vorlage'", (who, who))]
+    return {"conflict": people.relation(c, who, me["id"])["conflict"], "own": own, "chat": chat, "me": me, "fig": fig, "ms": ctx + ms, "new": ms, "digested": ch["digested"], "upto": ms[-1]["id"], "known": known, "open": mind.open_threads(c, who, me["id"]),
+            "plans": mind.plans(c, chat, who, clock.now(c))}
+
+
+def _store(w: db.World, x: dict, d: dict, allowed: set[str], done: bool = True):
     def _clean(*texts: str) -> bool:
         return all(t in allowed for t in texts)
     me, fig, n_new = x["me"], x["fig"], {m["nr"]: m for m in x["new"]}
@@ -302,9 +320,11 @@ def _store(w: db.World, x: dict, d: dict, allowed: set[str]):
                                            (who, f["swap"] or 0, f["about"], f["slot"], f["slot"] in SINGLE))}
             faden = f["kind"] == "faden"
             new = db.derived(c, "knowledge", [f["m"]["id"]], owner=who, about=f["about"], kind=f["kind"], slot=f["slot"], text=f["text"], status="offen" if faden else "bestätigt",
-                       via="selbst" if f["kind"] == "eigen" else "gelesen", quote=f["quote"], w_at=f["m"]["w_at"], w_until=_until(f["text"], n) if faden or f["slot"] == "vorhaben" else None)
+                       via="selbst" if f["kind"] == "eigen" else x["via"] or "gelesen", quote=f["quote"], w_at=f["m"]["w_at"], w_until=_until(f["text"], n) if faden or f["slot"] == "vorhaben" else None)
             for i in old:
                 db.replace(c, "knowledge", i, f["m"]["id"], new, status="korrigiert", w_until=n)
+        if x["via"]:  # Was er hier erzählt hat, ist kein Geheimnis mehr
+            c.executemany("UPDATE knowledge SET via = ? WHERE id = ? AND owner = ? AND kind != 'eigen'", [(x["via"], i, who) for i in x["again"]])
         for e in d["erledigt"]:
             if e["nummer"] in open_ids and (m := _proof(e["zitat"], x["new"], None)):
                 db.replace(c, "knowledge", e["nummer"], m["id"], status="erledigt", w_until=n)
@@ -318,7 +338,8 @@ def _store(w: db.World, x: dict, d: dict, allowed: set[str]):
             db.derived(c, "state", src, person=who, kind="gefühl", text=g["wie"], strength=g["stärke"], cause=g["grund"], w_at=last["w_at"],
                        w_until=last["w_at"] + {1: 3, 2: 12, 3: 36}[g["stärke"]] * 3600)
         _relation(c, x, d, n_new, n, _clean)
-        c.execute("UPDATE chat SET digested = MAX(digested, ?) WHERE id = ?", (x["upto"], x["chat"]))
+        if done:
+            c.execute("UPDATE chat SET digested = MAX(digested, ?) WHERE id = ?", (x["upto"], x["chat"]))
 
 
 def _until(text: str, n: int) -> int:
@@ -427,7 +448,7 @@ def _relation(c, x: dict, d: dict, by_nr: dict, n: int, _clean):
         c.execute("UPDATE relation SET trust = ? WHERE a = ? AND b = ?", (trust, who, uid))
     # Stufe: höchstens eine je Woche und nie im Streit
     i = people.STAGES.index(rel["stage"]) + 1
-    if i >= len(people.STAGES) or rel["conflict"] or n - (rel["w_changed"] or 0) < WEEK and rel["stage"] != "fremd":
+    if x["via"] or i >= len(people.STAGES) or rel["conflict"] or n - (rel["w_changed"] or 0) < WEEK and rel["stage"] != "fremd":
         return
     days, active, count, need = NEXT[people.STAGES[i]]
     met = rel["w_since"] or n
@@ -438,39 +459,44 @@ def _relation(c, x: dict, d: dict, by_nr: dict, n: int, _clean):
 
 
 # ------------------------------------------------------------------ zusammenfassen
-def _write(srv, me: str, name: str, text: str, words: int) -> str:
-    q = (f"Fasse zusammen, was zwischen {me} und {name} passiert ist. Schreib an {name} gerichtet: „du“ ist {name}, {me} heißt {me}. Höchstens {words} Wörter, einfache Sätze in der Vergangenheit, in zeitlicher Reihenfolge. "
-         "Wichtig sind Ereignisse, Abmachungen, was jemand von sich erzählt hat und echter Streit, mit Namen und Zahlen genau wie im Text. Was es nicht gab, erwähnst du nicht. Lass Smalltalk und einzelne Uhrzeiten weg und erfinde nichts.\n\n" + text)
-    for seed in (1, 2, 3):  # ohne Zusammenfassung wäre dieser Teil des Gesprächs für sie verloren
-        t = srv.ask_json([{"role": "user", "content": q}], _obj(zusammenfassung=_str(words * 9)), n=words * 4, temp=0.2 * seed, seed=seed)
+def _short(srv, q: str, text: str, words: int) -> str:
+    for seed in (1, 2, 3):  # ohne Zusammenfassung wäre dieser Teil des Gesprächs verloren
+        t = srv.ask_json([{"role": "user", "content": q + "\n\n" + text}], _obj(zusammenfassung=_str(words * 9)), n=words * 4, temp=0.2 * seed, seed=seed)
         t = re.sub(r"\s+", " ", (t or {}).get("zusammenfassung", "")).strip()
         if len(t) > 20 and (t := guard.clean(srv, t)):
             return t
     return ""
+
+
+def _write(srv, me: str, name: str, text: str, words: int) -> str:
+    q = (f"Fasse zusammen, was zwischen {me} und {name} passiert ist. Schreib an {name} gerichtet: „du“ ist {name}, {me} heißt {me}. Höchstens {words} Wörter, einfache Sätze in der Vergangenheit, in zeitlicher Reihenfolge. "
+         "Wichtig sind Ereignisse, Abmachungen, was jemand von sich erzählt hat und echter Streit, mit Namen und Zahlen genau wie im Text. Was es nicht gab, erwähnst du nicht. Lass Smalltalk und einzelne Uhrzeiten weg und erfinde nichts.")
+    return _short(srv, q, text, words)
 
 
 def _tale(srv, me: str, text: str, words: int) -> str:
     q = (f"Fasse zusammen, was in dieser Geschichte bisher passiert ist. Höchstens {words} Wörter, einfache Sätze in der Vergangenheit, in zeitlicher Reihenfolge, alle mit Namen, auch {me}. Wichtig sind Ereignisse, "
-         "Entscheidungen, Versprechen, Verletzungen, Gegenstände, wer jetzt was weiß und wie die Figuren zueinander stehen. Lass Stimmung und Wortwechsel weg, deute nichts und erfinde nichts.\n\n" + text)
-    for seed in (1, 2, 3):
-        t = srv.ask_json([{"role": "user", "content": q}], _obj(zusammenfassung=_str(words * 9)), n=words * 4, temp=0.2 * seed, seed=seed)
-        t = re.sub(r"\s+", " ", (t or {}).get("zusammenfassung", "")).strip()
-        if len(t) > 20 and (t := guard.clean(srv, t)):
-            return t
-    return ""
+         "Entscheidungen, Versprechen, Verletzungen, Gegenstände, wer jetzt was weiß und wie die Figuren zueinander stehen. Lass Stimmung und Wortwechsel weg, deute nichts und erfinde nichts.")
+    return _short(srv, q, text, words)
+
+
+def _crowd(srv, who: str, text: str, words: int) -> str:
+    q = (f"Fasse zusammen, was in dieser Messenger-Gruppe mit {who} passiert ist. Höchstens {words} Wörter, einfache Sätze in der Vergangenheit, in zeitlicher Reihenfolge, alle mit Namen. Wichtig sind Ereignisse, "
+         "Abmachungen, was jemand von sich erzählt hat, echter Streit und Witze, die immer wiederkamen, mit Namen und Zahlen genau wie im Text. Was es nicht gab, erwähnst du nicht. Lass Smalltalk und einzelne Uhrzeiten weg und erfinde nichts.")
+    return _short(srv, q, text, words)
 
 
 def _teller(c, w: db.World, chat: int) -> tuple:
     """→ (Person, für die zusammengefasst wird, oder None; Funktion Nachrichten → (Text, verwendete Nummern); Funktion zum Schreiben)"""
     me = people.me(c)
     figs = {r[0]: people.figure(c, r[0]) for r in c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ?", (chat, me["id"])).fetchall()}
-    if w.kind == "rollenspiel":  # eine Geschichte, für alle dieselbe
-        names = {i: f["name"] for i, f in figs.items()} | {me["id"]: me["name"]}
+    if w.kind == "rollenspiel" or group.is_group(c, chat):  # eine Geschichte, für alle dieselbe
+        names, tell = mind.names(c, chat), w.kind == "rollenspiel"
 
         def tale(ms):
             keep = [m for m in ms if m["kind"] == "text" and mind.usable(m["extra"])]
             return "\n\n".join(f"{names.get(m['sender'], '–')}: {m['text']}" for m in keep), [m["id"] for m in keep]
-        return None, tale, lambda srv, text, words: _tale(srv, me["name"], text, words)
+        return None, tale, lambda srv, text, words: _tale(srv, me["name"], text, words) if tell else _crowd(srv, group.listing(list(names.values())), text, words)
     fig = next(iter(figs.values()))
 
     def talk(ms):
@@ -503,7 +529,7 @@ def _section(srv, w: db.World, chat: int, stale: dict | None) -> bool:
         else:
             ms = mind.rows(c, chat, cut)
             cost = [mind.tokens(m["text"]) + 12 for m in ms]
-            if sum(cost) < COMPRESS:
+            if sum(cost) < _most(c, w, chat):
                 ms = []
             else:
                 k = 0
@@ -552,24 +578,33 @@ def run(job: dict, cancelled):
         if needs_compress(w, chat):
             _compress(jobs.load(scene.model(), cancelled), w, chat)
         return
-    x = _load(w, chat)
-    if x is None and not needs_compress(w, chat):
+    xs = _load(w, chat)
+    if not xs and not needs_compress(w, chat):
         return
     srv = jobs.load(MODEL, cancelled)
-    while x is not None:
+    while xs:
+        x = xs[0]
         # Was der Schutz noch nicht entschieden hat, zuerst: Es darf sonst in keinen Prompt
         if ids := [m["id"] for m in x["ms"] if m["sender"] == x["me"]["id"] and m["extra"].get("schutz") == "prüfen"]:
             turn.clear_up(srv, w, x | {"check_ids": ids})
-            x = _load(w, chat)
+            xs = _load(w, chat)
             continue
-        if any(m["sender"] == x["me"]["id"] and m["kind"] == "text" for m in x["new"]):
-            d = _ask(srv, x)
-            _store(w, x, d, _allowed(srv, _texts(d)))
-        else:
+        got, cache = [], {}
+        for x in xs:  # erst alle fragen, dann alles speichern: Eine Unterbrechung lässt nichts Halbes zurück
+            if x["wrote"] or x["via"] and x["spoke"]:
+                d = _ask(srv, x, cache)
+                got.append((x, d, _allowed(srv, _texts(d))))
+        for x, d, allowed in got:
+            _store(w, x, d, allowed, x is got[-1][0])
+        if not got:
             with w.write() as c:
-                c.execute("UPDATE chat SET digested = MAX(digested, ?) WHERE id = ?", (x["upto"], chat))
-        x = _load(w, chat)
+                c.execute("UPDATE chat SET digested = MAX(digested, ?) WHERE id = ?", (xs[0]["upto"], chat))
+        xs = _load(w, chat)
     _compress(srv, w, chat)
+
+
+def _most(c, w: db.World, chat: int) -> int:
+    return COMPRESS_GROUP if w.kind == "alltag" and group.is_group(c, chat) else COMPRESS
 
 
 def needs_compress(w: db.World, chat: int) -> bool:
@@ -577,5 +612,5 @@ def needs_compress(w: db.World, chat: int) -> bool:
         if c.execute("SELECT 1 FROM summary WHERE chat = ? AND stale = 1 AND replaced IS NULL", (chat,)).fetchone():
             return True
         cut = c.execute("SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ?", (chat,)).fetchone()[0]
-        return sum(mind.tokens(m["text"]) + 12 for m in mind.rows(c, chat, cut)) >= COMPRESS
+        return sum(mind.tokens(m["text"]) + 12 for m in mind.rows(c, chat, cut)) >= _most(c, w, chat)
 

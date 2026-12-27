@@ -165,7 +165,7 @@ def hard(msgs: list[str], *, last: str, context: str, state: str, recent: list[s
         return "Englisch"
     if re.search(rf"\b{re.escape(name)}\b (?:ist|hat|sitzt|tippt|schaut|lacht|denkt|schreibt)\b", t):
         return "über sich in dritter Person"
-    if re.search(rf"\b{re.escape(me)}\b (?:kommt|ist|hat|bringt|macht|will)\b", t):
+    if me and re.search(rf"\b{re.escape(me)}\b (?:kommt|ist|hat|bringt|macht|will)\b", t):  # In Gruppen (me = None) redet man auch über andere
         return "über den Nutzer in dritter Person"
     for rx, why in ((_PHONE, "erfundene Nummer"), (_LINK, "Link"), (PRICE, "erfundener Preis")):
         for m in rx.finditer(t):

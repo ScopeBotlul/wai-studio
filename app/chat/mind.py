@@ -85,8 +85,14 @@ def rows(c, chat: int, after: int = 0, before: int | None = None) -> list[dict]:
     return [dict(x) | {"extra": json.loads(x["extra"])} for x in r]
 
 
-def to_turns(ms: list[dict], me: dict, fig_id: int, n: float | None = None) -> tuple[list, list[int]]:
-    """Nachrichten → Züge ("ich", Text) | ("sie", [Texte]) | ("zeit", Marke); dazu die Nummern der verwendeten Nachrichten."""
+def names(c, chat: int) -> dict[int, str]:
+    """Alle, die hier schreiben oder einmal geschrieben haben."""
+    return {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM person WHERE id IN (SELECT person FROM chat_member WHERE chat = ?1 UNION SELECT sender FROM message WHERE chat = ?1)", (chat,)).fetchall()}
+
+
+def to_turns(ms: list[dict], me: dict, fig_id: int, n: float | None = None, who: dict[int, str] | None = None) -> tuple[list, list[int]]:
+    """Nachrichten → Züge ("ich", Text) | ("sie", [Texte]) | ("zeit", Marke); dazu die Nummern der verwendeten Nachrichten.
+    who: In Gruppen steht vor allem, was nicht von ihr selbst ist, der Name."""
     out, used, last_t, last_turn = [], [], None, None
     for m in ms:
         if m["kind"] not in ("text", "gelesen"):
@@ -100,8 +106,8 @@ def to_turns(ms: list[dict], me: dict, fig_id: int, n: float | None = None) -> t
             last_turn = None
         last_t = m["w_at"]
         used.append(m["id"])
-        if m["sender"] == me["id"]:
-            out.append(("ich", t))
+        if m["sender"] != fig_id:
+            out.append(("ich", f"{who.get(m['sender'], 'Jemand')}: {t}" if who else t))
             last_turn = None
         elif m["kind"] == "gelesen":
             out.append(("sie", []))
@@ -116,15 +122,15 @@ def to_turns(ms: list[dict], me: dict, fig_id: int, n: float | None = None) -> t
     return out, used
 
 
-def _fit(ms: list[dict]) -> list[dict]:
+def _fit(ms: list[dict], most: int = HISTORY) -> list[dict]:
     """Älteres weglassen, bis es passt. Einmal von vorn durchgezählt: So hängt der Anfang nur an älteren Nachrichten und
     bleibt lange an derselben Stelle (dann passt der Zwischenspeicher des Modells), und das Neueste ist immer dabei."""
     cost = [tokens(m["text"]) + 12 for m in ms]
     start = total = 0
     for i, k in enumerate(cost):
         total += k
-        if total > HISTORY:
-            while start < i and total > 0.6 * HISTORY:
+        if total > most:
+            while start < i and total > 0.6 * most:
                 total -= cost[start]
                 start += 1
     return ms[start:]
@@ -228,14 +234,14 @@ def search_old(c, chat: int, me: dict, fig: dict, query: str, first_id: int, n: 
     hits = c.execute("SELECT m.id, m.sender, m.text, m.extra, m.w_at FROM message_fts JOIN message m ON m.id = message_fts.rowid WHERE message_fts MATCH ? "
                      "AND m.chat = ? AND m.id < ? AND m.deleted IS NULL AND m.kind = 'text' AND COALESCE(json_extract(m.extra, '$.schutz'), 'ok') = 'ok' ORDER BY rank LIMIT ?",
                      (q, chat, first_id, limit)).fetchall()
-    out = []
+    out, who_is = [], names(c, chat)
     for h in hits:
-        who = me["name"] if h["sender"] == me["id"] else "Du"
+        who = "Du" if h["sender"] == fig["id"] else who_is.get(h["sender"], me["name"])
         line = f"{who} {clock.ago(h['w_at'], n)}: „{h['text'][:160]}“"
         nx = c.execute("SELECT sender, text, extra FROM message WHERE chat = ? AND id > ? AND id < ? AND deleted IS NULL AND kind = 'text' AND sender != ? ORDER BY id LIMIT 1",
                        (chat, h["id"], first_id, h["sender"])).fetchone()
         if nx and usable(json.loads(nx["extra"])):
-            line += f" – {'du' if h['sender'] == me['id'] else me['name']}: „{nx['text'][:120]}“"
+            line += f" – {'du' if nx['sender'] == fig['id'] else who_is.get(nx['sender'], me['name'])}: „{nx['text'][:120]}“"
         out.append("Aus älteren Nachrichten, " + line)
     return out
 
@@ -255,10 +261,28 @@ def _situation(c, fig: dict, me: dict, rel: dict, facts: list, new: bool, own: b
     s.append(calm[-1] if own or calm[-1].startswith("Genau jetzt") else people.fill("Nebenbei, und nur wichtig, wenn {me} danach fragt: ", tok) + calm[-1])
     if rel.get("conflict"):
         s.append(f"Zwischen euch ist noch Streit offen: {rel['conflict'].rstrip('.')}.")
-    f = c.execute(f"SELECT text, cause, strength FROM state WHERE person = ? AND kind = 'gefühl' AND w_until > ? AND {db.live('state')} ORDER BY strength DESC, w_at DESC LIMIT 1", (fig["id"], n)).fetchone()
-    if f and f["strength"] >= 2:
+    if f := feeling(c, fig["id"], n):
         s.append(f"Du bist {'sehr ' if f['strength'] == 3 else ''}{f['text']}" + (f": {f['cause'].rstrip('.')}." if f["cause"] else "."))
     return " ".join(s), " ".join(calm), "" if calm[-1].startswith("Genau jetzt") else calm[-1]
+
+
+def feeling(c, who: int, n: float) -> dict | None:
+    """Das stärkste Gefühl, das noch nachwirkt. Kleinigkeiten zählen nicht."""
+    r = c.execute(f"SELECT text, cause, strength FROM state WHERE person = ? AND kind = 'gefühl' AND w_until > ? AND {db.live('state')} ORDER BY strength DESC, w_at DESC LIMIT 1", (who, n)).fetchone()
+    return dict(r) if r and r["strength"] >= 2 else None
+
+
+def from_group(c, who: int, me: dict, after: float, n: float) -> str | None:
+    """Was seit dem letzten Gespräch der beiden in einer gemeinsamen Gruppe los war: die letzten Nachrichten von dort."""
+    r = c.execute("SELECT ch.id, ch.title, MAX(m.w_at) AS last FROM chat ch JOIN chat_member a ON a.chat = ch.id AND a.person = ? JOIN message m ON m.chat = ch.id AND m.kind = 'text' AND m.deleted IS NULL AND m.id > a.joined "
+                  "WHERE ch.kind = 'gruppe' AND ch.archived = 0 GROUP BY ch.id HAVING last > ? ORDER BY last DESC LIMIT 1", (who, max(after, n - 2 * 86400))).fetchone()
+    if r is None:
+        return None
+    who_is = names(c, r["id"])
+    ms = [(m, t) for m in rows(c, r["id"])[-12:] if m["kind"] == "text" and m["w_at"] > after and (t := shown(m, me["name"]) if m["sender"] == me["id"] else m["text"])][-5:]
+    said = " / ".join(f"{'Du' if m['sender'] == who else who_is.get(m['sender'], '')}: „{t[:140]}“" for m, t in ms)
+    where = f"„{r['title']}“" if r["title"] else "mit " + ", ".join(v for i, v in who_is.items() if i not in (who, me["id"]))
+    return f"Zuletzt in der Gruppe {where}, {clock.ago(r['last'], n)}: {said}" if said else None
 
 
 def threads(c, fig: dict, me: dict, query: str, away: float, n: float) -> dict | None:
@@ -273,9 +297,9 @@ _WHEN = re.compile(r"\b(?:treff\w*|sehen|verabred\w*|wann|uhr|montag|dienstag|mi
 
 
 def plans(c, chat: int, who: int, n: float) -> list[dict]:
-    """Verabredungen, die noch vor ihnen liegen."""
-    return [dict(r) for r in c.execute(f"SELECT id, title, status, w_start FROM plan WHERE chat = ? AND person = ? AND kind = 'treffen' AND status IN ('vorgeschlagen', 'angenommen') "
-                                       f"AND w_start > ? AND {db.live('plan')} ORDER BY w_start", (chat, who, n))]
+    """Verabredungen, die noch vor ihnen liegen. In der Gruppe nur die von dort, zu zweit wissen beide auch von denen aus der Gruppe."""
+    return [dict(r) for r in c.execute(f"SELECT id, title, status, w_start FROM plan WHERE person = ? AND (chat = ? OR (SELECT kind FROM chat WHERE id = ?) = 'einzel') AND kind = 'treffen' AND status IN ('vorgeschlagen', 'angenommen') "
+                                       f"AND w_start > ? AND {db.live('plan')} ORDER BY w_start", (who, chat, chat, n))]
 
 
 def meeting(c, chat: int, who: int, query: str, n: float) -> str | None:
@@ -318,6 +342,8 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     extra += life
     if mt := meeting(c, chat, who, about, n):
         extra.append(mt)
+    if g := from_group(c, who, me, ms[-1]["w_at"] if ms else 0, n) if not own else None:
+        extra.append(g)
     if own and own.get("event"):
         lived = [own["event"]]
     if th := None if own else threads(c, fig, me, about, away, n):
@@ -332,12 +358,12 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
             "may_be_silent": bool(own) and own["key"] == "nachtrag" or bool(new) and "?" not in query and len(hers) >= 3 and [] not in hers[-SILENT:],
             "fresh": [m["id"] for m in after if m["kind"] == "text" and "schutz" not in m["extra"]],
             "check_ids": [m["id"] for m in ms if m["sender"] == me["id"] and m["extra"].get("schutz") == "prüfen"],
-            "last_mine": mine[-1]["id"] if mine else 0}
+            "last_mine": mine[-1]["id"] if mine else 0, "last": query, "asks": query, "cue": "", "group": None, "names": {me["id"]: me["name"], who: fig["name"]}}
 
 
 def tail(x: dict, hint: str) -> str:
-    me, query = x["me"], "\n".join(x["new"])
-    t = f"[Jetzt: {clock.label(x['now'])}. Das weißt du, {me['name']} weiß davon nur, was ihr geschrieben habt: {x['state']}"
+    me, query = x["me"], x["asks"]
+    t = f"[Jetzt: {clock.label(x['now'])}. Das weißt du, {'die anderen wissen' if x['group'] else me['name'] + ' weiß'} davon nur, was {'hier steht' if x['group'] else 'ihr geschrieben habt'}: {x['state']}"
     for line in x["extra"]:
         t += " " + line.rstrip() + ("" if line.rstrip()[-1:] in ".!?“" else ".")
     for slot in check.asked(query):
@@ -346,7 +372,9 @@ def tail(x: dict, hint: str) -> str:
         elif slot in check.unknown(query, x["knows"], x["said"]):
             t += " " + people.fill(check.unknown_text(slot), me["tok"])
     if x["own"]:
-        t += f" Du schreibst {me['name']} jetzt von dir aus. Anlass: {x['own']} Fang direkt damit an, ohne Begrüßungsfloskel, und erklär nicht, warum du schreibst."
+        t += f" Du schreibst {'jetzt von dir aus in die Gruppe' if x['group'] else me['name'] + ' jetzt von dir aus'}. Anlass: {x['own']} Fang direkt damit an, ohne Begrüßungsfloskel, und erklär nicht, warum du schreibst."
+    if x["cue"]:
+        t += " " + x["cue"]
     if (w := check.never_told(query, x["told"])):
         t += f" Von „{w}“ hat {me['name']} dir nie etwas erzählt, das kannst du nicht wissen."
     return t + hint + "]"

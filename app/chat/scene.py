@@ -49,13 +49,13 @@ def look(c, chat: int, who: int, until: int | None = None) -> dict:
     cut, old = told(c, chat, until)
     ms = mind._fit([m for m in mind.rows(c, chat, cut, until and until - 1) if m["kind"] in ("text", "hinweis")])
     mine = [m for m in ms if m["sender"] != me["id"]]
-    return {"chat": chat, "who": who, "rev": ch["rev"], "me": me, "fig": figs[who], "figs": figs, "ms": ms, "old": old, "scene": s.get("szene") or figs[who]["card"].get("szene", ""),
+    return {"chat": chat, "who": who, "rev": ch["rev"], "me": me, "fig": figs[who], "figs": figs, "names": {i: f["name"] for i, f in figs.items()} | {me["id"]: me["name"]}, "ms": ms, "old": old, "scene": s.get("szene") or figs[who]["card"].get("szene", ""),
             "length": s.get("länge") if s.get("länge") in ("kurz", "mittel", "lang") else "mittel", "last_id": max((m["id"] for m in ms), default=0),
             "fresh": [m["id"] for m in ms if (m["sender"] == me["id"] or m["extra"].get("geändert")) and m["kind"] == "text" and "schutz" not in m["extra"]],
             "check_ids": [m["id"] for m in ms if m["extra"].get("schutz") == "prüfen"], "last_mine": mine[-1]["id"] if mine else 0}
 
 
-def speaker(c, chat: int, t: dict) -> int:
+def speaker(c, chat: int, t: dict, extra=lambda f: 0) -> int:
     """Wer ist dran? Angeklickt → mit Namen angesprochen → wer gern redet und länger still war. Nie zweimal dieselbe Figur hintereinander."""
     if t.get("wer"):
         return t["wer"]
@@ -68,7 +68,8 @@ def speaker(c, chat: int, t: dict) -> int:
     def score(f: dict) -> float:
         quiet = next((i for i, m in enumerate(ms) if m["sender"] == f["id"]), len(ms) + 1)
         call = last and re.search(rf"\b(?:{'|'.join(re.escape(n) for n in f['name'].split() if len(n) > 2)})\b", last["text"], re.I)
-        return float(f["card"].get("redselig", 0.5)) + 0.06 * quiet - (0.6 if quiet == 1 else 0) + (0 if not call else 2 if last["sender"] == me else 0.9) + rng.random() * 0.35
+        talks = f["card"].get("redselig") or (f["card"].get("gruppe") or {}).get("redet") or 0.5
+        return float(talks) + extra(f) + 0.06 * quiet - (0.6 if quiet == 1 else 0) + (0 if not call else 2 if last["sender"] == me else 0.9) + rng.random() * 0.35
     return max(free, key=score)["id"]
 
 

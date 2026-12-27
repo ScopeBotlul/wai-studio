@@ -80,6 +80,11 @@ def _template(ref: str) -> dict:
     return next(u for u in t["umfeld"] if u["name"] == sub) if sub else t
 
 
+def members(c, chat: int) -> list[int]:
+    """Alle Figuren dieses Chats in der Reihenfolge, in der sie dazukamen."""
+    return [r[0] for r in c.execute("SELECT m.person FROM chat_member m JOIN person p ON p.id = m.person WHERE m.chat = ? AND p.kind != 'ich' ORDER BY m.joined, m.person", (chat,)).fetchall()]
+
+
 def relation(c, a: int, b: int) -> dict:
     r = c.execute("SELECT * FROM relation WHERE a = ? AND b = ?", (a, b)).fetchone()
     if r:  # Der Anlass kann aus einer gerade gelöschten Nachricht stammen

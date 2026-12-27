@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import random
 
-from . import chats, clock, db, guard, people, scene
+from . import chats, clock, db, group, guard, people, scene
 
 MOST = 5          # so viele Figuren höchstens in einer Geschichte
 LENGTHS = ("kurz", "mittel", "lang")
@@ -36,24 +36,7 @@ def _find(k: str) -> tuple[db.World, int]:
     return w, chat
 
 
-def _free_text(text, most: int, what: str) -> str:
-    """Text des Nutzers, der später im Auftrag an das Modell steht. Eindeutiges wird abgelehnt, Mehrdeutiges auch:
-    Hier fragt niemand mehr nach."""
-    t = chats._clean(str(text or ""))
-    if len(t) > most:
-        raise ValueError(f"{what} ist zu lang (höchstens {most} Zeichen).")
-    v = guard.scan(t)
-    if v.level != "ok" and v.kind == "minderjährig":
-        raise ValueError(f"{what}: Alle Figuren sind erwachsen. Bitte ohne Altersangaben unter 18 und ohne Schulkinder beschreiben.")
-    if v.level != "ok":
-        raise ValueError(f"{what}: Sexuelle Inhalte gehen hier nicht. Bitte anders beschreiben.")
-    return t
-
-
-def _quiet(c, chat: int):
-    if t := chats._turn(c, chat):
-        if t["state"] in ("geplant", "läuft"):
-            raise ValueError("Es wird gerade geschrieben. Gleich noch einmal versuchen.")
+_free_text, _quiet = chats.free_text, chats.quiet
 
 
 def _last(c, chat: int):
@@ -146,9 +129,11 @@ def story(k: str, text=None, length=None, role=None, title=None):
 
 
 def drop(k: str) -> bool:
-    """Geschichte endgültig löschen. False: Der Rest (Sicherungen) verschwindet, sobald es geht."""
-    w, chat = _find(k)
+    """Geschichte oder Gruppe endgültig löschen. False: Der Rest (Sicherungen) verschwindet, sobald es geht."""
+    w, chat = chats.find(k)
     with w.write() as c:
+        if w.kind != "rollenspiel" and not group.is_group(c, chat):
+            raise ValueError("Das geht nur bei Geschichten und Gruppen.")
         t = chats._turn(c, chat)
         c.execute("UPDATE chat SET turn = NULL, rev = rev + 1, archived = 1 WHERE id = ?", (chat,))
     chats._stop_job(t)
@@ -168,7 +153,7 @@ def go_on(k: str, who: int | None = None, n: int = 1):
         raise ValueError("Unbekannte Anzahl")
     with w.write() as c:
         _quiet(c, chat)
-        if who is not None and who not in chats._members(c, chat):
+        if who is not None and who not in people.members(c, chat):
             raise ValueError("Diese Figur spielt hier nicht mit.")
         c.execute("UPDATE chat SET rev = rev + 1 WHERE id = ?", (chat,))
         chats._plan(c, chat, clock.real(), rest=n, **({"wer": who} if who else {}))
@@ -257,4 +242,4 @@ def rewind(k: str, mid: int) -> int:
 
 def rounds(c, chat: int) -> int:
     """So viele Figuren antworten auf eine Nachricht des Nutzers."""
-    return min(scene.ROUND, len(chats._members(c, chat)))
+    return min(scene.ROUND, len(people.members(c, chat)))

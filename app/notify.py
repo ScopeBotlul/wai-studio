@@ -163,11 +163,12 @@ def _report(items: list, secs: float):
         mobile.pc_finished(*m)
 
 
-def chat(name: str):
+def chat(names: list[str], group: bool = False):
     """Neue Nachricht im Charakter-Chat: nur, wer schreibt, nie was."""
+    who = " und ".join(names) if len(names) < 3 else f"{names[0]} und {len(names) - 1} andere"
     s = settings()
     if s["on"] and s["chat"] and not (s["background_only"] and in_front()):
-        show(f"{name} hat dir geschrieben", "WAI Studio → Chat", s)
+        show(f"{who} {'hat' if len(names) == 1 else 'haben'} {'in der Gruppe' if group else 'dir'} geschrieben", "WAI Studio → Chat", s)
 
 
 def show(title: str, text: str, s: dict):
