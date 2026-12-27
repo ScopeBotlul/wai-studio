@@ -124,7 +124,7 @@ def to_turns(ms: list[dict], me: dict, fig_id: int, n: float | None = None, who:
             continue
         if m["kind"] not in ("text", "gelesen"):
             continue
-        t = shown(m, me["name"]) if m["sender"] == me["id"] else m["text"]
+        t = shown(m, me["name"]) if m["sender"] == me["id"] else m["text"] if usable(m["extra"]) else None
         if t is None:
             continue
         gap = clock.gap(last_t, m["w_at"])

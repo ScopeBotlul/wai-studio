@@ -114,7 +114,7 @@ def _ask(srv, x: dict, cache: dict) -> dict:
         if gap := clock.gap(last, m["w_at"]):
             lines.append(gap)
         last = m["w_at"]
-        t = "(liest und antwortet nicht)" if m["kind"] == "gelesen" else (mind.shown(m, me) or "(entfernt)") if m["sender"] == x["me"]["id"] else m["text"]
+        t = "(liest und antwortet nicht)" if m["kind"] == "gelesen" else (mind.shown(m, me) or "(entfernt)") if m["sender"] == x["me"]["id"] else m["text"] if mind.usable(m["extra"]) else "(entfernt)"
         lines.append(f"{'~' if m['id'] <= x['digested'] else m['nr']} {x['names'].get(m['sender'], '–')}: {t}")
     first = clock.local(last).date()
     days = ", ".join(f"{('heute ' if not i else 'morgen ' if i == 1 else '') + clock.DAYS[(first + timedelta(i)).weekday()]} {first + timedelta(i)}" for i in range(9))

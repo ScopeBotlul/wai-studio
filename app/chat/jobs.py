@@ -19,6 +19,8 @@ def submit(kind: str, *, background: bool = False, **ids) -> str:
 
 def run(engine, job: dict):
     """Vom Arbeits-Thread der Engine, der dabei ENGINE._gpu hält."""
+    global _job
+    _job = job
     llm.LLM.begin()
 
     def cancelled() -> bool:
@@ -43,7 +45,19 @@ def finished(job: dict):
         f(job)
 
 
+CHECKS: list = []  # Funktionen(srv, job, cancelled), sobald das Modell da ist. llm.Interrupted: Die Aufgabe beginnt noch einmal von vorn
+_job: dict | None = None
+
+
 def load(mid: str, cancelled=None) -> llm.Server:
+    """Sprachmodell für eine Aufgabe. In einer eingelesenen Welt liest zuerst der Prüfer mit (export.vet)."""
+    srv = _load(mid, cancelled)
+    for f in CHECKS:
+        f(srv, _job, cancelled)
+    return srv
+
+
+def _load(mid: str, cancelled=None) -> llm.Server:
     """Sprachmodell bereitstellen. Prüft zuerst, ob es überhaupt passt – sonst bliebe das Bild-Modell umsonst weg."""
     srv = llm.LLM
     if srv.alive() and srv.model == mid:

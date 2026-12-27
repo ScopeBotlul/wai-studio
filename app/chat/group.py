@@ -212,7 +212,7 @@ def _find(k: str) -> tuple[db.World, int]:
     from . import chats
     w, chat = chats.find(k)
     with w.read() as c:
-        if w.kind != "alltag" or not is_group(c, chat) or scene.is_tale(w, c, chat):
+        if w.kind == "rollenspiel" or not is_group(c, chat) or scene.is_tale(w, c, chat):
             raise ValueError("Das geht nur in einer Gruppe.")
     return w, chat
 

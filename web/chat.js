@@ -14,10 +14,10 @@ const CHAT = {
     this.drawList();
     if (this.key && this.view?.meet) return this.select(this.key);  // Szenen stehen nicht in der Liste
     const want = this.key || localStorage.getItem('wai-chat') || '';
-    this.select((d.chats.find(c => c.key === want) || d.chats[0]).key);
+    this.select((d.chats.find(c => c.key === want) || d.chats.find(c => !c.lab) || d.chats[0]).key);
   },
   async list() {
-    try { this.data = await api('/api/chat'); } catch (e) { if (activeTab() === 'chat' && !$('#ch-main')) $('#chat-root').innerHTML = `<div class="card ch-setup">${esc(e.message)}</div>`; return; }
+    try { this.data = await api('/api/chat/all'); } catch (e) { if (activeTab() === 'chat' && !$('#ch-main')) $('#chat-root').innerHTML = `<div class="card ch-setup">${esc(e.message)}</div>`; return; }
     const n = this.data.unread;
     $('#chat-badge').textContent = n > 99 ? '99+' : n; $('#chat-badge').classList.toggle('hidden', !n);
     if (this.data.note && !this.noted) { this.noted = true; this.note(); }
@@ -53,7 +53,7 @@ const CHAT = {
       catch (e) { toast(e.message, 'err'); b.disabled = false; }
     };
     $('#ch-go').onclick = go; $('#ch-name').onkeydown = e => { if (e.key === 'Enter') go(); };
-    $('#ch-name').focus();
+    LAB.setup(root); $('#ch-name').focus();
   },
 
   // -------------------------------------------- Gerüst
@@ -110,7 +110,7 @@ const CHAT = {
       if (b.dataset.a === 'retry') this.act('retry');
       if (b.dataset.a === 'skip') this.act('skip');
       if (b.dataset.a === 'scene') this.select(b.dataset.k);
-      STORY.click(b, m);
+      STORY.click(b, m); LAB.click(b, m);
     };
     $('#ch-down').onclick = () => this.msgs.length > 200 ? this.reload() : this.toEnd();
     const find = $('#ch-find input');
@@ -131,10 +131,10 @@ const CHAT = {
     const item = c => `<button class="ch-item ${c.key === this.key ? 'active' : ''}" data-k="${esc(c.key)}" title="${esc(c.title)}">${c.names.length > 1 ? this.pair(c.names) : this.avatar(c.title, c.picture)}
       <span class="ch-t"><b>${esc(c.title)}</b><small>${c.typing ? '<i>schreibt …</i>' : c.last ? (c.last.me ? 'Du: ' : c.names.length > 1 && c.last.who ? esc(c.last.who) + ': ' : '') + esc(c.last.text) : esc(c.about)}</small></span>
       ${c.unread ? `<b class="badge">${c.unread}</b>` : ''}</button>`;
-    const life = this.data.chats.filter(c => c.mode !== 'rollenspiel'), tales = this.data.chats.filter(c => c.mode === 'rollenspiel');
+    const life = this.data.chats.filter(c => c.mode !== 'rollenspiel' && !c.lab), tales = this.data.chats.filter(c => c.mode === 'rollenspiel');
     el.innerHTML = `<div class="ch-group"><span>Alltag</span><button class="btn tiny" id="ch-more" title="Mit jemand anderem schreiben oder eine Gruppe erstellen">✚ Neu</button></div>` + life.map(item).join('') + `<div class="ch-group"><span>Rollenspiel</span><button class="btn tiny" id="ch-new" title="Neue Geschichte beginnen">✚ Neu</button></div>` + tales.map(item).join('')
-      + (tales.length ? '' : '<div class="hint ch-none">Erlebe Geschichten mit Figuren: Abenteuer, Krimi, Grusel, Komödie, Romantik.</div>') + '<div class="ch-foot hint">Alle Figuren sind erfunden. Alles bleibt auf diesem PC.</div>';
-    $('#ch-new', el).onclick = () => STORY.create(); $('#ch-more', el).onclick = () => GROUP.create();
+      + (tales.length ? '' : '<div class="hint ch-none">Erlebe Geschichten mit Figuren: Abenteuer, Krimi, Grusel, Komödie, Romantik.</div>') + LAB.list(this.data.chats, item) + '<div class="ch-foot hint">Alle Figuren sind erfunden. Alles bleibt auf diesem PC.</div>';
+    $('#lab-door', el).onclick = () => LAB.worlds(); $('#ch-new', el).onclick = () => STORY.create(); $('#ch-more', el).onclick = () => GROUP.create();
     $$('.ch-item', el).forEach(b => b.onclick = () => { if (b.dataset.k !== this.key) this.select(b.dataset.k); $('#ch-in').focus(); });
   },
   select(k) {
@@ -242,7 +242,7 @@ const CHAT = {
       if (m.kind === 'hinweis') { h += `<div class="ch-mid"><span>${esc(m.text)}</span></div>`; prev = null; continue; }
       if (m.kind === 'gelesen') { h += '<div class="ch-mid ch-read">gelesen</div>'; prev = null; continue; }
       const joined = prev && prev.who === m.who && m.at - prev.at < 180, face = group && !m.me; prev = m;
-      const acts = `<span class="ch-acts"><button data-a="reply" title="Antworten">↩</button><button data-a="copy" title="Kopieren">⧉</button><button data-a="del" title="Löschen">🗑</button></span>`;
+      const acts = `<span class="ch-acts"><button data-a="reply" title="Antworten">↩</button><button data-a="copy" title="Kopieren">⧉</button>${LAB.button(m, v)}<button data-a="del" title="Löschen">🗑</button></span>`;
       h += `<div class="ch-row ${m.me ? 'me' : ''} ${joined ? 'joined' : ''}" data-id="${m.id}">${face ? joined ? '<span class="ch-av ch-gap"></span>' : this.avatar(this.by(m), GROUP.person(m.who)?.picture) : ''}<div class="ch-b">${face && !joined ? `<div class="ch-who" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}</div>` : ''}${m.reply ? `<div class="ch-q" data-a="goto" data-to="${m.reply.id}">${m.reply.id ? `<b>${esc(this.by(m.reply))}</b> ` : ''}${esc(m.reply.text)}</div>` : ''}${text(m.text)}<span class="ch-time">${time(m.at)}${m.me ? ` <i class="${m.id <= v.seen ? 'on' : ''}" title="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${TICK}${m.id <= v.seen ? TICK : ''}</i>` : ''}</span></div>${acts}</div>`;
     }
     for (const p of this.pending) h += `<div class="ch-row me"><div class="ch-b wait">${text(p.text)}<span class="ch-time">${p.error ? '' : 'wird gesendet …'}</span></div></div>`
@@ -251,6 +251,7 @@ const CHAT = {
     else if (v.typing) h += `<div class="ch-row">${group ? this.avatar(this.by({ who: v.writer }), GROUP.person(v.writer)?.picture) : ''}` + '<div class="ch-b ch-dots"><i></i><i></i><i></i></div></div>';
     if (v.status) h += `<div class="ch-mid ${v.status.state === 'fehler' ? 'err' : ''}">${esc(v.status.text)} ${v.status.again && v.status.state === 'fehler' ? '<button class="btn tiny" data-a="retry">Nochmal versuchen</button>' : ''} <button class="btn tiny" data-a="skip">${v.status.state === 'fehler' ? 'Ausblenden' : 'Nicht mehr warten'}</button></div>`;
     if (!tale && !this.msgs.some(m => !['zeit', 'gelesen', 'hinweis'].includes(m.kind)) && !this.pending.length && !v.typing && !v.busy && !v.status) h += `<div class="ch-mid"><button class="btn small" data-a="first">${group ? 'Die anderen anfangen lassen' : esc(v.person.name) + ' zuerst schreiben lassen'}</button></div>`;
+    if (!tale) h += LAB.tools(v, this.msgs);
     // Nur bei Änderungen neu zeichnen: Jedes Verschieben schließt offene Menüs und hebt Markierungen auf
     if (log._html !== h) { const top = log.scrollTop; log._html = h; log.innerHTML = h; if (!end) log.scrollTop = top; }
     if (end) log.scrollTop = log.scrollHeight;
@@ -258,7 +259,7 @@ const CHAT = {
   head() {
     const v = this.view, el = $('#ch-head'); if (!v) return;
     $('.ch-write').classList.toggle('hidden', !!v.meet?.ended);
-    STORY.cast(v); $('#ch-in').placeholder = v.mode === 'rollenspiel' ? 'Was tust oder sagst du?' : 'Nachricht';
+    STORY.cast(v); LAB.frame(v); $('#ch-in').placeholder = v.mode === 'rollenspiel' ? 'Was tust oder sagst du?' : 'Nachricht';
     const tale = v.mode === 'rollenspiel', group = GROUP.on(v), there = v.people?.filter(p => !p.gone) || [], writes = tale ? v.busy?.who : group ? v.writer : 0, busy = writes && v.people.find(p => p.id === writes)?.name.split(' ')[0];
     const about = v.meet ? v.meet.when : group && !v.title ? 'Gruppe' : there.length > 1 ? there.map(p => p.name).join(', ') : v.person.about;
     const c = v.clock, html = `${there.length > 1 ? this.pair(there.map(p => p.name)) : this.avatar(v.meet ? v.person.name : this.title(v), v.person.picture)}<div class="ch-t"><b>${esc(this.title(v))}</b><small>${v.typing ? `<i>${busy ? esc(busy) + ' ' : ''}schreibt …</i>` : esc(about)}</small></div>
@@ -341,7 +342,7 @@ const CHAT = {
   pop(ev, items) { const r = ev.currentTarget.getBoundingClientRect(); CtxMenu.open(r.left, r.bottom + 4, items); },
   jumpMenu(ev) {
     const o = this.view.options || [];
-    this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); $('#ch-in').focus(); } })) : [{ label: 'Weiter als einen Tag geht es nicht voraus', off: true }]);
+    this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); $('#ch-in').focus(); } })).concat(LAB.times(this.view)) : [{ label: 'Weiter als einen Tag geht es nicht voraus', off: true }]);
   },
   /* Wie oft und wann von sich aus geschrieben wird. who: Name der Figur oder „die Gruppe“ */
   optionRows(v, who) {
@@ -362,16 +363,17 @@ const CHAT = {
   },
   menu(ev) {
     if (this.view.meet) return this.pop(ev, MEET.menu());
-    if (this.view.mode === 'rollenspiel') return this.pop(ev, STORY.menu());
-    if (GROUP.on(this.view)) return this.pop(ev, GROUP.menu());
+    if (this.view.lab) return this.pop(ev, LAB.menu(this.view));
+    if (this.view.mode === 'rollenspiel') return this.pop(ev, LAB.add(STORY.menu()));
+    if (GROUP.on(this.view)) return this.pop(ev, LAB.add(GROUP.menu()));
     const w = this.data.chats.find(c => c.key === this.key)?.world;
-    this.pop(ev, [{ label: '⚙ Von sich aus schreiben …', act: () => this.options() }, { label: '↺ Von vorn beginnen …', act: async () => {
+    this.pop(ev, LAB.add([{ label: '⚙ Von sich aus schreiben …', act: () => this.options() }, { label: '↺ Von vorn beginnen …', act: async () => {
       if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
       this.leave(w, false);
     } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {
       if (!await ask('Alle Nachrichten, Erinnerungen und Sicherungen dieser Welt endgültig löschen? Das lässt sich nicht zurücknehmen.', { ok: 'Endgültig löschen', danger: true })) return;
       this.leave(w, true);
-    } }]);
+    } }]));
   },
   /* Geschichte oder Gruppe endgültig löschen */
   async dropChat(k, later) {
