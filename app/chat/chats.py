@@ -23,7 +23,7 @@ SETTLE_TYPING = 2.5   # … wenn der Nutzer gerade weiterschreibt
 SETTLE_MAX = 12
 RETRY = 15            # Grafikkarte belegt: so oft wieder nachsehen
 QUIET = 180           # nach so vielen ruhigen Sekunden wird das Gespräch ausgewertet
-QUIET_TALE = 20       # … beim Rollenspiel: Dort wird nur zusammengefasst, und eine lange Szene kennt keine Pausen
+QUIET_TALE = 20       # … beim Rollenspiel: Dort wird nur zusammengefasst, und eine lange Szene kennt keine Pausen (ein langes Treffen auch nicht)
 UNDO = 600            # so lange lassen sich gelöschte Nachrichten zurückholen
 MAX_TEXT = 2000
 PAGE = 60
@@ -155,6 +155,8 @@ def send(k: str, text: str, uid: str, reply: int | None = None) -> dict:
             if not q or not mind.usable(json.loads(q["extra"])):
                 reply = None
         # Was sie noch „tippt“, hat niemand gesehen: weg damit, sie überlegt neu
+        again = [r[0] for r in c.execute(f"SELECT sender FROM message m WHERE chat = ? AND {HIDDEN} AND sender != ? AND NOT EXISTS (SELECT 1 FROM message v WHERE v.chat = m.chat AND v.turn = m.turn AND v.id < m.id AND v.visible <= ?) GROUP BY sender ORDER BY MIN(id)",
+                                         (chat, now, now, me["id"], now)).fetchall()]
         c.execute(f"DELETE FROM message WHERE chat = ? AND {HIDDEN} AND sender != ?", (chat, now, now, me["id"]))
         mid = db.insert(c, "message", chat=chat, sender=me["id"], text=text, uuid=uid, reply_to=reply, extra=extra, w_at=w_at, at=now, visible=now, pushed=1)
         c.execute("UPDATE chat_member SET seen = ? WHERE chat = ? AND person = ?", (mid, chat, me["id"]))
@@ -163,7 +165,7 @@ def send(k: str, text: str, uid: str, reply: int | None = None) -> dict:
         if tale:
             more = {"rest": min(scene.ROUND, len(people.members(c, chat)))}
         elif group.is_group(c, chat):
-            more = group.answers(c, chat, text, reply) if v.level == "ok" else {"rest": 1}
+            more = group.still(_turn(c, chat), group.answers(c, chat, text, reply) if v.level == "ok" else {"rest": 1}, again)
         if more is None:  # Dazu sagt gerade niemand etwas, gelesen haben es alle
             before = _turn(c, chat)
             _set_turn(c, chat, None)
@@ -382,7 +384,7 @@ def _look_after(wid: str) -> float:
     wait = min(wait, _guarded(_announce, 10.0, w))
     with w.read() as c:
         now = clock.real()  # ging die Windows-Uhr einmal vor, zählt das für die Ruhe nicht
-        chats = c.execute("SELECT c.id, c.digested, (SELECT MAX(id) FROM message WHERE chat = c.id) AS last, (SELECT MAX(CASE WHEN at > ? THEN 0 ELSE visible END) FROM message WHERE chat = c.id) AS shown, "
+        chats = c.execute("SELECT c.id, c.archived, c.digested, (SELECT MAX(id) FROM message WHERE chat = c.id) AS last, (SELECT MAX(CASE WHEN at > ? THEN 0 ELSE visible END) FROM message WHERE chat = c.id) AS shown, "
                           "(SELECT MAX(deleted) FROM message WHERE chat = c.id AND id > c.digested) AS gone, c.turn FROM chat c WHERE c.archived = 0 OR c.archived = 2 AND json_extract(c.settings, '$.treffen.ende') IS NULL", (now + 60,)).fetchall()
     for r in chats:
         now = clock.real()
@@ -622,7 +624,7 @@ def set_when(value: str):
 # ------------------------------------------------------------------ auswerten
 def _start_digest(w: db.World, r, now: float) -> float:
     k, idle = (w.id, r["id"]), max(0, now - r["shown"])
-    quiet = QUIET_TALE if w.kind == "rollenspiel" else QUIET
+    quiet = QUIET_TALE if w.kind == "rollenspiel" or r["archived"] == 2 and digest.needs_compress(w, r["id"]) else QUIET
     if idle < quiet:
         return quiet - idle
     if r["gone"] and now - r["gone"] < UNDO:  # Was noch zurückkommen kann, fehlte sonst für immer in der Auswertung

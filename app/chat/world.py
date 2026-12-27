@@ -100,8 +100,9 @@ def plan_day(c, fig: dict, d: date, seed) -> int:
         busy.append((s, e))
         big += 1
     # höchstens zwei Vorfälle am Tag, oft keiner
+    # Wer sich die Zeit frei einteilt oder nachts arbeitet, erlebt nichts im Büro
     fits = [x for x in a["vorfälle"] if (d.month in x.get("monate", range(1, 13)) and d.day <= x.get("tagbis", 31) and ("wetter" not in x or x["wetter"] == sky)
-                                        and not (free and (x["wo"] == "büro" or x.get("werktag"))) and not ((old := _last(c, pid, x["key"], t1)) and t0 - old < x.get("abstand", 330) * DAY))]
+                                        and not (x["wo"] == "büro" and _no_office(fig)) and not (free and (x["wo"] == "büro" or x.get("werktag"))) and not ((old := _last(c, pid, x["key"], t1)) and t0 - old < x.get("abstand", 330) * DAY))]
     places = set()
     for _ in range(rng.choices((0, 1, 2), (35, 48, 17))[0]):
         x = rng.choices(fits, [6 if "wetter" in x or "monate" in x else 2 for x in fits])[0] if fits else None
@@ -120,13 +121,18 @@ def plan_day(c, fig: dict, d: date, seed) -> int:
     return n
 
 
+def _no_office(fig: dict) -> bool:
+    return fig["card"].get("rhythmus") in ("frei", "nachts")
+
+
 def _story(c, fig: dict, a: dict, d: date, rng: random.Random) -> int:
     """Ab und zu beginnt etwas, das sich über Tage zieht. Alle Teile stehen sofort fest, erzählt wird erst, was schon war."""
     pid, now = fig["id"], clock.stamp(d)
     last = c.execute("SELECT MAX(w_start) FROM plan WHERE person = ? AND key LIKE 'g:%'", (pid,)).fetchone()[0]
     if (last and now - last < 3 * DAY) or rng.random() > 0.22:
         return 0
-    fits = [g for g in a["geschichten"] if d.month in g.get("monate", range(1, 13)) and not ((old := _last(c, pid, f"g:{g['key']}:0", now + DAY)) and now - old < 330 * DAY)]
+    fits = [g for g in a["geschichten"] if d.month in g.get("monate", range(1, 13)) and not ((old := _last(c, pid, f"g:{g['key']}:0", now + DAY)) and now - old < 330 * DAY)
+            and not (_no_office(fig) and any(re.search(r"\bArbeit\b", text) for *_, text in g["teile"]))]
     if not fits:
         return 0
     g, day, n = rng.choice(fits), d - timedelta(1), 0
@@ -190,7 +196,7 @@ def _gossip(c, figs: list[dict], n: float, seed):
         for b, name in near:
             for r in c.execute("SELECT x.event, x.text, x.w_at FROM perception x JOIN event e ON e.id = x.event WHERE x.person = ? AND x.source = 'selbst' AND x.tell > 1 AND e.kind = 'alltag' AND x.w_at > ? AND x.w_at < ? "
                                "AND NOT EXISTS (SELECT 1 FROM perception y WHERE y.event = x.event AND y.person = ?)", (a["id"], n - BACK * DAY, n - 3 * HOUR, b)).fetchall():
-                if re.search(rf"\b{re.escape(name.split()[0])}s?\b", r["text"]):
+                if re.search(rf"\b{re.escape(people.short(name))}s?\b", r["text"]):
                     continue  # das hat sie selbst miterlebt
                 rng = random.Random(f"{seed}:{r['event']}:{b}")
                 at = r["w_at"] + rng.randint(3 * HOUR, 30 * HOUR)
@@ -205,7 +211,7 @@ def _heard_of(c, fig: dict, n: float, days: float) -> list[dict]:
     out = []
     for r in rs:
         v = people.figure(c, r["via"])
-        name = v["name"].split()[0]
+        name = people.short(v["name"])
         out.append({"event": r["event"], "name": name, "raw": r["text"], "text": f"Das hat {name} dir {clock.ago(r['w_at'], n)} erzählt („du“ ist darin {name}): {people.fill(r['text'], v['tok'])}"})
     return out
 
@@ -244,7 +250,10 @@ def together(c, pid: int) -> str | None:
     return r and r[0]
 
 
-def doing(c, fig: dict, me: dict, n: float) -> str:
+def doing(c, fig: dict, me: dict, n: float, crowd: int | None = None) -> str:
+    """crowd: für diese Gruppe. Von Verabredungen aus einem anderen Chat weiß dort niemand."""
+    if crowd and c.execute(f"SELECT 1 FROM plan WHERE person = ? AND kind = 'treffen' AND chat != ? AND (status = 'fällig' OR status = 'angenommen' AND w_start <= ? AND w_end > ?) AND {db.live('plan')}", (fig["id"], crowd, n, n)).fetchone():
+        return "Du bist gerade unterwegs."
     if t := together(c, fig["id"]):
         return f"Genau jetzt seid ihr zusammen unterwegs und schreibt euch nebenbei: {t}"
     m = c.execute(f"SELECT title FROM plan WHERE person = ? AND kind = 'treffen' AND status = 'angenommen' AND w_start <= ? AND w_end > ? AND {db.live('plan')}", (fig["id"], n, n)).fetchone()
@@ -441,11 +450,18 @@ def plan_contacts(c, chat: int, fig: dict, stage: str, n: float, seed) -> list[i
     return out
 
 
+def _met(c, chat: int, who: int) -> tuple[int, int]:
+    """(Nummer, Zeit) des letzten Eintrags „Treffen“ mit ihr, egal aus welchem Chat: Auch das war ein Lebenszeichen von ihm."""
+    r = c.execute("SELECT MAX(id), MAX(w_at) FROM message m WHERE kind = 'hinweis' AND deleted IS NULL AND json_extract(extra, '$.treffen.art') IN ('szene', 'erzählt') "
+                  "AND (chat = ? OR EXISTS (SELECT 1 FROM json_each(m.extra, '$.treffen.wer') WHERE value = ?))", (chat, who)).fetchone()
+    return r[0] or 0, r[1] or 0
+
+
 def unanswered(c, chat: int, who: int, me: int) -> tuple[int, int]:
-    """(Wie oft sie sich seit seiner letzten Nachricht von selbst gemeldet hat, wann zuletzt)
+    """(Wie oft sie sich seit seiner letzten Nachricht oder dem letzten Treffen von selbst gemeldet hat, wann zuletzt)
     Gezählt wird nach der Reihenfolge der Nachrichten: Eine einmal falsch gehende Uhr zählt so nicht."""
     r = c.execute("SELECT COUNT(DISTINCT i.id), MAX(i.w_done) FROM impulse i JOIN message m ON m.turn = 'impuls-' || i.id WHERE i.chat = ? AND i.state = 'erledigt' AND i.series = 0 AND m.id > "
-                  "(SELECT COALESCE(MAX(id), 0) FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL)", (chat, chat, me)).fetchone()
+                  "MAX(?, (SELECT COALESCE(MAX(id), 0) FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL))", (chat, _met(c, chat, who)[0], chat, me)).fetchone()
     return r[0], r[1] or 0
 
 
@@ -487,7 +503,7 @@ def reason(c, chat: int, fig: dict, me: dict, rel: dict, n: float, rng: random.R
         if n - r > 30 * HOUR and stage in ("vertraut", "eng") and not count and not _done(c, chat, "streit", 3, n):
             return {"key": "streit", "text": "Zwischen euch ist noch Streit. Du bist nicht fertig damit, aber die Stille nervt dich. Du schreibst etwas Knappes dazu, ohne nachzugeben."}
         return None
-    silent = c.execute("SELECT MAX(w_at) FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL", (chat, me["id"])).fetchone()[0]
+    silent = max(c.execute("SELECT MAX(w_at) FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL", (chat, me["id"])).fetchone()[0] or 0, _met(c, chat, pid)[1])
     birthday = _special(c, chat, pid, me["id"], n)[0] and not _done(c, chat, f"geburtstag:{today.year}", 300, n)
     if count and not jump and not birthday and n - (silent or n) >= 3 * DAY and not crowd:
         return {"key": "still", "text": "{me} hat sich " + clock.ago(silent, n).replace("vor", "seit", 1) + " nicht mehr gemeldet. Du schreibst einmal kurz, ohne Vorwurf und ohne Drama."}
@@ -517,9 +533,9 @@ def reason(c, chat: int, fig: dict, me: dict, rel: dict, n: float, rng: random.R
         when = "Heute" if clock.local(r["w_at"]).date() == today else "Gestern"
         best.append(({1: 0.7, 2: 3, 3: 5}[r["tell"]], {"key": f"erlebnis:{r['event']}", "event": r["event"],
                                                       "text": f"{when} ist bei dir das passiert: {people.fill(r['text'], tok)} Das erzählst du {whom} in deinen eigenen Worten: kurz, aber so, dass man versteht, was daran komisch, ärgerlich oder schön war."}))
-    for r in c.execute(f"SELECT event.id, event.w_at, p.text FROM event JOIN perception p ON p.event = event.id AND p.person = ? JOIN source s ON s.tbl = 'event' AND s.row = event.id JOIN message m ON m.id = s.message "
+    for r in c.execute(f"SELECT event.id, event.w_at, p.text, json_array_length(m.extra, '$.treffen.wer') AS people FROM event JOIN perception p ON p.event = event.id AND p.person = ? JOIN source s ON s.tbl = 'event' AND s.row = event.id JOIN message m ON m.id = s.message "
                        f"WHERE event.kind = 'treffen' AND m.chat = ? AND event.w_at > ? AND {db.live('event')}", (pid, chat, n - 20 * HOUR)).fetchall():
-        if not _done(c, chat, f"danach:{r['id']}", 30, n):
+        if not _done(c, chat, f"danach:{r['id']}", 30, n) and not (crowd and r["people"] == 1):  # War nur sie dabei, geht es die Gruppe nichts an
             best.append((9, {"key": f"danach:{r['id']}", "text": f"Ihr habt euch {clock.ago(r['w_at'], n)} getroffen, jetzt bist du wieder für dich. So war es: {r['text']} Du schreibst {whom} noch eine Kleinigkeit dazu, "
                              "die nur jemand schreiben kann, der dabei war. Kein Dankeschön und keine Zusammenfassung."}))
     if not crowd and stage != "fremd" and (h := next(iter(_heard_of(c, fig, n, 2)), None)) and not c.execute("SELECT 1 FROM impulse WHERE chat = ? AND state = 'erledigt' AND reason LIKE '%\"gehört:%' AND w_done > ?", (chat, n - 5 * DAY)).fetchone():

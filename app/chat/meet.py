@@ -9,6 +9,7 @@ import json
 import random
 import re
 
+from ..engine import ENGINE
 from . import chats, clock, db, digest, group, guard, jobs, llm, mind, packages, people, scene, turn, world
 
 EARLY = 30 * 60        # so lange vorher kann es schon losgehen
@@ -74,7 +75,7 @@ def fresh(c, who: int, n: float):
 
 def card(c, fig: dict, me: dict, mt: dict, crowd: bool) -> str:
     """Die Figur mit allem, was sie über den Nutzer weiß. In einer Runde bleibt draußen, was er ihr einzeln erzählt hat."""
-    n, home, name = clock.now(c), mt["chat"], fig["name"].split()[0]
+    n, home, name = clock.now(c), mt["chat"], people.short(fig["name"])
     k, rel = fig["card"], people.relation(c, fig["id"], me["id"])
     tok = mind.own_tokens(fig, me) | {"seit": clock.since(rel["w_since"] or n, n)}
     out = [f"So ist {name}. „Du“ ist hier {name}:\n" + k["karte"] + "\n" + (k.get("stufen") or people.asset("alltag")["stufen"])[rel["stage"]]]
@@ -93,8 +94,8 @@ def card(c, fig: dict, me: dict, mt: dict, crowd: bool) -> str:
         out.append(f"{name} ist gerade {f['text']}" + (f": {f['cause'].rstrip('.')}." if f["cause"] and not crowd else "."))
     if r := fresh(c, fig["id"], n):
         out.append(f"Das ist {name} gerade erst passiert, wenn es passt, erzählt {name} davon (du: {name}): {people.fill(r['text'], tok)}")
-    who = mind.names(c, home)
-    said = [f"{who.get(m['sender'], '–')}: {t}" for m in mind.rows(c, home)[-24:] if m["kind"] == "text" and (t := mind.shown(m, me["name"]) if m["sender"] == me["id"] else m["text"])][-8:]
+    who, there = mind.names(c, home), c.execute("SELECT joined FROM chat_member WHERE chat = ? AND person = ?", (home, fig["id"])).fetchone()  # nichts von vor ihrem Beitritt
+    said = [f"{who.get(m['sender'], '–')}: {t}" for m in mind.rows(c, home, there[0] if there else 1 << 60)[-24:] if m["kind"] == "text" and (t := mind.shown(m, me["name"]) if m["sender"] == me["id"] else m["text"])][-8:]
     if said:
         out.append("Zuletzt am Handy geschrieben:\n" + "\n".join(said))
     return people.fill("\n\n".join(out), tok)
@@ -201,7 +202,7 @@ def look_after(w: db.World, now: float) -> float:
     """Einträge, zu denen noch keine Erinnerung geschrieben ist. Klappt es dreimal nicht, bleibt nur, dass es das Treffen gab."""
     with w.read() as c:
         r = c.execute("SELECT id, chat FROM message WHERE kind = 'hinweis' AND deleted IS NULL AND json_extract(extra, '$.treffen.art') IN ('szene', 'erzählt') AND json_type(extra, '$.wie') IS NULL ORDER BY id LIMIT 1").fetchone()
-    if r is None:
+    if r is None or ENGINE.waiting("notiz"):  # Ein Auftrag dafür steht noch hinter einem Training an oder läuft gerade: Das ist kein Fehlversuch
         return 60
     t = _tries.setdefault((w.id, r["id"]), {"n": 0, "at": 0.0})
     if now < t["at"]:

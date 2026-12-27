@@ -305,16 +305,19 @@ def _load(w: db.World, chat: int) -> list[dict]:
     """Der nächste Abschnitt, den noch niemand ausgewertet hat, je Figur aus ihrer Sicht (in Gruppen mehrere). Leer: nichts mehr da."""
     with w.read() as c:
         ch, me = c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone(), people.me(c)
-        ms = [m for m in mind.rows(c, chat, ch["digested"]) if m["kind"] in ("text", "gelesen")][:CHUNK]
-        if not ms:
+        # Wer dazukommt, erfährt nichts von vorher: Dort endet der Abschnitt, und im Vorlauf steht nur, was alle gelesen haben (in Szenen ist joined nur die Reihenfolge)
+        there = [(r["person"], 0 if ch["archived"] == 2 else r["joined"]) for r in c.execute("SELECT person, joined FROM chat_member WHERE chat = ? AND person != ? ORDER BY joined, person", (chat, me["id"])).fetchall()]
+        ms = [m for m in mind.rows(c, chat, max(ch["digested"], min((j for _, j in there), default=0))) if m["kind"] in ("text", "gelesen")][:CHUNK]
+        if not ms or not there:
             return []
-        ctx = [m for m in mind.rows(c, chat, 0, ch["digested"]) if m["kind"] in ("text", "gelesen")][-6:] if ch["digested"] else []
+        cut = min((j for _, j in there if j > ms[0]["id"]), default=1 << 60)
+        ms, there = [m for m in ms if m["id"] < cut], [(i, j) for i, j in there if j < cut]
+        ctx = [m for m in mind.rows(c, chat, max(j for _, j in there), ch["digested"]) if m["kind"] in ("text", "gelesen")][-6:] if ch["digested"] else []
         for i, m in enumerate(ms):
             m["nr"] = i + 1
         home = (json.loads(ch["settings"]).get("treffen") or {}).get("chat", chat)  # Szene eines Treffens: Was dort ausgemacht wird, gehört in den Messenger
         wrote, view = {m["sender"] for m in ms if m["kind"] == "text"}, {"names": mind.names(c, chat), "via": f"gruppe:{home}" if ch["kind"] == "gruppe" else "", "wrote": False, "home": home}
-        return [_view(c, ch, me, r["person"], ctx, ms, home) | view | {"wrote": me["id"] in wrote, "spoke": r["person"] in wrote or not view["via"], "again": []}
-                for r in c.execute("SELECT person FROM chat_member WHERE chat = ? AND person != ? AND joined < ? ORDER BY joined, person", (chat, me["id"], ms[-1]["id"])).fetchall()]
+        return [_view(c, ch, me, i, ctx, ms, home) | view | {"wrote": me["id"] in wrote, "spoke": i in wrote or not view["via"], "again": []} for i, _ in there]
 
 
 def _view(c, ch, me: dict, who: int, ctx: list[dict], ms: list[dict], home: int) -> dict:
@@ -408,6 +411,12 @@ def _meetings(c, x: dict, items: list[dict], n: int):
     def drop(p: dict, by: int | None = None):
         db.replace(c, "plan", p["id"], m["ids"], by, status="abgelehnt")
         old.remove(p)
+
+    def known(start: int) -> bool:
+        """Läuft das Treffen um diese Zeit schon, oder steht nach dieser Nachricht ein Eintrag „Treffen“ (auch ausgefallen)? Dann ist es keine neue Verabredung."""
+        return c.execute("SELECT 1 FROM plan WHERE person = ? AND kind = 'treffen' AND ABS(w_start - ?) < 1800 AND (status = 'fällig' OR status = 'angenommen' AND w_start <= ? OR status IN ('erledigt', 'abgelehnt') AND EXISTS "
+                         "(SELECT 1 FROM message h WHERE h.chat = plan.chat AND h.id > ? AND h.kind = 'hinweis' AND h.deleted IS NULL AND json_extract(h.extra, '$.treffen.zeit') BETWEEN plan.w_start - 9000 AND plan.w_start)) "
+                         f"AND {db.live('plan')}", (who, start, n, m["id"])).fetchone() is not None
     for f in sorted(items, key=lambda f: f["stand"] != "abgesagt"):  # Absagen zuerst: Sie gelten nur für schon Verabredetes
         m = _proof(f["zitat"], x["new"], None)
         if not m:
@@ -432,8 +441,10 @@ def _meetings(c, x: dict, items: list[dict], n: int):
             continue  # „freu mich auf samstag“ ist keine neue Verabredung
         if day and (start or clock.stamp(day, 23, 59)) < m["w_at"] or start > n + 60 * 86400:
             continue
-        if not fixed and any(p["status"] == "angenommen" and abs(p["w_start"] - start) < 1800 for p in near):
-            continue  # „steht samstag 15 uhr noch?“
+        if start and known(start):
+            continue
+        if any(p["status"] == "angenommen" and abs(p["w_start"] - start) < 1800 and (not fixed or p.get("chat", x["home"]) != x["home"] and (not what or _matter(p["title"]) & what)) for p in near):
+            continue  # „steht samstag 15 uhr noch?“, oder ein Treffen aus der Gruppe, zu zweit nur bestätigt
         gone = []
         for p in [p for p in old if p in x["plans"]]:  # nur Früheres: Aus einem Gespräch können zwei Treffen an einem Tag kommen
             same = bool(_matter(p["title"]) & what) or p in near and start and abs(p["w_start"] - start) < 2 * 3600

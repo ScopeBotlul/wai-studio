@@ -94,22 +94,36 @@ def is_meeting(m: dict) -> bool:
     return m["kind"] == "hinweis" and "treffen" in m["extra"]
 
 
-def _met_line(m: dict, who: int, me: str) -> str:
-    """Eintrag „Treffen“ für das Modell: Dazwischen haben sie sich gesehen, und so war es aus Sicht dieser Figur."""
+def _met_line(m: dict, who: int, me: str, crowd: bool = False) -> str:
+    """Eintrag „Treffen“ für das Modell: Dazwischen haben sie sich gesehen, und so war es aus Sicht dieser Figur.
+    crowd: für die Gruppe. War sie dort als Einzige dabei, bleibt der Inhalt unter den beiden."""
     mt = m["extra"]["treffen"]
     if mt["art"] == "ausfall":
         return f"({clock.label(mt['zeit'])}: Eure Verabredung ist ausgefallen: {mt['titel']})"
     if who not in mt["wer"]:
         return f"({clock.label(mt['zeit'])}: Die anderen haben sich getroffen, du warst nicht dabei: {mt['titel']})"
+    if crowd and len(mt["wer"]) == 1:
+        return f"({clock.label(mt['zeit'])}: Du hast dich mit {me} getroffen: {mt['titel'].rstrip('.')}. {_ALONE})"
     return f"({clock.label(mt['zeit'])}: Ihr habt euch getroffen. {m['extra'].get('wie', {}).get(str(who)) or mt['titel']} Jetzt schreibt ihr wieder am Handy.)"
 
 
+_ALONE = "Die anderen waren nicht dabei, und was da war, behältst du hier für dich."
+
+
 def meetings(c, who: int, chat: int | None = None, before: tuple[int, int] | None = None, limit: int = 5) -> list[str]:
-    """Woran sich diese Figur von früheren Treffen erinnert. chat: nur Treffen aus diesem Chat; before (Chat, Nachricht): Was dort ab hier steht, liest sie im Verlauf."""
-    rs = c.execute(f"SELECT event.w_at, p.text, m.id, m.chat FROM event JOIN perception p ON p.event = event.id AND p.person = ? JOIN source s ON s.tbl = 'event' AND s.row = event.id JOIN message m ON m.id = s.message "
+    """Woran sich diese Figur von früheren Treffen erinnert. chat: nur Treffen aus dieser Gruppe und nichts, was dort niemand sonst weiß;
+    before (Chat, Nachricht): Was dort ab hier steht, liest sie im Verlauf."""
+    rs = c.execute(f"SELECT event.w_at, event.text AS title, p.text, m.id, m.chat, json_array_length(m.extra, '$.treffen.wer') AS people FROM event JOIN perception p ON p.event = event.id AND p.person = ? JOIN source s ON s.tbl = 'event' AND s.row = event.id JOIN message m ON m.id = s.message "
                    f"WHERE event.kind = 'treffen' AND {db.live('event')} ORDER BY event.w_at DESC LIMIT 30", (who,)).fetchall()
     keep = [r for r in rs if (chat is None or r["chat"] == chat) and (before is None or r["chat"] != before[0] or r["id"] < before[1])][:limit]
-    return [f"{clock.date_label(r['w_at'])}: {r['text']}" for r in keep[::-1]]
+    return [f"{clock.date_label(r['w_at'])}: " + (r["text"] if chat is None or r["people"] != 1 else f"{r['title'].rstrip('.')}. {_ALONE}") for r in keep[::-1]]
+
+
+def alone(c, who: int, chat: int, n: float) -> list[str]:
+    """Verabredungen und Treffen, von denen in dieser Gruppe sonst niemand weiß: laufende und kommende aus anderen Chats, und wie es war, wenn aus der Gruppe nur sie kam."""
+    return [r[0] for r in c.execute(f"SELECT title FROM plan WHERE person = ? AND chat != ? AND kind = 'treffen' AND (status = 'fällig' OR status = 'angenommen' AND w_end > ?) AND {db.live('plan')}", (who, chat, n))] + [
+        r[0] for r in c.execute(f"SELECT p.text FROM event JOIN perception p ON p.event = event.id AND p.person = ? JOIN source s ON s.tbl = 'event' AND s.row = event.id JOIN message m ON m.id = s.message WHERE event.kind = 'treffen' "
+                                f"AND m.chat = ? AND json_array_length(m.extra, '$.treffen.wer') = 1 AND {db.live('event')} ORDER BY event.w_at DESC LIMIT 5", (who, chat))]
 
 
 def to_turns(ms: list[dict], me: dict, fig_id: int, n: float | None = None, who: dict[int, str] | None = None) -> tuple[list, list[int]]:
@@ -118,7 +132,7 @@ def to_turns(ms: list[dict], me: dict, fig_id: int, n: float | None = None, who:
     out, used, last_t, last_turn = [], [], None, None
     for m in ms:
         if is_meeting(m):
-            out.append(("zeit", _met_line(m, fig_id, me["name"])))
+            out.append(("zeit", _met_line(m, fig_id, me["name"], bool(who))))
             used.append(m["id"])
             last_t, last_turn = m["w_at"], None
             continue
@@ -255,14 +269,14 @@ def recall(c, fig: dict, me: dict, stage: str, query: str, facts: list[dict], sh
 
 
 def search_old(c, chat: int, me: dict, fig: dict, query: str, first_id: int, n: float, limit: int = 2) -> list[str]:
-    """Passende Nachrichten von vor dem sichtbaren Verlauf, mit der Antwort darauf."""
+    """Passende Nachrichten von vor dem sichtbaren Verlauf, mit der Antwort darauf. In Gruppen nichts von vor ihrem Beitritt."""
     terms = sorted({w for w in re.findall(r"[a-zäöüß]{4,}", query.lower()) if w not in check.STOP}, key=len, reverse=True)[:6]
     if not terms or first_id <= 1:
         return []
     q = " OR ".join('"' + w[:max(4, len(w) - 2)] + '"' for w in terms)
     hits = c.execute("SELECT m.id, m.sender, m.text, m.extra, m.w_at FROM message_fts JOIN message m ON m.id = message_fts.rowid WHERE message_fts MATCH ? "
-                     "AND m.chat = ? AND m.id < ? AND m.deleted IS NULL AND m.kind = 'text' AND COALESCE(json_extract(m.extra, '$.schutz'), 'ok') = 'ok' ORDER BY rank LIMIT ?",
-                     (q, chat, first_id, limit)).fetchall()
+                     "AND m.chat = ? AND m.id < ? AND m.id > (SELECT joined FROM chat_member WHERE chat = m.chat AND person = ?) AND m.deleted IS NULL AND m.kind = 'text' AND COALESCE(json_extract(m.extra, '$.schutz'), 'ok') = 'ok' ORDER BY rank LIMIT ?",
+                     (q, chat, first_id, fig["id"], limit)).fetchall()
     out, who_is = [], names(c, chat)
     for h in hits:
         who = "Du" if h["sender"] == fig["id"] else who_is.get(h["sender"], me["name"])
@@ -303,12 +317,12 @@ def feeling(c, who: int, n: float) -> dict | None:
 
 def from_group(c, who: int, me: dict, after: float, n: float) -> str | None:
     """Was seit dem letzten Gespräch der beiden in einer gemeinsamen Gruppe los war: die letzten Nachrichten von dort."""
-    r = c.execute("SELECT ch.id, ch.title, MAX(m.w_at) AS last FROM chat ch JOIN chat_member a ON a.chat = ch.id AND a.person = ? JOIN message m ON m.chat = ch.id AND m.kind = 'text' AND m.deleted IS NULL AND m.id > a.joined "
+    r = c.execute("SELECT ch.id, ch.title, a.joined, MAX(m.w_at) AS last FROM chat ch JOIN chat_member a ON a.chat = ch.id AND a.person = ? JOIN message m ON m.chat = ch.id AND m.kind = 'text' AND m.deleted IS NULL AND m.id > a.joined "
                   "WHERE ch.kind = 'gruppe' AND ch.archived = 0 GROUP BY ch.id HAVING last > ? ORDER BY last DESC LIMIT 1", (who, max(after, n - 2 * 86400))).fetchone()
     if r is None:
         return None
     who_is = names(c, r["id"])
-    ms = [(m, t) for m in rows(c, r["id"])[-12:] if m["kind"] == "text" and m["w_at"] > after and (t := shown(m, me["name"]) if m["sender"] == me["id"] else m["text"])][-5:]
+    ms = [(m, t) for m in rows(c, r["id"], r["joined"])[-12:] if m["kind"] == "text" and m["w_at"] > after and (t := shown(m, me["name"]) if m["sender"] == me["id"] else m["text"])][-5:]
     said = " / ".join(f"{'Du' if m['sender'] == who else who_is.get(m['sender'], '')}: „{t[:140]}“" for m, t in ms)
     where = f"„{r['title']}“" if r["title"] else "mit " + ", ".join(v for i, v in who_is.items() if i not in (who, me["id"]))
     return f"Zuletzt in der Gruppe {where}, {clock.ago(r['last'], n)}: {said}" if said else None
@@ -327,7 +341,7 @@ _WHEN = re.compile(r"\b(?:treff\w*|sehen|verabred\w*|wann|uhr|montag|dienstag|mi
 
 def plans(c, chat: int, who: int, n: float) -> list[dict]:
     """Verabredungen, die noch vor ihnen liegen. In der Gruppe nur die von dort, zu zweit wissen beide auch von denen aus der Gruppe."""
-    return [dict(r) for r in c.execute(f"SELECT id, title, status, w_start FROM plan WHERE person = ? AND (chat = ? OR (SELECT kind FROM chat WHERE id = ?) = 'einzel') AND kind = 'treffen' AND status IN ('vorgeschlagen', 'angenommen') "
+    return [dict(r) for r in c.execute(f"SELECT id, title, status, w_start, chat FROM plan WHERE person = ? AND (chat = ? OR (SELECT kind FROM chat WHERE id = ?) = 'einzel') AND kind = 'treffen' AND status IN ('vorgeschlagen', 'angenommen') "
                                        f"AND w_start > ? AND {db.live('plan')} ORDER BY w_start", (who, chat, chat, n))]
 
 
