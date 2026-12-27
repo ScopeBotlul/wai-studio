@@ -40,6 +40,10 @@ class NoRoom(RuntimeError):
     """Gerade ist nicht genug Speicher frei (z. B. läuft ein Spiel)."""
 
 
+class Died(RuntimeError):
+    """Das Sprachmodell ist abgestürzt. Der nächste Versuch startet es neu."""
+
+
 class Interrupted(RuntimeError):
     """Die Anfrage wurde von außen abgebrochen."""
 
@@ -326,7 +330,11 @@ class Server:
     def prompt(self, messages: list[dict]) -> str:
         """Nachrichten in die Schreibweise des geladenen Modells bringen. Der Text darin wird vorher entschärft."""
         ms = [{"role": m["role"], "content": plain(m["content"])} for m in messages]
-        return self._post("/apply-template", {"messages": ms, "chat_template_kwargs": {"enable_thinking": False}}, 60)["prompt"]
+        try:
+            return self._post("/apply-template", {"messages": ms, "chat_template_kwargs": {"enable_thinking": False}}, 60)["prompt"]
+        except (OSError, http.client.HTTPException) as e:
+            self.stop()
+            raise Died("Das Sprachmodell hat sich unerwartet beendet.") from e
 
     def count(self, text: str) -> int:
         return len(self._post("/tokenize", {"content": text}, 30)["tokens"])
@@ -363,12 +371,12 @@ class Server:
                     end = d
                     break
             if end is None:
-                raise Interrupted if self._abort.is_set() else RuntimeError("Die Verbindung zum Sprachmodell ist abgerissen.")
+                raise OSError("Verbindung abgerissen")
         except (OSError, http.client.HTTPException, ValueError, AttributeError) as e:
             if self._abort.is_set():
                 raise Interrupted from None
-            raise RuntimeError("Das Sprachmodell antwortet nicht mehr." if self.alive() else
-                               "Das Sprachmodell hat sich unerwartet beendet.") from e
+            self.stop()  # tot oder nicht mehr ansprechbar: weg damit
+            raise Died("Das Sprachmodell hat sich unerwartet beendet.") from e
         finally:
             with self._conn_lock:
                 self._conn = None

@@ -26,7 +26,13 @@ def run(engine, job: dict):
     try:
         if cancelled():
             raise llm.Interrupted
-        HANDLERS[job["params"]["kind"]](job, cancelled)
+        try:
+            HANDLERS[job["params"]["kind"]](job, cancelled)
+        except llm.Died:  # einmal von vorn: Aufgaben speichern erst ganz am Ende etwas
+            print("[Chat] Das Sprachmodell ist abgestürzt und wird neu gestartet.")
+            if cancelled():
+                raise llm.Interrupted from None
+            HANDLERS[job["params"]["kind"]](job, cancelled)
     except llm.Interrupted:
         job["yielded"] = True  # macht einem Bild oder einer Antwort Platz und kommt danach wieder dran
 
