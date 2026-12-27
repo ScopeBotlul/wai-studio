@@ -316,7 +316,7 @@ def _load(w: db.World, chat: int) -> list[dict]:
         for i, m in enumerate(ms):
             m["nr"] = i + 1
         home = (json.loads(ch["settings"]).get("treffen") or {}).get("chat", chat)  # Szene eines Treffens: Was dort ausgemacht wird, gehört in den Messenger
-        wrote, view = {m["sender"] for m in ms if m["kind"] == "text"}, {"names": mind.names(c, chat), "via": f"gruppe:{home}" if ch["kind"] == "gruppe" else "", "wrote": False, "home": home}
+        wrote, view = {m["sender"] for m in ms if m["kind"] == "text"}, {"names": mind.names(c, chat), "via": f"gruppe:{home}" if ch["kind"] == "gruppe" else "", "wrote": False, "home": home, "raw": {m["id"]: m["text"] for m in ms}}
         return [_view(c, ch, me, i, ctx, ms, home) | view | {"wrote": me["id"] in wrote, "spoke": i in wrote or not view["via"], "again": []} for i, _ in there]
 
 
@@ -331,13 +331,16 @@ def _view(c, ch, me: dict, who: int, ctx: list[dict], ms: list[dict], home: int)
             "plans": mind.plans(c, home, who, clock.now(c))}
 
 
-def _store(w: db.World, x: dict, d: dict, allowed: set[str], done: bool = True):
+def _store(w: db.World, x: dict, d: dict, allowed: set[str], done: bool = True) -> bool:
+    """False: Während das Modell las, wurde einer der Beiträge geändert. Dann gilt nichts davon, und der Abschnitt kommt noch einmal dran."""
     def _clean(*texts: str) -> bool:
         return all(t in allowed for t in texts)
     me, fig, n_new = x["me"], x["fig"], {m["nr"]: m for m in x["new"]}
     who, uid = fig["id"], me["id"]
     open_ids = {f["id"] for f in x["open"] + x["due"]}
     with w.write() as c:
+        if any((r := c.execute("SELECT text FROM message WHERE id = ?", (i,)).fetchone()) and r[0] != t for i, t in x["raw"].items()):
+            return False
         n = clock.now(c)
         for f in d["neu"]:
             if not _clean(f["text"], f["quote"]):
@@ -371,6 +374,7 @@ def _store(w: db.World, x: dict, d: dict, allowed: set[str], done: bool = True):
         db.settle(c)  # Wurde währenddessen eine der Nachrichten gelöscht, gilt gleich wieder das Alte
         if done:
             c.execute("UPDATE chat SET digested = MAX(digested, ?) WHERE id = ?", (x["upto"], x["chat"]))
+    return True
 
 
 def _until(text: str, n: int, said: int | None = None) -> int:
@@ -646,7 +650,8 @@ def work(w: db.World, chat: int, load):
                 d = _ask(srv, x, cache)
                 got.append((x, d, _allowed(srv, _texts(d))))
         for x, d, allowed in got:
-            _store(w, x, d, allowed, x is got[-1][0])
+            if not _store(w, x, d, allowed, x is got[-1][0]):
+                break
         if not got:
             with w.write() as c:
                 c.execute("UPDATE chat SET digested = MAX(digested, ?) WHERE id = ?", (xs[0]["upto"], chat))

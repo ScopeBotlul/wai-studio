@@ -223,7 +223,7 @@ def look_after(w: db.World, now: float) -> float:
 
 
 def _memory(srv, me: str, fig: dict, story: str, played: bool) -> str:
-    name = fig["name"].split()[0]
+    name = people.short(fig["name"])
     q = (f"Fasse zusammen, was bei diesem Treffen passiert ist. Schreib an {name} gerichtet, als Erinnerung: „du“ ist {name}, {me} heißt {me}. Höchstens 90 Wörter, einfache Sätze in der Vergangenheit, in zeitlicher Reihenfolge. "
          f"Wichtig ist, was ihr gemacht habt, worüber ihr geredet habt, was {me} von sich erzählt hat, was komisch, peinlich oder schön war, Abmachungen und wie ihr auseinandergegangen seid. Namen und Zahlen genau wie im Text. Erfinde nichts. Fang ohne Anrede und ohne Einleitung gleich mit dem Ersten an, was passiert ist. Was nur für später geplant ist, steht da als Plan, nicht als geschehen.\n"
          + (f"In der Geschichte schreibt {me} selbst in der Ich-Form, und „du“ ist dort {me}." if played else f"{me} hat aufgeschrieben, wie es war. „Ich“ ist dort {me}."))

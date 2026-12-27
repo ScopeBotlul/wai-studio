@@ -284,10 +284,10 @@ def save(kind: str, form: dict, pid: int | None = None) -> str:
 
 def _free(c, f: dict, pid: int | None):
     """Zwei mit demselben Namen bringen Figuren und Modell durcheinander."""
-    first = f["name"].split()[0].lower()
-    names = {r["name"].split()[0].lower(): r["name"] for r in c.execute("SELECT name FROM person WHERE archived = 0 AND id != ?", (pid or 0,))}
+    first = people.words(f["name"])[0].lower()
+    names = {people.words(r["name"])[0].lower(): r["name"] for r in c.execute("SELECT name FROM person WHERE archived = 0 AND id != ?", (pid or 0,))}
     if f["art"] == "rollenspiel":
-        names |= {x["name"].split()[0].lower(): x["name"] for x in people.asset("rollen")["figuren"]}
+        names |= {people.words(x["name"])[0].lower(): x["name"] for x in people.asset("rollen")["figuren"]}
     if first in names:
         raise ValueError(f"{names[first]} gibt es hier schon. Bitte nimm einen anderen Vornamen.")
 
@@ -375,9 +375,9 @@ def _draft(srv, w: db.World, d: dict, cancelled) -> dict:
             raise ValueError(_reject(v.kind, where))
     with w.read() as c:
         me = people.me(c)
-        taken = [r[0].split()[0] for r in c.execute("SELECT name FROM person WHERE archived = 0")]
+        taken = [people.words(r[0])[0] for r in c.execute("SELECT name FROM person WHERE archived = 0")]
     if d["kind"] == "rollenspiel":
-        taken += [x["name"].split()[0] for x in people.asset("rollen")["figuren"]]
+        taken += [people.words(x["name"])[0] for x in people.asset("rollen")["figuren"]]
     wish = d["idea"] or "Überrasch mich mit einem Menschen, den man gern kennenlernen würde." if d["kind"] == "alltag" else d["idea"] or "Überrasch mich mit einer Figur, mit der man sofort etwas erleben will."
     letters = ", ".join(rng.sample("ABCDEFGHIJKLMNOPRSTVWY", 4))
     flaw = f" (sagt der Wunsch dazu nichts, dann etwa: {rng.choice(FLAWS)})"
@@ -399,12 +399,18 @@ def _draft(srv, w: db.World, d: dict, cancelled) -> dict:
     return _saved(srv, f)
 
 
+_KID = re.compile(r"\b(?:als (?:kind|teenager|jugendliche\w*|schüler\w*|mädchen|junge)|kindheit|kindergarten|schulzeit|in der (?:\w+ )?(?:schule|klasse)|kinderzimmer)\b", re.I)
+_CRUSH = re.compile(r"verlieb|verknallt|geschwärmt|schwärmte|küss|kuss", re.I)
+
+
 def _saved(srv, f: dict) -> dict:
     """Was der Prüfer beanstandet, fliegt aus dem Entwurf: einzelne Zeilen still, die Beschreibung selbst mit Meldung."""
     fine = lambda t: guard.each(srv, t, _who(f))[0].level == "ok" and guard.judge(srv, t, always=True).level == "ok"  # noqa: E731
     bad = ValueError("Der Entwurf passt nicht in den Chat. Beschreib die Figur bitte etwas anders.")
     if not all(fine(t) for t in _texts(f)):
         f = _sift(srv, f, fine, bad)
+    for k in [k for k in ("wissen", "geheimnisse") if k in f]:
+        f[k] = [x for x in f[k] if not (_KID.search(x["text"]) and _CRUSH.search(x["text"]))]
     while any(guard.scan(t).level == "nein" for t in _texts(f)):  # Harmlos für sich („als du 14 warst …“), aber neben „mit Ben zusammen“ schlagen die Listen an: Dann geht der Eintrag
         k = next((k for k in ("geheimnisse", "wissen") if any(_young(x["text"]) for x in f.get(k, []))), None)
         if k is None:
@@ -444,9 +450,9 @@ def _draft_life(srv, me: dict, head: str, rng: random.Random, seed: int, step, t
     step(f"Erfindet {people.genitive(a['name'])} Leben …")
     q = (f"{who}\n\nSchreib auf, was {a['name']} über das eigene Leben weiß, an {a['name']} gerichtet („Du …“). Zu jedem Stichwort ein oder zwei kurze Sätze, höchstens 30 Wörter, mit Namen, Orten und Einzelheiten, die zur Beschreibung passen und sich nicht widersprechen. "
          "Alltäglich und glaubwürdig, gern etwas Komisches. Jedes Stichwort bringt etwas Neues, die auffälligste Eigenheit aus der Beschreibung kommt höchstens einmal vor. Schreib sachlich in ganzen Sätzen mit Punkt am Ende, nicht so, wie die Figur tippt.\n"
-         f"Namen anderer Leute fangen mit diesen Buchstaben an, jeder höchstens einmal: {', '.join(rng.sample('ABCDEFGHIJKLMNOPRSTUVWYZ', 7))}. Nicht erlaubt: {', '.join([*taken, me['name']])}.\n"
+         f"Namen anderer Leute fangen mit diesen Buchstaben an, jeder höchstens einmal: {', '.join(rng.sample('ABCDEFGHIJKLMNOPRSTUVWYZ', 7))}. Nicht erlaubt: {', '.join([*taken, me['name'], a['name']])}.\n"
          "Arbeit: wo genau, mit wem, was daran nervt. Wohnung: wie und mit wem. Familie: Eltern und Geschwister mit Namen. Freunde: ein oder zwei mit Namen. Freizeit: was sie wirklich macht. Liebe: der aktuelle Stand. Essen: was geht immer, was nie. Macke: eine schräge Angewohnheit.\n"
-         "Traum, Angst, Früher: je ein Satz, den sie niemandem einfach so erzählt. Keine Gewalt, nichts Sexuelles, nichts aus der Kindheit über Verliebtheit.")
+         "Traum, Angst, Früher: je ein Satz, den sie niemandem einfach so erzählt. Früher: etwas aus den letzten Jahren, als Erwachsene. Keine Gewalt, nichts Sexuelles.")
     b = _ask(srv, q, _obj(**{k: _str(230) for k in [*TOPICS, *SECRETS]}), 900, seed + 10)
     step(f"Übt, wie {a['name']} schreibt …")
     asked = {s: rng.sample(ASKED[s], 5) for s in ASKED}
@@ -480,8 +486,8 @@ def _draft_role(srv, me: dict, head: str, rng: random.Random, seed: int, step, t
          "redet: ein bis drei kurze Sätze, wie sie spricht. will: ein bis drei Sätze, was sie gerade unbedingt will und was sie verschweigt.\n"
          f"szene: 40 bis 80 Wörter, wo und wann es spielt und was gerade los ist, mit einem Problem, das sofort drängt, und warum {name} dabei ist. {name} wird mit Namen genannt.\n" + _LOOK)
     a = _ask(srv, q, _obj(name=_str(29), alter={"type": "integer", "minimum": 18, "maximum": 110}, geschlecht={"enum": list(_SEX)}, genre=_str(20), kurz=_str(78), karte=_str(1000), redet=_str(320), will=_str(420), szene=_str(800), aussehen=_str(320)), 900, seed)
-    step(f"Schreibt, wie es mit {a['name'].split()[0]} beginnt …")
-    q = (f"FIGUR\n{a['name']}: {a['karte']}\nSo redet die Figur: {a['redet']}\nWas sie will: {a['will']}\n\nSZENE\n{a['szene']}\n\nSchreib den ersten Beitrag dieser Geschichte: 60 bis 110 Wörter, Präsens, {a['name'].split()[0]} in der dritten Person, {name} wird mit „du“ angesprochen. "
+    step(f"Schreibt, wie es mit {people.short(a['name'])} beginnt …")
+    q = (f"FIGUR\n{a['name']}: {a['karte']}\nSo redet die Figur: {a['redet']}\nWas sie will: {a['will']}\n\nSZENE\n{a['szene']}\n\nSchreib den ersten Beitrag dieser Geschichte: 60 bis 110 Wörter, Präsens, {people.short(a['name'])} in der dritten Person, {name} wird mit „du“ angesprochen. "
          f"Handlung ist normaler Text, Gesprochenes steht in „…“. Fang mitten im Geschehen an, mit etwas Konkretem, das man sieht oder hört. Du schreibst nie, was {name} sagt, tut, denkt oder fühlt. Hör auf, wenn {name} an der Reihe ist.")
     b = _ask(srv, q, _obj(anfang=_str(1100)), 420, seed + 10, 0.85)
     return a | {"redselig": 50, "anfang": _quotes(b["anfang"].strip()), "redet": _quotes(a["redet"])}
@@ -510,7 +516,7 @@ def _day(born: str | None, age: int, rng: random.Random, today: date) -> str:
 
 def _renewed(f: dict, old: dict) -> dict:
     """Wurden Alter oder Name nur im Feld geändert, zieht der Anfang der Beschreibung mit."""
-    was, first, now = old["card"].get("alter") or old["tok"]["alter"], old["name"].split()[0], f["name"].split()[0]
+    was, first, now = old["card"].get("alter") or old["tok"]["alter"], people.words(old["name"])[0], people.words(f["name"])[0]
     f = dict(f)
     for k in ("karte", "aussehen"):
         head, rest = f[k][:80], f[k][80:]
@@ -582,8 +588,8 @@ def remove(kind: str, pid: int) -> bool:
         crowd = [r[0] for r in c.execute("SELECT ch.id FROM chat ch JOIN chat_member m ON m.chat = ch.id WHERE m.person = ? AND ch.kind = 'gruppe' AND ch.archived = 0", (pid,))]
         if crowd:
             raise ValueError("Diese Figur ist noch in einer " + ("Gruppe. Nimm sie dort zuerst heraus, oder lösche die Gruppe." if kind == "alltag" else "Geschichte mit anderen. Lösche die zuerst."))
-        if c.execute("SELECT 1 FROM chat ch JOIN chat_member m ON m.chat = ch.id WHERE m.person = ? AND ch.archived = 2 AND json_extract(ch.settings, '$.treffen.ende') IS NULL", (pid,)).fetchone():
-            raise ValueError("Diese Figur ist gerade bei einem Treffen. Beende es zuerst, oder brich es ab.")
+        if c.execute("SELECT 1 FROM chat ch JOIN chat_member m ON m.chat = ch.id WHERE m.person = ? AND ch.kind = 'gruppe' AND ch.archived = 2 AND json_extract(ch.settings, '$.treffen.ende') IS NULL", (pid,)).fetchone():
+            raise ValueError("Diese Figur ist gerade bei einem Treffen mit der Gruppe. Beende es zuerst, oder brich es ab.")
         gone = [r[0] for r in c.execute("SELECT ch.id FROM chat ch JOIN chat_member m ON m.chat = ch.id WHERE m.person = ? AND ch.kind = 'einzel'", (pid,))]
         for i in gone:
             stop.append(chats._turn(c, i))

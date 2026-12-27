@@ -715,7 +715,7 @@ def overview() -> dict:
             out["worlds"].append({"id": wid, "kind": info["kind"], "clock": _clock(c), "options": clock.options(c)})
             for r in c.execute("SELECT * FROM chat WHERE archived = 0").fetchall():
                 figs = [people.figure(c, i) for i in people.members(c, r["id"])]
-                fig, names = figs[0], ", ".join(f["name"].split()[0] for f in figs)
+                fig, names = figs[0], ", ".join(people.short(f["name"]) for f in figs)
                 last = c.execute(f"SELECT text, kind, sender, visible FROM message WHERE chat = ? AND deleted IS NULL AND {SHOWN} AND kind IN ('text', 'bild', 'video') ORDER BY id DESC LIMIT 1",
                                  (r["id"], now, now)).fetchone()
                 n = _unread(c, r["id"], me["id"], now)

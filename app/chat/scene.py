@@ -135,8 +135,8 @@ def _hint(x: dict, rng: random.Random, extra: str = "") -> str:
 
 # ------------------------------------------------------------------ aufräumen und prüfen
 def tidy(t: str, x: dict, cut: bool) -> str:
-    names = [f["name"] for f in x["figs"].values()] + [f["name"].split()[0] for f in x["figs"].values()] + [x["me"]["name"], "Spieler", "Spielerin", "Nutzer"]
-    own = {x["fig"]["name"], x["fig"]["name"].split()[0]}
+    names = [f["name"] for f in x["figs"].values()] + [people.short(f["name"]) for f in x["figs"].values()] + [x["me"]["name"], "Spieler", "Spielerin", "Nutzer"]
+    own = {x["fig"]["name"], people.short(x["fig"]["name"])}
     t = _OOC.sub("", t.replace("\r", "")).strip()
     m = re.match(r"\s*(?:\*\*)?([^\n:*]{2,40})(?:\*\*)?:\s*", t)
     if m and m.group(1).strip() in own:
