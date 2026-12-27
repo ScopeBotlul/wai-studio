@@ -8,12 +8,13 @@ const MEET = {
     return `<span>🤝 <b>${esc(v.due.when)}</b> · ${esc(v.due.title)}</span><button class="btn tiny primary" data-m="play" title="Ihr spielt das Treffen gemeinsam, wie im Rollenspiel">Als Szene spielen</button>
       <button class="btn tiny" data-m="tell" title="Du schreibst kurz auf, wie es war">Danach erzählen</button><button class="btn tiny" data-m="off">Ausgefallen</button>`;
   },
-  bind(el, v) {
+  bind(el) {
     const on = (m, f) => { const b = $(`[data-m=${m}]`, el); if (b) b.onclick = f; };
-    on('home', () => CHAT.select(v.meet.home));
-    on('scene', () => CHAT.select(v.meeting));
+    // Erst beim Klick nachsehen: Die Leiste kann in zwei Chats gleich lauten
+    on('home', () => CHAT.select(CHAT.view.meet.home));
+    on('scene', () => CHAT.select(CHAT.view.meeting));
     on('play', () => this.go({ how: 'szene' }));
-    on('tell', () => this.tell(v));
+    on('tell', () => this.tell(CHAT.view));
     on('off', async () => { if (await ask('Ist das Treffen ausgefallen? Es zählt dann als nicht passiert.', { ok: 'Ausgefallen' })) this.go({ how: 'ausfall' }); });
   },
   async go(body, path = 'meet', from = CHAT.key) {
@@ -39,7 +40,7 @@ const MEET = {
     const k = CHAT.key, done = CHAT.view.meet.ended;
     return [{ label: '‹ Zurück zum Chat', act: () => CHAT.select(CHAT.view.meet.home) }, ...(done ? [] : [{ label: '⚙ Länge der Antworten …', act: () => STORY.settings() },
       { label: '🗑 Treffen abbrechen …', danger: true, act: async () => {
-        if (await ask('Die Szene verwerfen? Das Treffen steht danach wieder offen, und niemand weiß etwas davon.', { ok: 'Verwerfen', danger: true })) this.go({}, 'meet/cancel', k);
+        if (await ask('Die Szene verwerfen? Das Treffen steht danach wieder offen, und niemand weiß etwas davon.', { ok: 'Verwerfen', danger: true }) && await this.go({}, 'meet/cancel', k)) CHAT.forget(k);
       } }])];
   },
   async end() {

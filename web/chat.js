@@ -1,7 +1,7 @@
 /* Chat mit Figuren: Liste links, Gespräch in der Mitte. Der Verlauf steht nur auf dem Server, die Seite fragt nach Neuem. */
 const TICK = '<svg viewBox="0 0 12 10"><path d="M1 5.5 4.2 8.6 11 1.4"/></svg>';
 const CHAT = {
-  data: null, key: null, view: null, msgs: [], pending: [], reply: null, timer: null, listTimer: null, busyUntil: 0, typedAt: 0, loading: false, fresh: false, gen: 0,
+  data: null, key: null, view: null, msgs: [], pending: [], reply: null, timer: null, listTimer: null, busyUntil: 0, typedAt: 0, loading: false, fresh: false, gen: 0, broken: new Set(),
 
   shown() { return activeTab() === 'chat' && !document.hidden; },
 
@@ -12,9 +12,9 @@ const CHAT = {
     if (d.blocked || !d.ready || !d.me) return this.setup();
     if (!$('#ch-main')) this.frame();
     this.drawList();
-    if (this.key && this.view?.meet) return this.select(this.key);  // Szenen stehen nicht in der Liste
-    const want = this.key || localStorage.getItem('wai-chat') || '';
-    this.select((d.chats.find(c => c.key === want) || d.chats[0]).key);
+    const want = this.key || localStorage.getItem('wai-chat') || '', next = d.chats.find(c => !this.broken.has(c.key));
+    if (d.worlds.some(w => want.startsWith(w.id + '.'))) this.select(want);  // auch Szenen, die in keiner Liste stehen. Gibt es den Chat nicht mehr, merkt es poll()
+    else if (next) this.select(next.key);
   },
   async list() {
     try { this.data = await api('/api/chat'); } catch (e) { if (activeTab() === 'chat' && !$('#ch-main')) $('#chat-root').innerHTML = `<div class="card ch-setup">${esc(e.message)}</div>`; return; }
@@ -139,7 +139,7 @@ const CHAT = {
   },
   select(k) {
     const other = this.key !== k;
-    if (this.key !== k) { this.view = null; this.msgs = []; this.reply = null; this.seenId = null; $('#ch-log').innerHTML = ''; $('#ch-log')._html = ''; this.find(false); }
+    if (this.key !== k) { this.view = null; this.msgs = []; this.reply = null; this.seenId = null; $('#ch-log').innerHTML = ''; $('#ch-log')._html = ''; this.find(false); this.bar(); }
     if (this.key !== k) this.pending = this.unsent(k).map(p => ({ ...p, key: k, error: p.error || 'Noch nicht gesendet.' }));
     this.key = k; localStorage.setItem('wai-chat', k);
     const inp = $('#ch-in'); if (other || !inp.value) inp.value = this.draft(); else this.draft(inp.value); this.grow(); this.setReply(this.reply);
@@ -172,10 +172,15 @@ const CHAT = {
     const end0 = !!$('#ch-log').offsetParent && this.atEnd(), top = this.msgs[0]?.id, since = !this.fresh && this.msgs.length && !(end0 && this.msgs.length > 200) ? this.msgs[0].id : '';
     let v; try { v = await api(`/api/chat/c/${k}?tag=${encodeURIComponent(!this.fresh && this.view?.tag || '')}${since ? '&since=' + since : ''}`); this.lost = false; } catch (e) {
       if (gen !== this.gen) return;
-      if (e.status === 404) { this.key = null; localStorage.removeItem('wai-chat'); return this.open(); }
+      if (e.status === 404) {  // gelöscht. Steht er trotzdem noch in der Liste, darf open() ihn nicht gleich wieder nehmen
+        this.broken.add(k); this.key = null; localStorage.removeItem('wai-chat'); await this.open();
+        if (this.data?.chats.some(c => c.key === k)) toast('Dieser Chat lässt sich gerade nicht öffnen.', 'err');
+        return;
+      }
       this.lost = true; this.bar(); this.timer = setTimeout(() => this.poll(), 3000); return;
     }
     if (gen !== this.gen || k !== this.key) return;
+    this.broken.delete(k);
     if (!v.same && top !== this.msgs[0]?.id) return this.poll(true);  // inzwischen zu einer anderen Stelle gesprungen: diese Antwort passt nicht mehr
     const first = !this.view || this.fresh, old = this.view; this.fresh = false;
     if (v.same) this.view = { ...old, ...v, messages: undefined };
@@ -272,14 +277,13 @@ const CHAT = {
     $('[data-h=more]', el).onclick = e => this.menu(e);
   },
   bar() {
-    const el = $('#ch-bar'), n = this.view?.undo;
+    const el = $('#ch-bar'), n = this.view?.meet?.ended ? 0 : this.view?.undo, m = this.view ? MEET.bar(this.view) : '';
     const h = this.lost ? '<span class="err">Keine Verbindung zu WAI Studio. Ich versuche es weiter …</span>'
-      : n ? `<span>${n === 1 ? 'Nachricht' : n + ' Nachrichten'} gelöscht. Nach zehn Minuten ist das endgültig.</span><button class="btn tiny" data-b="undo">Rückgängig</button>`
-      : this.view && MEET.bar(this.view) ? MEET.bar(this.view)
+      : m || n ? m + (n ? `<span>${n === 1 ? 'Nachricht' : n + ' Nachrichten'} gelöscht. Nach zehn Minuten ist das endgültig.</span><button class="btn tiny" data-b="undo">Rückgängig</button>` : '')
       : this.view?.paused ? `<span>${GROUP.on(this.view) ? 'Gruppe pausiert. Hier schreibt erst wieder jemand, wenn du schreibst.' : `Kontakt pausiert. ${esc(this.view.person.name)} schreibt dir erst wieder, wenn du schreibst.`}</span><button class="btn tiny" data-b="resume">Rückgängig</button>` : '';
     if (el.dataset.h !== h) {
       el.dataset.h = h; el.innerHTML = h; el.classList.toggle('hidden', !h);
-      if (this.view) MEET.bind(el, this.view);
+      if (this.view) MEET.bind(el);
       const u = $('[data-b=undo]', el); if (u) u.onclick = () => this.act('undo');
       const r = $('[data-b=resume]', el); if (r) r.onclick = () => this.act('options', { pause: false });
     }
@@ -310,9 +314,12 @@ const CHAT = {
         this.unsent(p.key, l => l.map(x => x.uuid === p.uuid ? { ...x, refused: p.refused, error: p.error } : x)); if (p.key === this.key) this.draw(true); }
     });
   },
+  /* Rückgabe: Hat es geklappt? */
   async act(what, body = {}) {
-    try { await post(`/api/chat/c/${this.key}/${what}`, body); this.busyUntil = Date.now() + 8000; } catch (e) { toast(e.message, 'err'); what = ''; }
+    let ok = true;
+    try { await post(`/api/chat/c/${this.key}/${what}`, body); this.busyUntil = Date.now() + 8000; } catch (e) { toast(e.message, 'err'); ok = false; }
     if (this.view) this.view.tag = ''; this.poll(true);
+    return ok;
   },
   async remove(m) {
     const yes = await ask(m.meet ? 'Diesen Eintrag löschen? Dann hat es das Treffen nie gegeben, und niemand erinnert sich daran.' : `Diese Nachricht löschen?${m.me && this.view.mode !== 'rollenspiel' ? GROUP.on(this.view) ? ' Die anderen wissen dann auch nicht mehr, was darin stand.' : ` ${this.view.person.name} weiß dann auch nicht mehr, was darin stand.` : ''}`, { ok: 'Löschen', danger: true });
@@ -322,16 +329,17 @@ const CHAT = {
   // -------------------------------------------- suchen, vorspulen, Menü
   find(on) { const el = $('#ch-find'), open = !el.classList.contains('hidden'); el.classList.toggle('hidden', !on); $('#ch-hits').innerHTML = ''; const i = $('input', el); i.value = ''; if (on) i.focus(); else if (open && !modalOpen()) $('#ch-in').focus(); },
   async search(q) {
-    const el = $('#ch-hits'); if (q.trim().length < 2) { el.innerHTML = ''; return; }
-    let r; try { r = await api(`/api/chat/c/${this.key}/search?q=${encodeURIComponent(q)}`); } catch (e) { return toast(e.message, 'err'); }
-    if ($('#ch-find input').value !== q) return;
+    const el = $('#ch-hits'), k = this.key; if (q.trim().length < 2) { el.innerHTML = ''; return; }
+    let r; try { r = await api(`/api/chat/c/${k}/search?q=${encodeURIComponent(q)}`); } catch (e) { return toast(e.message, 'err'); }
+    if (k !== this.key || $('#ch-find input').value !== q) return;
     el.innerHTML = r.map(m => `<button data-to="${m.id}"><small>${m.me ? 'Du' : esc(m.who || this.view.person.name)} · ${esc(m.when)}</small>${esc(m.text)}</button>`).join('') || '<div class="hint">Nichts gefunden.</div>';
     $$('button', el).forEach(b => b.onclick = () => this.jumpTo(+b.dataset.to));
   },
   async jumpTo(id) {
     if (!id) return;
     if (!this.msgs.some(m => m.id === id)) {
-      let v; try { v = await api(`/api/chat/c/${this.key}?around=${id}`); } catch (e) { return toast(e.message, 'err'); }
+      const k = this.key; let v; try { v = await api(`/api/chat/c/${k}?around=${id}`); } catch (e) { return toast(e.message, 'err'); }
+      if (k !== this.key || !this.view) return;  // inzwischen ein anderer Chat
       this.msgs = v.messages; this.view = { ...this.view, more: v.more }; this.more = v.more; this.draw();
     }
     const el = $(`#ch-log [data-id="${id}"]`); if (!el) return toast('Diese Nachricht gibt es nicht mehr.');
@@ -369,20 +377,33 @@ const CHAT = {
       if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
       this.leave(w, false);
     } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {
-      if (!await ask('Alle Nachrichten, Erinnerungen und Sicherungen dieser Welt endgültig löschen? Das lässt sich nicht zurücknehmen.', { ok: 'Endgültig löschen', danger: true })) return;
+      if (!await ask('Alltag und Rollenspiel endgültig löschen, mit allen Chats, Geschichten, eigenen Figuren, Erinnerungen und Sicherungen? Das lässt sich nicht zurücknehmen. Was du früher mit „Von vorn beginnen“ abgelegt hast, bleibt auf diesem PC gespeichert.', { ok: 'Endgültig löschen', danger: true })) return;
       this.leave(w, true);
     } }]);
   },
   /* Geschichte oder Gruppe endgültig löschen */
   async dropChat(k, later) {
     try { if (!(await del(`/api/chat/c/${k}`)).done) toast(later); } catch (e) { return toast(e.message, 'err'); }
-    for (const x of ['draft', 'unsent']) localStorage.removeItem(`wai-chat-${x}-${k}`);
     if (this.key === k) this.key = null;
-    this.open();
+    await this.forget(k); this.open();
   },
+  /* Was der Browser von Gelöschtem noch weiß: Entwürfe und nicht Gesendetes. k: Chat oder ganze Welt, dazu alles, was aus der Liste verschwunden ist. Szenen stehen in keiner Liste, bei ihnen weiß nur der Server, ob es sie noch gibt */
+  async forget(k) {
+    const keys = () => this.data.chats.map(c => c.key), old = keys(); await this.list(); const now = keys();
+    for (const id of Object.keys(localStorage)) {
+      const x = id === 'wai-chat' ? localStorage.getItem(id) : /^wai-chat-(?:draft|unsent)-(.+)/.exec(id)?.[1]; if (!x) continue;
+      if (x === k || x.startsWith(k + '.') || !now.includes(x) && (old.includes(x) || await api(`/api/chat/c/${x}`).then(() => false, e => e.status === 404))) localStorage.removeItem(id);
+    }
+  },
+  /* forever: alle Welten, der Alltag zuletzt. Klappt vorher etwas nicht, ist der Chat noch eingerichtet, und man kann es noch einmal versuchen */
   async leave(w, forever) {
-    try { if (!(await post(`/api/chat/worlds/${w}/restart`, { forever })).done) toast('Ein anderes Programm hält noch Dateien des Chats fest. Sie werden gelöscht, sobald es geht.'); } catch (e) { return toast(e.message, 'err'); }
-    for (const c of this.data.chats.filter(c => c.world === w)) for (const x of ['draft', 'unsent']) localStorage.removeItem(`wai-chat-${x}-${c.key}`);
+    if (forever) await this.list();
+    let done = true;
+    for (const x of [...(forever ? this.data.worlds.map(x => x.id).filter(x => x !== w) : []), w]) {
+      try { done = (await post(`/api/chat/worlds/${x}/restart`, { forever })).done && done; } catch (e) { toast(e.message, 'err'); return this.open(); }
+      await this.forget(x);
+    }
+    if (!done) toast('Ein anderes Programm hält noch Dateien des Chats fest. Sie werden gelöscht, sobald es geht.');
     this.key = null; this.view = null; this.msgs = []; $('#chat-root').innerHTML = ''; this.open();
   },
 
