@@ -318,7 +318,7 @@ def _knows(c, x: dict) -> dict:
     order = [*TOPICS]
     facts = [_fact(c, x, f["id"]) | {"slot": f["slot"]} for f in mind.facts_about(c, pid, me) if f["id"] not in hidden]
     facts.sort(key=lambda f: (order.index(f["slot"]) if f["slot"] in order else 99, -f["id"]))
-    old = c.execute(f"SELECT text, w_at FROM summary WHERE chat = ? AND {db.SUMMARY} AND replaced IS NULL AND text != '' ORDER BY last DESC", (x["home"],)).fetchall()
+    old = c.execute(f"SELECT text, w_at FROM summary WHERE chat = ? AND {db.TOP} AND text != '' ORDER BY last DESC", (x["home"],)).fetchall()
     return {"facts": facts, "meetings": [_say(x, t) for t in mind.meetings(c, pid, limit=12)[::-1]], "past": [{"when": _day_label(r["w_at"], x["n"]), "text": r["text"]} for r in old], "bond": _bond(c, x), "others": _others(c, x)}
 
 

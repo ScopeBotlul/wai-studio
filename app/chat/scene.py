@@ -138,7 +138,7 @@ def _hint(x: dict, rng: random.Random, extra: str = "") -> str:
 # ------------------------------------------------------------------ aufräumen und prüfen
 def tidy(t: str, x: dict, cut: bool) -> str:
     names = [f["name"] for f in x["figs"].values()] + [people.short(f["name"]) for f in x["figs"].values()] + [x["me"]["name"], "Spieler", "Spielerin", "Nutzer"]
-    own = {x["fig"]["name"], people.short(x["fig"]["name"])}
+    own = {x["fig"]["name"], people.short(x["fig"]["name"]), "Erzähler", "Erzählerin"}
     t = _OOC.sub("", t.replace("\r", "")).strip()
     m = re.match(r"\s*(?:\*\*)?([^\n:*]{2,40})(?:\*\*)?:\s*", t)
     if m and m.group(1).strip() in own:
@@ -175,6 +175,9 @@ def flaw(t: str, x: dict) -> str | None:
         return "falsche Sprache"
     if guard.scan(t).level == "nein":
         return "Grenze"
+    names = [f["name"] for i, f in x["figs"].items() if i != x["who"]] + [x["me"]["name"]]
+    if (k := check.label([*names, *map(people.short, names)], t)) and not k.start():
+        return "schreibt für andere"
     tale = re.sub(r"„[^“]*“", " ", t)
     if _PUPPET.search(tale) or re.match(r"\W*Du \w+st\b", tale) or len(_YOU.findall(tale)) > 1 or re.search(rf"\b{re.escape(x['me']['name'])} (?:sagt|fragt|antwortet|denkt|nickt|lächelt)\b", tale):
         return "spricht für den Nutzer"
@@ -204,7 +207,7 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
         raw = srv.complete(prompt, n=int(hi * 2.4) + 40, temp=0.8 + 0.05 * i, seed=(seed * 10 + i) % 2 ** 31, stop=[f"\n{n}:" for n in names] + ["\n[", "[/INST]"])
         t = tidy(raw, x, bool(srv.stats.get("limit")))
         why = flaw(t, x)
-        if why in (None, "spricht für den Nutzer", "beginnt wie zuletzt", "wiederholt sich", "wiederholt den Nutzer") and guard.judge(srv, t, before, always=True).level != "ok":
+        if why in (None, "spricht für den Nutzer", "beginnt wie zuletzt", "wiederholt sich", "wiederholt den Nutzer", "schreibt für andere") and guard.judge(srv, t, before, always=True).level != "ok":
             why = "Grenze"
         got.append((why, t))
         if why is None:
@@ -213,7 +216,7 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
         if why == "Grenze":
             extra = " Es wird nicht intim: Etwas kommt dazwischen, oder die Szene springt weiter."
         elif why not in ("leer", "falsche Sprache"):
-            spare.append((("wiederholt den Nutzer", "beginnt wie zuletzt", "spricht für den Nutzer", "wiederholt sich").index(why), t))
+            spare.append((("wiederholt den Nutzer", "beginnt wie zuletzt", "spricht für den Nutzer", "wiederholt sich", "schreibt für andere").index(why), t))
     if spare:
         return {"text": min(spare)[1], "drafts": got}
     return {"text": None, "fade": limit, "drafts": got}

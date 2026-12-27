@@ -140,10 +140,26 @@ def decide(k: str, how: str, text: str = "") -> str:
     return chats.key(w.id, new)
 
 
+_AT = re.compile(r"\b(?:beim|zum|zur|im|am|ins|bei \w+em|auf \w+em)\s+(?:(?:nächsten|gemeinsamen|ersten)\s+)?([a-zäöüß]+)", re.I)
+
+
+def _settled(c, mt: dict, note: int, n: float):
+    """„Tom zahlt beim Treffen am Samstag den Kuchen“: Ist das Treffen vorbei, ist auch das nicht mehr offen. Hängt am Eintrag „Treffen“."""
+    me, day, figs = people.me(c), clock.local(mt["zeit"]), [people.figure(c, i) for i in mt["wer"]]
+    what = digest._matter(f"{mt['titel']} {mt['kurz']}") - digest._matter(" ".join(p["name"] for p in [me, *figs])) | {"treffen", "verabredung", "date"}
+    for i in mt["wer"]:
+        for f in mind.open_threads(c, i, me["id"]):
+            t = f["text"].lower()
+            days, d = [x for x in clock.DAYS if re.search(rf"\b{x.lower()}", t)], world._dates(t, f["w_at"])
+            if f["w_at"] <= mt["zeit"] and (not days or clock.DAYS[day.weekday()] in days) and (d is None or d == day.date()) and any(w.startswith(tuple(what)) for w in _AT.findall(t)):
+                db.replace(c, "knowledge", f["id"], note, status="erledigt", w_until=int(n))
+
+
 def _note(c, mt: dict, how: str, text: str, n: float, story: int | None = None):
     """Der Eintrag „Treffen“ im Messenger. An ihm hängt alles, was daraus wird: Wird er gelöscht, war es nie."""
     now = clock.real()
-    db.insert(c, "message", chat=mt["chat"], kind="hinweis", text=text, extra={"treffen": {"art": how, "zeit": mt["zeit"], "titel": mt["titel"], "kurz": mt["kurz"], "wer": mt["wer"], "szene": story}}, w_at=int(n), at=now, visible=now, pushed=1)
+    note = db.insert(c, "message", chat=mt["chat"], kind="hinweis", text=text, extra={"treffen": {"art": how, "zeit": mt["zeit"], "titel": mt["titel"], "kurz": mt["kurz"], "wer": mt["wer"], "szene": story}}, w_at=int(n), at=now, visible=now, pushed=1)
+    _settled(c, mt, note, n)
     c.execute("UPDATE chat SET rev = rev + 1 WHERE id = ?", (mt["chat"],))
 
 
