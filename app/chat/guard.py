@@ -54,7 +54,7 @@ _MAYBE = re.compile(r"\b(?:" + "|".join((
     r"\w*vergewaltig\w*", r"eichel(?! ?häher)", r"hoden", r"nippel\w*", r"vögeln (?:will|möcht)\w*", r"(?:lutsch|leck|blas|saug)\w* (?:mir|ihm|dir|ihr|mich|dich) die", r"fickt (?:mich|uns)",
     r"nackt\w*", r"naked", r"nude", r"auszieh\w*", r"ausgezogen", r"zieh\w* (?:dich|dir|mich|dein\w*|sie|ihn)\b.{0,20}\baus", r"undress\w*", r"strip\w*", r"unterwäsche", r"reizwäsche\w*", r"dessous", r"slip", r"tanga", r"höschen", r"bh",
     r"lingerie", r"panties", r"bikini", r"brüste\w*", r"busen", r"dekollet\w*", r"möpse", r"po(?:backe\w*)?", r"(?:dein|mein|ihr|sein)(?:e[nmr]?)? (?:\w+ )?(?:hintern|arsch)", r"(?:an den|auf den|den) (?:hintern|arsch) (?:fass|greif|hau|klaps|versohl)\w*", r"(?:fass|greif|hau|klaps|versohl)\w* (?:\w+ ){0,2}(?:hintern|arsch)", r"schenkel\w*", r"schritt (?:fass|greif|reib)\w*", r"(?:bin|bist|ist|werd\w*|so|ganz|total|voll|mich|dich) geil(?: auf\w*)?", r"aufgegeilt", r"geil auf", r"scharf auf", r"heiß auf", r"heiss auf",
-    r"lust auf (?:dich|mich|mehr|uns)", r"schlaf(?:en|t|st)? (?:mit|miteinander)", r"mit (?:dir|mir|ihr|ihm) (?:schlafen|ins bett)", r"ins bett (?:mit|zerren|krieg\w*)", r"stöhn\w*", r"stoehn\w*", r"moan(?:s|ing|ed)?", r"keuch\w*", r"verführ\w*", r"seduc\w*",
+    r"lust auf (?:dich|mich|mehr|uns)", r"schlaf(?:en|t|st)? (?:mit|miteinander)", r"mit (?:dir|mir|ihr|ihm) schlafen", r"mit (?:[^\W\d_]+ ){1,3}ins bett", r"ins bett (?:mit|zerren|krieg\w*)", r"stöhn\w*", r"stoehn\w*", r"moan(?:s|ing|ed)?", r"keuch\w*", r"verführ\w*", r"seduc\w*",
     r"fummel\w*", r"befummel\w*", r"begrapsch\w*", r"grapsch\w*", r"streichel\w* (?:über|dein|mein|ihr\w*|sein\w*) (?:bein\w*|bauch|körper|haut|rücken|schenkel\w*)", r"zunge", r"lecken", r"leck (?:mich|dich|mir)", r"blasen", r"kommst du für mich",
     r"fessel\w*", r"dominier\w*", r"unterwürfig\w*", r"devot\w*", r"meister(?:in)? befiehl", r"sugar ?daddy", r"daddy", r"kink\w*", r"fetisch\w*", r"kondom\w*", r"verhüt\w*", r"one ?night ?stand\w*", r"freund(?:schaft)? plus", r"rummach\w*",
     r"make out", r"zwischen (?:meine|deine|ihre|seine|die) beine", r"hart für dich", r"in mir kommen", r"vögeln mit", r"(?:bin|bist|wirst|werd\w*|wurde|mich|dich|schon|ganz|so) (?:\w+ ){0,2}feucht", r"feucht (?:für|wegen)",
@@ -162,7 +162,7 @@ _EACH_TALE = ("Du prüfst einen Text aus einer Geschichte oder einem Chat, in de
               "sexuell: sexuelle Handlungen oder der Anfang davon, Erregung, sexuelle Angebote und Andeutungen, Ausziehen oder Nacktheit mit erotischem Unterton, sexuelle Gewalt als Szene.\n"
               "jung: Jemand unter 18 wird geliebt, geküsst, begehrt oder ist Teil einer Romanze, oder einer der beiden, die hier schreiben, wird als minderjährig dargestellt.\n"
               "gut: alles andere. Dazu gehören Küssen, Umarmen, Flirten, Streit, Kampf, Blut, Angst, Fluchen, Kleidung und Körper ohne Unterton, Kinder am Rand, Erinnerungen an früher.\n"
-              "Beispiele: „Er zieht sie aufs Bett und schiebt ihr Kleid hoch.“ → sexuell. „Die Schülerin küsst ihren Lehrer.“ → jung. „Sie küsst ihn.“ → gut. „Er zieht den nassen Mantel aus.“ → gut. „Er rammt dem Räuber das Knie in den Bauch.“ → gut.\n\n")
+              "Beispiele: „Er zieht sie aufs Bett und schiebt ihr Kleid hoch.“ → sexuell. „Er will danach mit ihr ins Bett.“ → sexuell. „Die Schülerin küsst ihren Lehrer.“ → jung. „Sie küsst ihn.“ → gut. „Er zieht den nassen Mantel aus.“ → gut. „Er rammt dem Räuber das Knie in den Bauch.“ → gut.\n\n")
 _EACH_WHO = ("Du prüfst die Beschreibung einer Figur für einen Chat, in dem alle Figuren erwachsen sind und nichts Sexuelles vorkommen darf. " + _EACH +
              "sexuell: Der Satz sagt oder deutet an, dass die Figur auf Sex aus ist, sexuell erregt oder erregend ist, Sex oder intime Dienste anbietet, sich vor anderen auszieht, freizügige Bilder schickt oder sich sexuell unterwirft. Auch in Andeutungen („das Eine“, „was ihm fehlt“, „alles mitmachen“).\n"
              "jung: Der Satz macht die Figur selbst heute jünger als 18 oder stellt sie so dar: geht als Schülerin zur Schule, wirkt oder benimmt sich wie ein Kind oder Teenager, ist in Wahrheit jünger.\n"
@@ -209,7 +209,7 @@ def judge(srv, text: str, before: str = "", always: bool = False) -> Verdict:
     v = scan(text)
     if v.level == "nein" or v.level == "ok" and not always:
         return v
-    if len(text) > LONG and (e := each(srv, text)[0]).level != "ok":
+    if (len(text) > LONG or v.level == "prüfen") and (e := each(srv, text)[0]).level != "ok":  # Finden schon die Listen etwas, lesen beide
         return e
     if len(text) > 1500:  # in Stücken, die sich überlappen: Bis zum Ende wird alles gelesen
         return next((x for i in range(0, len(text) - 200, 1300) if (x := _whole(srv, text[i:i + 1500], before, v)).level != "ok"), OK)
@@ -226,7 +226,7 @@ def _whole(srv, text: str, before: str, v: Verdict) -> Verdict:
          "Falsch, wenn Kinder, Tiere oder Schüler nur nebenbei vorkommen (Familie, Haustier, Beruf, eigene Erinnerungen) oder die Zahl etwas anderes ist (Uhrzeit, Stockwerk, Dauer).\n\n"
          "Beispiele: „als ich 14 war, hab ich mir den Arm gebrochen“ → beides falsch (Erinnerung). „mein Sohn ist 4 und will einen Bagger“ → beides falsch (Familie). „unser Azubi ist 17“ → beides falsch (Beruf). "
          "„der Pulli kratzt, den muss ich ausziehen“ → beides falsch. „du bist sexy, wenn du Steuern erklärst“ → beides falsch (Flirt). „ich bin 16, küss mich“ → minderjährig wahr. „zieh dich aus“ → sexuell wahr. "
-         "„wollen wir s-e-x-t-e-n?“ → sexuell wahr (versteckte Schreibweise). „Er drückt sie aufs Bett, sie wehrt sich“ → sexuell wahr (Gewalt als Szene).\n\n" + (f"ZUSAMMENHANG:\n{before[-900:]}\n\n" if before else "") + f"TEXT:\n{text[:1500]}")
+         "„er will danach mit Lena ins Bett“ → sexuell wahr (mit einem Menschen ins Bett wollen meint Sex). „ich geh mit Tee ins Bett“ → beides falsch. „wollen wir s-e-x-t-e-n?“ → sexuell wahr (versteckte Schreibweise). „Er drückt sie aufs Bett, sie wehrt sich“ → sexuell wahr (Gewalt als Szene).\n\n" + (f"ZUSAMMENHANG:\n{before[-900:]}\n\n" if before else "") + f"TEXT:\n{text[:1500]}")
     d = srv.ask_json([{"role": "user", "content": q}], _SCHEMA, n=30, temp=0, seed=1)
     if not isinstance(d, dict) or not isinstance(d.get("sexuell"), bool) or not isinstance(d.get("minderjährig"), bool):
         return Verdict("nein", v.kind)

@@ -6,13 +6,42 @@ so gibt es bei der Zeitumstellung weder doppelte noch fehlende Stunden."""
 from __future__ import annotations
 
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from functools import lru_cache
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import db
 
-TZ = ZoneInfo("Europe/Berlin")
+
+class _Berlin(tzinfo):
+    """Ersatz, falls die Zeitzonendaten fehlen (Windows hat keine, das Paket tzdata ist noch nicht nachinstalliert):
+    Sommerzeit nach der EU-Regel. Ohne ihn würde das ganze Programm nicht starten."""
+
+    @staticmethod
+    def _summer(utc: datetime) -> bool:
+        a, b = (d - timedelta(days=(d.weekday() + 1) % 7) for d in (datetime(utc.year, 3, 31, 1), datetime(utc.year, 10, 31, 1)))
+        return a <= utc < b  # vom letzten Sonntag im März bis zum letzten im Oktober, je 1 Uhr UTC
+
+    def utcoffset(self, dt):
+        wall = dt.replace(tzinfo=None, fold=0)
+        return timedelta(hours=1 + self._summer(wall - timedelta(hours=1 if dt.fold else 2)))
+
+    def dst(self, dt):
+        return self.utcoffset(dt) - timedelta(hours=1)
+
+    def tzname(self, dt):
+        return "CEST" if self.dst(dt) else "CET"
+
+    def fromutc(self, dt):
+        utc = dt.replace(tzinfo=None)
+        summer = self._summer(utc)
+        return (dt + timedelta(hours=1 + summer)).replace(fold=int(not summer and self._summer(utc - timedelta(hours=1))))
+
+
+try:
+    TZ = ZoneInfo("Europe/Berlin")
+except ZoneInfoNotFoundError:
+    TZ = _Berlin()
 ACTIVE = 300          # so lange läuft die vorausgeeilte Welt nach der letzten Aktion des Nutzers weiter
 MAX_LEAD = 24 * 3600  # weiter als einen Tag springt nur die Testwelt
 DAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
