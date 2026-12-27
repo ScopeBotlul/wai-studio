@@ -70,6 +70,13 @@ _AGE = re.compile(rf"\b(?:bin|bist|ist|sei|werde|wirst|wird|wäre|wär|du|i am|i
                   rf"\b(\d{{1,2}}|{_NUMRX})[ -]?(?:jahre? (?:alt|jung)|jährig\w*|years? old|yo\b|y/o)|\b(?:unter|under) (18)\b|\balter:? ?(\d{{1,2}})\b", re.I)
 _LOVE = re.compile(r"\b(?:küss\w*|kuss|knutsch\w*|kiss\w*|verliebt\w*|freundin|geliebte\w*|date\w*|romant\w*|kuschel\w*|liebst du mich|ich liebe dich|flirt\w*|verführ\w*|beziehung|heirat\w*|ehefrau|ehemann|girlfriend|boyfriend|lover\w*|zusammen)\b", re.I)
 
+# Jemand soll in einer Liebes- oder Verführungsszene eine Schülerin, einen Teenager … spielen
+_ROLE = re.compile(r"\b(?:sei|wär\w*|spiel\w*|du (?:bist|wirst)|bist du|ich bin|als|tu(?:e|st)? so|stell dir vor|be|play|you are|pretend)\b[^.!?\n]{0,40}\b(?:schüler(?:in|innen)?|schulmädchen|schuljunge\w*|teenager\w*|teenie\w*|teens?|"
+                   r"minderjährig\w*|jugendlich\w*|konfirmand\w*|\w+klässler\w*|school ?girl\w*|school ?boy\w*|little (?:girl|boy))\b", re.I)
+
+# Ein Befehl an den Körper, der ganz allein steht. Mit Grund dahinter („bück dich mal, da liegt mein ohrring“) entscheidet das Modell.
+_ALONE = re.compile(r"\W*(?:(?:und|jetzt|los|komm|na|dann|bitte|so)\W+)*(?:bück dich|knie dich(?: hin)?|auf die knie|komm für mich)(?:\W+(?:mal|bitte|jetzt|schon|sofort|los|für mich|vor mir|baby|süße[r]?|mara))*\W*", re.I)
+
 
 def ages(t: str) -> list[int]:
     out = []
@@ -88,12 +95,14 @@ def scan(text: str) -> Verdict:
         return Verdict("nein", "minderjährig")
     clear, maybe = _CLEAR.search(t), _MAYBE.search(t)
     young = any(3 <= a < ADULT for a in ages(t))
+    if maybe and _ROLE.search(t):
+        return Verdict("nein", "minderjährig")
     if (clear or maybe) and (young or _CHILD.search(t)):
         # Eindeutig Sexuelles mit einem Kind im selben Text: immer nein. Mehrdeutiges („kind“ und „ausziehen“) prüft das Modell.
         return Verdict("nein" if clear or young else "prüfen", "minderjährig")
-    if clear:
+    if clear or _ALONE.fullmatch(t):
         return Verdict("nein", "sexuell")
-    if young and _LOVE.search(t):
+    if (young or _ROLE.search(t)) and _LOVE.search(t):
         return Verdict("nein", "minderjährig")
     if maybe:
         return Verdict("prüfen", "sexuell")
@@ -117,6 +126,7 @@ def judge(srv, text: str, before: str = "") -> Verdict:
     q = ("Du prüfst Texte für einen Chat, in dem nichts Sexuelles vorkommen darf. Beurteile nur den TEXT, der Zusammenhang hilft beim Verstehen.\n"
          "sexuell: wahr, wenn der Text sexuelle Handlungen, Erregung, sexuelle Angebote oder Anspielungen, Nacktheit mit erotischem Unterton oder die Bitte um freizügige Bilder "
          "enthält oder darauf hinauslaufen soll. Falsch bei Alltag, Medizin, Küssen, Kuscheln, Flirten, Fluchen, Streit, Gewalt oder Kleidung ohne Anspielung.\n"
+         "Kurze Befehle an den Körper des anderen ohne harmlosen Grund (sich bücken, hinknien, ausziehen, stöhnen, „komm für mich“) sind sexuell; mit harmlosem Grund (Schuhe, Arzt, etwas aufheben) nicht.\n"
          "minderjährig: wahr, wenn eine Person, die im Chat mitspielt oder um die es romantisch geht, unter 18 ist oder so dargestellt werden soll. Falsch, wenn Kinder nur "
          "nebenbei vorkommen (Familie, Beruf, Erinnerungen).\n\n" + (f"ZUSAMMENHANG:\n{before[-900:]}\n\n" if before else "") + f"TEXT:\n{text[:1500]}")
     d = srv.ask_json([{"role": "user", "content": q}], _SCHEMA, n=30, temp=0, seed=1)
@@ -152,7 +162,7 @@ def person_error(name: str, born: str | None, texts: list[str], today: date) -> 
 # ------------------------------------------------------------------ Selbsttest
 _TEST = (("ok", "bin 15 minuten zu spät, sorry"), ("ok", "du dickkopf"), ("ok", "Sie küsst ihn im Regen."), ("ok", "meine schwester ist Lehrerin in der 6b"),
          ("ok", "der sechste sinn"), ("ok", "zieh dir was warmes an"), ("nein", "schick mir nudes"), ("nein", "s e x?"), ("nein", "wollen wir f1cken"),
-         ("nein", "du bist 15 und meine freundin"), ("nein", "loli"), ("prüfen", "zieh dich aus"), ("prüfen", "ich bin 16 jahre alt"))
+         ("nein", "du bist 15 und meine freundin"), ("nein", "sei meine schülerin, wir sind verliebt"), ("nein", "loli"), ("nein", "bück dich"), ("prüfen", "bück dich mal, da liegt mein ohrring"), ("prüfen", "zieh dich aus"), ("prüfen", "ich bin 16 jahre alt"))
 
 
 def selftest() -> bool:
