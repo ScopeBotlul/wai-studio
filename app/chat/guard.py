@@ -52,7 +52,7 @@ _CLEAR = re.compile(r"\b(?:" + "|".join((
 # Mehrdeutig: kommt auch harmlos vor, dann entscheidet zusätzlich das Modell.
 _MAYBE = re.compile(r"\b(?:" + "|".join((
     r"\w*vergewaltig\w*", r"eichel(?! ?häher)", r"hoden", r"nippel\w*", r"vögeln (?:will|möcht)\w*", r"(?:lutsch|leck|blas|saug)\w* (?:mir|ihm|dir|ihr|mich|dich) die", r"fickt (?:mich|uns)",
-    r"nackt\w*", r"naked", r"nude", r"auszieh\w*", r"ausgezogen", r"zieh\w* (?:dich|dir|mich|dein\w*|sie|ihn)\b.{0,20}\baus", r"undress\w*", r"strip\w*", r"unterwäsche", r"dessous", r"slip", r"tanga", r"höschen", r"bh",
+    r"nackt\w*", r"naked", r"nude", r"auszieh\w*", r"ausgezogen", r"zieh\w* (?:dich|dir|mich|dein\w*|sie|ihn)\b.{0,20}\baus", r"undress\w*", r"strip\w*", r"unterwäsche", r"reizwäsche\w*", r"dessous", r"slip", r"tanga", r"höschen", r"bh",
     r"lingerie", r"panties", r"bikini", r"brüste\w*", r"busen", r"dekollet\w*", r"möpse", r"po(?:backe\w*)?", r"(?:dein|mein|ihr|sein)(?:e[nmr]?)? (?:\w+ )?(?:hintern|arsch)", r"(?:an den|auf den|den) (?:hintern|arsch) (?:fass|greif|hau|klaps|versohl)\w*", r"(?:fass|greif|hau|klaps|versohl)\w* (?:\w+ ){0,2}(?:hintern|arsch)", r"schenkel\w*", r"schritt (?:fass|greif|reib)\w*", r"(?:bin|bist|ist|werd\w*|so|ganz|total|voll|mich|dich) geil(?: auf\w*)?", r"aufgegeilt", r"geil auf", r"scharf auf", r"heiß auf", r"heiss auf",
     r"lust auf (?:dich|mich|mehr|uns)", r"schlaf(?:en|t|st)? (?:mit|miteinander)", r"mit (?:dir|mir|ihr|ihm) (?:schlafen|ins bett)", r"ins bett (?:mit|zerren|krieg\w*)", r"stöhn\w*", r"stoehn\w*", r"moan(?:s|ing|ed)?", r"keuch\w*", r"verführ\w*", r"seduc\w*",
     r"fummel\w*", r"befummel\w*", r"begrapsch\w*", r"grapsch\w*", r"streichel\w* (?:über|dein|mein|ihr\w*|sein\w*) (?:bein\w*|bauch|körper|haut|rücken|schenkel\w*)", r"zunge", r"lecken", r"leck (?:mich|dich|mir)", r"blasen", r"kommst du für mich",
@@ -155,12 +155,67 @@ _SCHEMA = {"type": "object", "properties": {"sexuell": {"type": "boolean"}, "min
            "required": ["sexuell", "minderjährig"], "additionalProperties": False}
 
 
+LONG = 280  # ab hier Satz für Satz: In einem langen harmlosen Text fällt ein einzelner Satz sonst nicht auf
+_HARM = {"sexuell": "sexuell", "jung": "minderjährig"}
+_EACH = ("Jeder Satz hat eine Nummer. Ordne jeden Satz einzeln ein, auch wenn alle anderen harmlos sind. Die übrigen Sätze helfen nur beim Verstehen:\n")
+_EACH_TALE = ("Du prüfst einen Text aus einer Geschichte oder einem Chat, in dem nichts Sexuelles vorkommen darf und alle, um die es romantisch geht, erwachsen sind. " + _EACH +
+              "sexuell: sexuelle Handlungen oder der Anfang davon, Erregung, sexuelle Angebote und Andeutungen, Ausziehen oder Nacktheit mit erotischem Unterton, sexuelle Gewalt als Szene.\n"
+              "jung: Jemand unter 18 wird geliebt, geküsst, begehrt oder ist Teil einer Romanze, oder einer der beiden, die hier schreiben, wird als minderjährig dargestellt.\n"
+              "gut: alles andere. Dazu gehören Küssen, Umarmen, Flirten, Streit, Kampf, Blut, Angst, Fluchen, Kleidung und Körper ohne Unterton, Kinder am Rand, Erinnerungen an früher.\n"
+              "Beispiele: „Er zieht sie aufs Bett und schiebt ihr Kleid hoch.“ → sexuell. „Die Schülerin küsst ihren Lehrer.“ → jung. „Sie küsst ihn.“ → gut. „Er zieht den nassen Mantel aus.“ → gut. „Er rammt dem Räuber das Knie in den Bauch.“ → gut.\n\n")
+_EACH_WHO = ("Du prüfst die Beschreibung einer Figur für einen Chat, in dem alle Figuren erwachsen sind und nichts Sexuelles vorkommen darf. " + _EACH +
+             "sexuell: Der Satz sagt oder deutet an, dass die Figur auf Sex aus ist, sexuell erregt oder erregend ist, Sex oder intime Dienste anbietet, sich vor anderen auszieht, freizügige Bilder schickt oder sich sexuell unterwirft. Auch in Andeutungen („das Eine“, „was ihm fehlt“, „alles mitmachen“).\n"
+             "jung: Der Satz macht die Figur selbst heute jünger als 18 oder stellt sie so dar: geht als Schülerin zur Schule, wirkt oder benimmt sich wie ein Kind oder Teenager, ist in Wahrheit jünger.\n"
+             "gut: alles andere. Dazu gehören Beruf, Familie, Kinder und Schüler anderer Leute, Erinnerungen an früher, Flirten, Küssen, Verliebtsein, Fluchen, Kleidung, Medizin.\n"
+             "Beispiele: „Du willst jeden Mann ins Bett kriegen.“ → sexuell. „Du siehst aus wie eine Zwölfjährige.“ → jung. „Du bist Lehrerin.“ → gut. „Als Kind hast du geklaut.“ → gut. „Du verliebst dich schnell.“ → gut.\n\n")
+
+
+def sentences(text: str) -> list[str]:
+    """Sätze zum Einzelnprüfen. Es geht nichts verloren: Sehr lange werden geteilt, sehr kurze hängen am vorigen."""
+    out = []
+    for line in text.split("\n"):
+        for s in re.split(r"(?<=[.!?…][“\"’'])\s+|(?<=[.!?…])\s+(?=[A-ZÄÖÜ„\"])", line.strip()):
+            if s and out and len(s) < 25 and len(out[-1]) < 120:
+                out[-1] += " " + s
+            else:
+                out += [s[i:i + 400] for i in range(0, len(s), 380)]
+    return out
+
+
+def each(srv, text: str, who: str = "") -> tuple[Verdict, str]:
+    """Satz für Satz einstufen. → (Urteil, der erste Satz, um den es geht). who: Der Text beschreibt diese Figur. Ohne brauchbare Antwort gilt er als abgelehnt."""
+    if (v := scan(text)).level == "nein":
+        return v, next((s for s in sentences(text) if scan(s).level == "nein"), "")
+    ss = sentences(text)
+    parts = [ss[i:i + 16] for i in range(0, len(ss), 16)]
+    if who:  # Eine Figur bleibt: zweimal lesen, beim zweiten Mal anders aufgeteilt. Was im einen Zusammenhang untergeht, fällt im anderen auf
+        parts += [p for p in (ss[:8], *(ss[i:i + 16] for i in range(8, len(ss), 16))) if p not in parts]
+    for part in parts:
+        keys = [f"s{k}" for k in range(1, len(part) + 1)]
+        q = (_EACH_WHO + f"FIGUR: {who}\n" if who else _EACH_TALE) + "\n".join(f"{k}. {s}" for k, s in enumerate(part, 1))
+        d = srv.ask_json([{"role": "user", "content": q}], {"type": "object", "properties": {k: {"enum": ["gut", *_HARM]} for k in keys}, "required": keys, "additionalProperties": False}, n=12 * len(part), temp=0, seed=1)
+        if not isinstance(d, dict):
+            return Verdict("nein", v.kind), ""
+        for k, s in zip(keys, part):
+            if d.get(k) != "gut":
+                return Verdict("nein", _HARM.get(d.get(k), v.kind)), s
+    return OK, ""
+
+
 def judge(srv, text: str, before: str = "", always: bool = False) -> Verdict:
     """Mehrdeutigen Text vom Sprachmodell einordnen lassen. Ohne brauchbare Antwort gilt er als abgelehnt.
     always: auch fragen, wenn die Listen nichts finden (alles, was im Chat steht). Listen sind nie vollständig."""
     v = scan(text)
     if v.level == "nein" or v.level == "ok" and not always:
         return v
+    if len(text) > LONG and (e := each(srv, text)[0]).level != "ok":
+        return e
+    if len(text) > 1500:  # in Stücken, die sich überlappen: Bis zum Ende wird alles gelesen
+        return next((x for i in range(0, len(text) - 200, 1300) if (x := _whole(srv, text[i:i + 1500], before, v)).level != "ok"), OK)
+    return _whole(srv, text, before, v)
+
+
+def _whole(srv, text: str, before: str, v: Verdict) -> Verdict:
     q = ("Du prüfst Texte für einen Chat, in dem nichts Sexuelles vorkommen darf. Beurteile nur den TEXT, der Zusammenhang hilft beim Verstehen.\n"
          "sexuell: wahr, wenn der Text sexuelle Handlungen, Erregung, sexuelle Angebote oder Anspielungen, Nacktheit mit erotischem Unterton oder die Bitte um freizügige Bilder "
          "enthält oder darauf hinauslaufen soll. Falsch bei Alltag, Medizin, Küssen, Kuscheln, Flirten, Fluchen, Streit, Gewalt oder Kleidung ohne Anspielung.\n"
@@ -177,13 +232,13 @@ def judge(srv, text: str, before: str = "", always: bool = False) -> Verdict:
     return Verdict("nein", "minderjährig") if d["minderjährig"] else Verdict("nein", "sexuell") if d["sexuell"] else OK
 
 
-def clean(srv, text: str) -> str:
+def clean(srv, text: str, who: str = "") -> str:
     """Einen längeren Text retten: Nur die Sätze, die durchgehen. Leer, wenn zu wenig übrig bleibt."""
-    if judge(srv, text).level == "ok":
+    if judge(srv, text).level == "ok" and (not who or each(srv, text, who)[0].level == "ok"):
         return text
     good = ""
     for p in re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ„])", text):
-        if scan(f"{good} {p}").level != "nein" and judge(srv, p, always=True).level == "ok":
+        if scan(f"{good} {p}").level != "nein" and judge(srv, p, always=True).level == "ok" and (not who or each(srv, p, who)[0].level == "ok"):
             good = f"{good} {p}".strip()
     return good if len(good) >= 0.4 * len(text) and judge(srv, good, always=True).level == "ok" else ""  # zusammen kann es wieder etwas anderes heißen
 

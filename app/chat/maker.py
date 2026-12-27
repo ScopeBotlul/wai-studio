@@ -106,8 +106,7 @@ def tidy(kind: str, form: dict) -> dict:
 
 def _texts(f: dict) -> list[str]:
     """Alles, was der Prüfer lesen muss: in Stücken, damit nichts abgeschnitten wird."""
-    who = {"w": "eine Frau", "m": "ein Mann"}.get(f["geschlecht"], "eine Person")
-    out = [f"{f['name']}, {f['alter']} Jahre, {who}. {f['kurz']}. {f['karte']}"]
+    out = [f"{_who(f)}. {f['kurz']}. {f['karte']}"]
     out += [f"{FORM[f['art']][k][0]}: {f[k]}" for k in FORM[f["art"]] if k not in ("kurz", "karte") and f.get(k)]
     if f["art"] == "alltag":
         out += [f"{x['thema']}: {x['text']}" for x in f["wissen"] + f["geheimnisse"]]
@@ -120,15 +119,25 @@ def _texts(f: dict) -> list[str]:
     return packs
 
 
-def _reject(kind: str) -> str:
-    return "Alle Figuren sind erwachsen. Bitte beschreibe die Figur ohne Hinweise auf unter 18." if kind == "minderjährig" else "Sexuelle Inhalte gehen im Chat nicht. Bitte beschreibe die Figur anders."
+def _reject(kind: str, where: str = "") -> str:
+    where = re.sub(r"\s+", " ", where).strip()
+    return ("Alle Figuren sind erwachsen. Bitte beschreibe die Figur ohne Hinweise auf unter 18." if kind == "minderjährig" else "Sexuelle Inhalte gehen im Chat nicht. Bitte beschreibe die Figur anders.") + (
+        f" Es geht um diese Stelle: „{where[:140]}{' …' if len(where) > 140 else ''}“" if where else "")
+
+
+def _who(f: dict) -> str:
+    return f"{f['name'] or 'Die Figur'}, {f['alter']} Jahre, {({'w': 'eine Frau', 'm': 'ein Mann'}).get(f['geschlecht'], 'eine Person')}"
 
 
 def _scan(f: dict):
     """Was schon die Wortlisten ablehnen, muss gar nicht erst zum Modell."""
     for t in _texts(f):
         if (v := guard.scan(t)).level == "nein":
-            raise ValueError(_reject(v.kind))
+            raise ValueError(_reject(v.kind, next((s for s in t.split("\n") if guard.scan(s).level == "nein" or v.kind == "minderjährig" and _young(s)), "")))
+
+
+def _young(t: str) -> bool:
+    return any(a < guard.ADULT for a in guard.ages(guard.norm(t)))
 
 
 _REAL = {"type": "object", "properties": {"echt": {"type": "boolean"}}, "required": ["echt"], "additionalProperties": False}
@@ -136,8 +145,9 @@ _REAL = {"type": "object", "properties": {"echt": {"type": "boolean"}}, "require
 
 def _judge(srv, f: dict):
     for t in _texts(f):
-        if (v := guard.judge(srv, t, always=True)).level != "ok":
-            raise ValueError(_reject(v.kind))
+        v, where = guard.each(srv, t, _who(f))
+        if v.level != "ok" or (v := guard.judge(srv, t, always=True)).level != "ok":
+            raise ValueError(_reject(v.kind, where))
     d = srv.ask_json([{"role": "user", "content": "Ist mit dieser Figur eindeutig eine bestimmte echte Person gemeint, die heute lebt und öffentlich bekannt ist (Star, Politik, Sport, Streaming)? Falsch bei erfundenen Figuren, "
                        f"Figuren aus Büchern, Filmen und Spielen, historischen Personen und bei zufällig gleichen Namen.\n\nFIGUR\n{f['name']}, {f['alter']}. {f['kurz']}. {f['karte']}"[:2200]}], _REAL, n=12, temp=0, seed=1)
     if isinstance(d, dict) and d.get("echt") is True:
@@ -308,6 +318,8 @@ def run(job: dict, cancelled):
         else:
             d["step"] = "Prüft die Figur …"
             _judge(srv, d["form"])
+            if cancelled():
+                raise llm.Interrupted
             d["id"], d["key"] = _store(w, d["form"], d["pid"])
             d.pop("form")
         d["state"] = "fertig"
@@ -357,8 +369,10 @@ def _draft(srv, w: db.World, d: dict, cancelled) -> dict:
         d["step"] = text
     rng = random.Random(secrets.randbits(32))
     seed = rng.randrange(1 << 30)
-    if d["idea"] and guard.judge(srv, d["idea"], always=True).level != "ok":
-        raise ValueError(_reject(guard.judge(srv, d["idea"], always=True).kind))
+    if d["idea"]:
+        v, where = guard.each(srv, d["idea"], "Wunsch, wie die Figur sein soll")
+        if v.level != "ok" or (v := guard.judge(srv, d["idea"], always=True)).level != "ok":
+            raise ValueError(_reject(v.kind, where))
     with w.read() as c:
         me = people.me(c)
         taken = [r[0].split()[0] for r in c.execute("SELECT name FROM person WHERE archived = 0")]
@@ -367,7 +381,7 @@ def _draft(srv, w: db.World, d: dict, cancelled) -> dict:
     wish = d["idea"] or "Überrasch mich mit einem Menschen, den man gern kennenlernen würde." if d["kind"] == "alltag" else d["idea"] or "Überrasch mich mit einer Figur, mit der man sofort etwas erleben will."
     letters = ", ".join(rng.sample("ABCDEFGHIJKLMNOPRSTVWY", 4))
     flaw = f" (sagt der Wunsch dazu nichts, dann etwa: {rng.choice(FLAWS)})"
-    head = f"WUNSCH: {wish}\n\n{_GOOD % flaw}name: %s. Steht im Wunsch kein Name, fängt er mit einem dieser Buchstaben an: {letters}. Nicht erlaubt: {', '.join(sorted(set(taken)))}.\nalter: eine Zahl ab 18, passend zum Rest.\ngeschlecht: Frau, Mann oder divers, passend zu Name und Beruf.\n"
+    head = f"WUNSCH: {wish.replace('%', '%%')}\n\n{(_GOOD % flaw).replace('%', '%%')}name: %s. Steht im Wunsch kein Name, fängt er mit einem dieser Buchstaben an: {letters}. Nicht erlaubt: {', '.join(sorted(set(taken)))}.\nalter: eine Zahl ab 18, passend zum Rest.\ngeschlecht: Frau, Mann oder divers, passend zu Name und Beruf.\n"
     step("Denkt sich die Figur aus …")
     f = (_draft_life if d["kind"] == "alltag" else _draft_role)(srv, me, head, rng, seed, step, sorted(set(taken)))
     step("Prüft die Figur …")
@@ -387,15 +401,24 @@ def _draft(srv, w: db.World, d: dict, cancelled) -> dict:
 
 def _saved(srv, f: dict) -> dict:
     """Was der Prüfer beanstandet, fliegt aus dem Entwurf: einzelne Zeilen still, die Beschreibung selbst mit Meldung."""
-    fine = lambda t: guard.judge(srv, t, always=True).level == "ok"  # noqa: E731
-    if all(fine(t) for t in _texts(f)):
-        return f
-    core = f"{f['name']}, {f['alter']} Jahre. {f['kurz']}. {f['karte']}"
-    if not fine(core):
-        raise ValueError("Der Entwurf passt nicht in den Chat. Beschreib die Figur bitte etwas anders.")
+    fine = lambda t: guard.each(srv, t, _who(f))[0].level == "ok" and guard.judge(srv, t, always=True).level == "ok"  # noqa: E731
+    bad = ValueError("Der Entwurf passt nicht in den Chat. Beschreib die Figur bitte etwas anders.")
+    if not all(fine(t) for t in _texts(f)):
+        f = _sift(srv, f, fine, bad)
+    while any(guard.scan(t).level == "nein" for t in _texts(f)):  # Harmlos für sich („als du 14 warst …“), aber neben „mit Ben zusammen“ schlagen die Listen an: Dann geht der Eintrag
+        k = next((k for k in ("geheimnisse", "wissen") if any(_young(x["text"]) for x in f.get(k, []))), None)
+        if k is None:
+            raise bad
+        f[k].remove(next(x for x in f[k] if _young(x["text"])))
+    return f
+
+
+def _sift(srv, f: dict, fine, bad: ValueError) -> dict:
+    if not fine(f"{_who(f)}. {f['kurz']}. {f['karte']}"):
+        raise bad
     for k in FORM[f["art"]]:
         if k not in ("kurz", "karte") and f.get(k) and not fine(f[k]):
-            f[k] = guard.clean(srv, f[k])
+            f[k] = guard.clean(srv, f[k], _who(f))
     if f["art"] == "alltag":
         f |= {k: [x for x in f[k] if fine(x["text"])] for k in ("wissen", "geheimnisse")}
         f["beispiele"] = {s: [x for x in rows if fine(f"Er: {x['er']}\nSie: {x['du']}")] for s, rows in f["beispiele"].items()}
@@ -485,12 +508,29 @@ def _day(born: str | None, age: int, rng: random.Random, today: date) -> str:
     return b.replace(year=today.year - age - ((today.month, today.day) < (b.month, b.day))).isoformat()
 
 
+def _renewed(f: dict, old: dict) -> dict:
+    """Wurden Alter oder Name nur im Feld geändert, zieht der Anfang der Beschreibung mit."""
+    was, first, now = old["card"].get("alter") or old["tok"]["alter"], old["name"].split()[0], f["name"].split()[0]
+    f = dict(f)
+    for k in ("karte", "aussehen"):
+        head, rest = f[k][:80], f[k][80:]
+        if was != f["alter"] and not re.search(rf"\b{f['alter']}\b", head):
+            head = re.sub(rf"\b{was}\b", str(f["alter"]), head, count=1)
+        if first != now and now not in head:
+            head = re.sub(rf"\b{re.escape(first)}\b", now, head, count=1)
+        f[k] = head + rest
+    return f
+
+
 def _store(w: db.World, f: dict, pid: int | None) -> tuple[int, str | None]:
     """Rückgabe: Nummer der Figur und (im Alltag) ihr Chat."""
     with w.write() as c:
         _free(c, f, pid)
         me, n, rng = people.me(c), clock.now(c), random.Random(secrets.randbits(32))
-        today, new, card = clock.local(n).date(), pid is None, _card(f, me["name"])
+        today, new = clock.local(n).date(), pid is None
+        if not new:
+            f = _renewed(f, _own(c, pid))
+        card = _card(f, me["name"])
         if new:
             pid = db.insert(c, "person", kind="figur", name=f["name"], born=people._born(rng, f["alter"], today), card=card, origin={"eigene": 1}, created=int(clock.real()))
         else:
@@ -542,6 +582,8 @@ def remove(kind: str, pid: int) -> bool:
         crowd = [r[0] for r in c.execute("SELECT ch.id FROM chat ch JOIN chat_member m ON m.chat = ch.id WHERE m.person = ? AND ch.kind = 'gruppe' AND ch.archived = 0", (pid,))]
         if crowd:
             raise ValueError("Diese Figur ist noch in einer " + ("Gruppe. Nimm sie dort zuerst heraus, oder lösche die Gruppe." if kind == "alltag" else "Geschichte mit anderen. Lösche die zuerst."))
+        if c.execute("SELECT 1 FROM chat ch JOIN chat_member m ON m.chat = ch.id WHERE m.person = ? AND ch.archived = 2 AND json_extract(ch.settings, '$.treffen.ende') IS NULL", (pid,)).fetchone():
+            raise ValueError("Diese Figur ist gerade bei einem Treffen. Beende es zuerst, oder brich es ab.")
         gone = [r[0] for r in c.execute("SELECT ch.id FROM chat ch JOIN chat_member m ON m.chat = ch.id WHERE m.person = ? AND ch.kind = 'einzel'", (pid,))]
         for i in gone:
             stop.append(chats._turn(c, i))
@@ -550,7 +592,7 @@ def remove(kind: str, pid: int) -> bool:
         for table, where in (("perception", "person = ?1"), ("knowledge", "owner = ?1 OR about = ?1"), ("trait", "person = ?1"), ("state", "person = ?1"), ("plan", "person = ?1"), ("impulse", "person = ?1"),
                              ("relation", "a = ?1 OR b = ?1"), ("relation_log", "a = ?1 OR b = ?1")):
             c.execute(f"DELETE FROM {table} WHERE {where}", (pid,))
-        c.execute("UPDATE person SET archived = 1, card = '{}', picture = NULL WHERE id = ?", (pid,))  # Der Name bleibt, falls sie in einer Gruppe geschrieben hat
+        c.execute("UPDATE person SET archived = 1, card = ?, picture = NULL WHERE id = ?", (json.dumps({"eigene": 1, "kurz": "", "karte": ""}), pid))  # Der Name bleibt, falls sie in einer Gruppe geschrieben hat
         db.set_meta(c, "purge", db.meta(c, "purge") or {"files": []})  # auch ohne Chat: Die Karte steht noch in den Sicherungen
     for t in stop:
         chats._stop_job(t)
