@@ -31,8 +31,8 @@ PHOTO = {"name": "RealVisXL V5.0", "by": "SG161222", "license": "OpenRAIL++", "r
 
 PACKAGES = {
     "runtime": {
-        "name": "Laufzeit (llama.cpp)", "need": True, "disk": 1_550_000_000,
-        "desc": "Das Programm, das die Sprachmodelle auf der Grafikkarte ausführt. Läuft nur auf diesem PC, ohne Internet.",
+        "name": "Programm für Sprachmodelle", "need": True, "part": "chat", "disk": 1_550_000_000,
+        "desc": "Lässt das Sprachmodell auf deiner Grafikkarte laufen (llama.cpp). Arbeitet nur auf diesem PC, ohne Internet.",
         "files": [
             (_GH + f"llama-{BUILD}-bin-win-cuda-12.4-x64.zip", f"llama-{BUILD}-bin-win-cuda-12.4-x64.zip", 389543210,
              "3295675782a69300436556f588fc56c3bd09200c6c9a259aca1114c0bcd56654"),
@@ -41,8 +41,8 @@ PACKAGES = {
         ],
     },
     "gemma26": {
-        "name": "Gemma 4 26B", "need": True, "license": "Apache 2.0", "by": "Google / Unsloth",
-        "desc": "Das Sprachmodell für alle Figuren. Was nicht auf die Grafikkarte passt, rechnet der Prozessor mit.",
+        "name": "Sprachmodell", "need": True, "part": "chat", "license": "Apache 2.0", "by": "Google / Unsloth",
+        "desc": "Damit denken und schreiben alle Figuren (Gemma 4 26B). Was nicht auf die Grafikkarte passt, rechnet der Prozessor mit.",
         "files": [
             (_HF.format("unsloth/gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf"),
              "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf", 13597177568,
@@ -50,8 +50,8 @@ PACKAGES = {
         ],
     },
     "painted": {
-        "name": "PaintedFantasy 24B", "need": False, "license": "MIT", "by": "zerofata",
-        "desc": "Schreibt im Rollenspiel lebendiger. Braucht rund 12 GB freien Grafikspeicher. Ohne dieses Modell spielt Gemma auch dort.",
+        "name": "Sprachmodell für Geschichten", "need": False, "part": "rollenspiel", "license": "MIT", "by": "zerofata",
+        "desc": "Schreibt im Rollenspiel lebendiger (PaintedFantasy 24B). Braucht rund 12 GB freien Grafikspeicher. Ohne dieses Paket übernimmt das Sprachmodell von oben auch die Geschichten.",
         "files": [
             (_HF.format("zerofata/MS3.2-PaintedFantasy-v4.1-24B-GGUF", "MS3.2-PaintedFantasy-v4.1-24B-IQ3_M.gguf"),
              "MS3.2-PaintedFantasy-v4.1-24B-IQ3_M.gguf", 10650950912,
@@ -59,13 +59,13 @@ PACKAGES = {
         ],
     },
     "foto": {
-        "name": f"Fotos ({PHOTO['name']})", "need": False, "license": PHOTO["license"], "by": PHOTO["by"],
-        "desc": "Damit schicken dir die Figuren im Alltag Fotos und bekommen ein Profilbild. Braucht rund 8 GB Grafikspeicher und dazu die Bildprüfung.",
+        "name": "Fotomodell", "need": False, "part": "bilder", "license": PHOTO["license"], "by": PHOTO["by"],
+        "desc": f"Damit schicken dir die Figuren im Alltag Fotos und bekommen ein Profilbild ({PHOTO['name']}). Braucht rund 8 GB Grafikspeicher und dazu die Bildprüfung.",
         "files": [(_HF.format(PHOTO["repo"], PHOTO["source"]), PHOTO["file"], PHOTO["size"], PHOTO["sha"])],
     },
     "fotocheck": {
-        "name": "Bildprüfung", "need": False, "license": "Apache 2.0", "by": "Falconsai, Marqo, SmilingWolf",
-        "desc": "Prüft jedes Bild im Chat, bevor du es siehst: keine freizügigen Bilder, nur Erwachsene. Läuft nur auf diesem PC. Ohne sie gibt es im Chat keine Bilder.",
+        "name": "Bildprüfung", "need": False, "part": "bilder", "license": "Apache 2.0", "by": "Falconsai, Marqo, SmilingWolf",
+        "desc": "Prüft jedes Bild im Chat, bevor du es siehst: keine freizügigen Bilder, nur Erwachsene. Läuft nur auf diesem PC. Ohne sie gibt es im Chat keine Bilder. Für Bilder im Rollenspiel genügt sie, dort malt dein Bild-Modell.",
         "files": [
             (_HF.format("Falconsai/nsfw_image_detection", "model.safetensors"), "falconsai.safetensors", 343223968, "97b2ce64ec146884b37f98ee7944ca4891aa72f6827dc0cb10684a1cbecd5830"),
             (_HF.format("Marqo/nsfw-image-detection-384", "model.safetensors"), "marqo_384.safetensors", 22404720, "6bf2e0f64a1d20169736c2836e3a787b12379fdc08ba87f7d94a7a3d58eeefce"),
@@ -74,6 +74,7 @@ PACKAGES = {
         ],
     },
 }
+RESERVE = 1_000_000_000  # so viel bleibt auf dem Laufwerk mindestens frei
 _dl: dict[str, dict] = {}
 _lock = threading.Lock()
 
@@ -143,11 +144,11 @@ def status() -> dict:
     for pid, p in PACKAGES.items():
         ok = installed(pid)
         d = _dl.get(pid) or {}
-        out.append({"id": pid, "name": p["name"], "desc": p["desc"], "need": p["need"], "installed": ok,
+        out.append({"id": pid, "name": p["name"], "desc": p["desc"], "need": p["need"], "part": p["part"], "installed": ok, "disk": 0 if ok else p.get("disk", 0),
                     "license": p.get("license"), "by": p.get("by"), "size": sum(f[2] for f in p["files"]),
                     "missing": 0 if ok else _missing(pid), "download": {k: v for k, v in d.items() if k != "cancel"}})
     return {"blocked": blocked(), "ready": ready(), "packages": out, "zips": sum(z.stat().st_size for z in _zips()),
-            "free": shutil.disk_usage(MODELS_DIR).free}
+            "free": shutil.disk_usage(MODELS_DIR).free, "reserve": RESERVE, "drive": Path(MODELS_DIR).resolve().drive}
 
 
 # ------------------------------------------------------------------ Laden
@@ -160,7 +161,7 @@ def download(pid: str):
         if installed(pid) or _dl.get(pid, {}).get("status") in ("startet", "lädt", "prüft", "entpackt"):
             return
         busy = [q for q, d in _dl.items() if d["status"] in ("startet", "lädt", "prüft", "entpackt")]
-        need = sum(_missing(q) + PACKAGES[q].get("disk", 0) for q in [pid, *busy]) + 1_000_000_000
+        need = sum(_missing(q) + PACKAGES[q].get("disk", 0) for q in [pid, *busy]) + RESERVE
         free = shutil.disk_usage(MODELS_DIR).free
         if free < need:
             raise ValueError(f"Zu wenig Platz auf dem Laufwerk: {free / 1e9:.1f} GB frei, gebraucht werden {need / 1e9:.1f} GB"

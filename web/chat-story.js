@@ -119,8 +119,7 @@ const STORY = {
   },
   menu() {
     const v = CHAT.view, k = CHAT.key;
-    return [{ label: '⚙ Szene und Länge …', act: () => this.settings() }, ...PHOTO.menu(v),
-      { label: '✚ Neue Geschichte …', act: () => this.create() },
+    return ['Geschichte', { label: '⚙ Szene …', act: () => this.settings() }, ...PHOTO.menu(v),
       { label: '🗑 Geschichte löschen …', danger: true, act: async () => {
         if (!await ask(`„${CHAT.title(v)}“ endgültig löschen, auch aus den Sicherungen? Das lässt sich nicht zurücknehmen.`, { ok: 'Endgültig löschen', danger: true })) return;
         CHAT.dropChat(k, 'Die Geschichte ist gelöscht. Ihre Sicherungen verschwinden, sobald sie niemand mehr festhält.');

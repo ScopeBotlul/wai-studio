@@ -160,6 +160,7 @@ class Server:
         self.load_s = 0.0
         self.used = 0.0            # Zeitpunkt der letzten Anfrage
         self.stats: dict = {}      # Zahlen der letzten Antwort
+        self.loading = False       # wird gerade gestartet, das dauert je nach Laufwerk bis zu einer Minute
         self._p: subprocess.Popen | None = None
         self._port, self._key = 0, ""
         self._state = threading.RLock()     # Start und Ende
@@ -189,6 +190,7 @@ class Server:
             p = plan(mid, vram_free(), ram_free())
             for attempt in range(3):
                 try:
+                    self.loading = True
                     self._start(mid, p, cancelled)
                     break
                 except MemoryError:  # knapper als gedacht: mehr auf den Prozessor bzw. kleinerer Kontext
@@ -197,6 +199,8 @@ class Server:
                     if attempt == 2 or ("moe" not in s and p["ctx"] <= min(s["need"])) or ("moe" in s and p["cpu"] >= s["moe"]):
                         raise NoRoom("Der Speicher der Grafikkarte reicht gerade nicht für das Sprachmodell.") from None
                     p = {"ctx": p["ctx"], "cpu": min(s["moe"], p["cpu"] + 4)} if "moe" in s else {"ctx": min(s["need"]), "cpu": 0}
+                finally:
+                    self.loading = False
             self.used = time.monotonic()
             if not self._watching:
                 self._watching = True

@@ -146,7 +146,7 @@ def answers(k: str, mid: int) -> dict:
             d = json.loads(r["text"])
             out.append({"who": names.get(d["wer"], ""), "texts": d["msgs"], "chat": False})
     d = next((d for d in _work.values() if d["key"] == (w.id, chat, cut)), {"state": "fertig"})
-    return {"asked": [m["text"] for m in asked], "answers": out, "state": d["state"], "error": d.get("error", ""), "most": ANSWERS}
+    return {"asked": [m["text"] for m in asked], "answers": out, "state": d["state"], "wait": jobs.ahead(d.get("job")), "error": d.get("error", ""), "most": ANSWERS}
 
 
 def again(k: str, mid: int):

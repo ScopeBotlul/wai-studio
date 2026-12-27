@@ -10,15 +10,15 @@ const LAB = {
     return Object.values(by).map(w => `<div class="lab-box" title="${esc(w.title)}: Nichts hiervon kommt im echten Chat an"><div class="ch-group"><span>🧪 ${esc(w.title)}</span></div>${w.chats.map(item).join('')}</div>`).join('')
       + '<button class="lab-door" id="lab-door" title="Welten und Sicherungen"><i>💾</i><span>Welten und Sicherungen</span></button>';
   },
-  /* Weitere Punkte für die Menüs der echten Chats, vor dem ersten roten */
+  /* Weitere Punkte für die Menüs der echten Chats. Das Rote steht abgesetzt ganz unten */
   add(items) {
     const more = [...(CHAT.view.mode === 'rollenspiel' ? [] : [{ label: '🧪 Testwelt aus jetzigem Stand …', act: () => this.create() }]), this.asText(), { label: '💾 Welten und Sicherungen …', act: () => this.worlds() }];
-    const at = items.findIndex(i => i.danger); return at < 0 ? [...items, ...more] : [...items.slice(0, at), ...more, ...items.slice(at)];
+    return [...items.filter(i => !i.danger), 'Verwalten', ...more, '-', ...items.filter(i => i.danger)];
   },
-  asText() { const k = CHAT.key; return { label: '⬇ Als Textdatei speichern', act: () => this.text(k) }; },
+  asText() { const k = CHAT.key; return { label: '⬇ Als Textdatei speichern …', act: () => this.text(k) }; },
   menu(v) {
-    return [...(GROUP.on(v) ? [] : [{ label: '⚙ Von sich aus schreiben …', act: () => CHAT.options() }]), this.asText(), { label: '💾 Welten und Sicherungen …', act: () => this.worlds() },
-      { label: '🗑 Testwelt löschen …', danger: true, act: () => this.remove(v.lab.world, v.lab.title) }];
+    return [GROUP.on(v) ? 'Gruppe' : 'Figur', ...(GROUP.on(v) ? [] : [{ label: '⚙ Einstellungen …', act: () => CHAT.options() }]), ...PHOTO.menu(v), INSIGHT.item(), REFLECT.item(), 'Verwalten', this.asText(), { label: '💾 Welten und Sicherungen …', act: () => this.worlds() },
+      '-', { label: '🗑 Testwelt löschen …', danger: true, act: () => this.remove(v.lab.world, v.lab.title) }];
   },
   /* Oranger Rahmen und Leiste über dem Verlauf */
   frame(v) {
@@ -82,7 +82,7 @@ const LAB = {
     const draw = () => {
       $('#lab-ask', el).innerHTML = d.asked.map(bubble).join(''); let n = 0;
       $('#lab-answers', el).innerHTML = d.answers.map(a => `<div class="lab-card ${a.chat ? 'now' : ''}"><small>${a.chat ? 'Im Chat' : 'Versuch ' + ++n} · ${esc(a.who)}</small>${a.texts.map(bubble).join('') || '<i class="hint">gelesen, keine Antwort</i>'}</div>`).join('')
-        + (d.state === 'läuft' ? '<div class="lab-card"><small>Schreibt …</small><div class="ch-b ch-dots"><i></i><i></i><i></i></div></div>' : '');
+        + (d.state === 'läuft' ? `<div class="lab-card"><small>${d.wait ? esc(d.wait) : 'Schreibt …'}</small>${d.wait ? '' : '<div class="ch-b ch-dots"><i></i><i></i><i></i></div>'}</div>` : '');
       $('#lab-most', el).textContent = n >= d.most ? `Es bleiben die letzten ${d.most} Versuche stehen.` : ''; more.disabled = d.state === 'läuft';
     };
     const load = async () => { try { d = await api(`${url}/${m.id}`); } catch (e) { if (gen === MODAL_GEN) toast(e.message, 'err'); return false; } if (gen !== MODAL_GEN) return false; draw(); return true; };

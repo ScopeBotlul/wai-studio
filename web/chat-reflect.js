@@ -1,5 +1,6 @@
 /* In Ruhe prüfen: Nachrichten markieren, das Modell sieht sich den Ausschnitt unparteiisch an. Dazu die Hinweise zum Ton in den Einstellungen des Chats. Nur am PC. */
 const REFLECT = {
+  item() { return { label: '⚖ In Ruhe prüfen …', act: () => this.begin() }; },
   key: null, on: new Set(), last: null,  // key: Chat, in dem gerade markiert wird; last: zuletzt angetippt (für Umschalt + Klick)
 
   // -------------------------------------------- markieren
@@ -39,7 +40,7 @@ const REFLECT = {
       r.classList.toggle('rf-yes', yes); r.tabIndex = 0; r.setAttribute('role', 'checkbox'); r.setAttribute('aria-checked', yes);
     });
     const n = this.on.size;
-    $('#rf-count').textContent = n ? `${n === 1 ? 'Eine Nachricht' : n + ' Nachrichten'} markiert. Tippe an, worum es noch geht.` : 'Tippe die Nachrichten an, um die es geht.';
+    $('#rf-count').textContent = n ? `${n === 1 ? 'Eine Nachricht' : n + ' Nachrichten'} markiert. Klick an, worum es noch geht.` : 'Klick die Nachrichten an, um die es geht.';
     $('#rf-go').disabled = !n;
   },
   stop() {
