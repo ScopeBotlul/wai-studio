@@ -32,7 +32,7 @@ def _f(names: str, **inside) -> dict:
 _PERSON = _f("id name about picture gone")
 _CHAT = _f("key kind mode title about names picture pictures unread at typing", last=_f("text me who"))
 _LIST = _f("blocked ready", me=_f("name"), chats=_CHAT)
-_MESSAGE = _f("id me who kind text at uuid blocked edited", reply=_f("id text me who"), meet=_f("how title when scene"), picture=_f("url w h alt check"))
+_MESSAGE = _f("id me who kind text at uuid blocked edited", help=_f("title text", contacts=_f("name number about")), reply=_f("id text me who"), meet=_f("how title when scene"), picture=_f("url w h alt check"))
 _VIEW = _f("tag same typing seen unread paused undo writer meeting mode group title scene more me", clock=_f("now label lead paused"), options=_f("id label text"), busy=_f("who again"),
            status=_f("state text again"), due=_f("title when early"), meet=_f("home when ended"), versions=_f("id n of"), people=_PERSON, person=_PERSON | _f("start"), messages=_MESSAGE,
            photo=_f("lack oops", wait=_f("kind text")))

@@ -65,6 +65,12 @@ def chat_seen(k: str, body: dict = Body(...)):
     return {"ok": True}
 
 
+@shared.post("/c/{k}/helped")
+def chat_helped(k: str):
+    _call(chats.helped, k)
+    return {"ok": True}
+
+
 @shared.post("/c/{k}/first")
 def chat_first(k: str):
     _call(chats.ask_first, k)

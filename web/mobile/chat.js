@@ -297,13 +297,14 @@ const Chat = {
       if (m.kind === 'gelesen') { h += '<div class="c-read">gelesen</div>'; prev = null; continue; }
       const pic = m.kind === 'video' ? '<i class="c-none">🎬 Video, am PC zu sehen</i>' : m.picture || m.kind === 'bild' ? this.shot(m.picture) : '';
       if (tale) {
-        h += `<div class="c-row tale${m.me ? ' me' : ''}${v.busy?.again === m.id ? ' stale' : ''}" data-id="${m.id}"><div class="c-b"><div class="c-name" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}${m.edited ? ' <small>geändert</small>' : ''}</div>${this.story(m.text)}${pic}</div></div>`;
+        h += `<div class="c-row tale${m.me ? ' me' : ''}${v.busy?.again === m.id ? ' stale' : ''}" data-id="${m.id}"><div class="c-b"><div class="c-name" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}${m.edited ? ' <small>geändert</small>' : ''}</div>${this.story(m.text)}${pic}</div></div>` + this.worry(m.help);
         continue;
       }
       const joined = prev && prev.who === m.who && m.at - prev.at < 180, face = group && !m.me; prev = m;
       h += `<div class="c-row${m.me ? ' me' : ''}${joined ? ' joined' : ''}" data-id="${m.id}">${face ? joined ? '<span class="c-av gap"></span>' : this.face(this.by(m), this.person(m.who).picture) : ''}<div class="c-b${m.kind === 'bild' ? ' shot' : ''}">${face && !joined ? `<div class="c-name" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}</div>` : ''}${
         m.reply ? `<div class="c-q" data-a="goto" data-to="${m.reply.id}">${m.reply.id ? `<b>${esc(this.by(m.reply))}</b> ` : ''}${esc(m.reply.text)}</div>` : ''}${pic}${lines(m.text)}<span class="c-time">${new Date(m.at * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}${
-        m.me ? `<i class="${m.id <= v.seen ? 'on' : ''}" aria-label="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${this.TICK}${m.id <= v.seen ? this.TICK : ''}</i>` : ''}</span></div></div>`;
+        m.me ? `<i class="${m.id <= v.seen ? 'on' : ''}" aria-label="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${this.TICK}${m.id <= v.seen ? this.TICK : ''}</i>` : ''}</span></div></div>` + this.worry(m.help);
+      if (m.help) prev = null;
     }
     for (const p of out) h += `<div class="c-row me${tale ? ' tale' : p === out[0] ? '' : ' joined'}"><div class="c-b wait">${tale ? this.story(p.text) : lines(p.text)}<span class="c-time">${p.error ? '' : this.lost ? 'wartet auf Verbindung' : 'wird gesendet …'}</span></div></div>`
       + (p.error ? `<div class="c-mitte err">${esc(p.error)}<div class="row"><button class="btn small" data-a="${p.refused ? 'edit' : 'again'}" data-u="${esc(p.uuid)}">${p.refused ? 'Bearbeiten' : 'Nochmal senden'}</button><button class="btn small" data-a="drop" data-u="${esc(p.uuid)}">Verwerfen</button></div></div>` : '');
@@ -321,6 +322,10 @@ const Chat = {
     if (log._html !== h) { const top = log.scrollTop; log._html = h; log.innerHTML = h; if (!end) log.scrollTop = top; }
     if (end) log.scrollTop = log.scrollHeight;
     this.hang();
+  },
+  /* Eine Nachricht klingt nach echter Not: Hier steht, welche Menschen jetzt zuhören. Antippen ruft an */
+  worry(h) {
+    return !h ? '' : `<section class="c-help" aria-label="Hilfe"><b>${esc(h.title)}</b><p>${esc(h.text)}</p>${h.contacts.map(c => `<a href="tel:${c.number.replace(/\D/g, '')}"><strong>📞 ${esc(c.number)}</strong><span>${esc(c.name)}</span><small>${esc(c.about)}</small></a>`).join('')}<button class="btn small" data-a="helped">Ausblenden</button></section>`;
   },
   /* Rollenspiel, unter dem letzten Beitrag: Fassungen, Nochmal, Weiter */
   tools(m) {
@@ -430,7 +435,7 @@ const Chat = {
     if (a === 'scene') this.open(b.dataset.k);
     if (a === 'pic' && m) this.pic(m);
     if (a === 'first') { if (this.v.group) this.watch({ n: 2 }); else this.act('first'); }
-    if (a === 'retry' || a === 'skip' || a === 'on') this.act(a);
+    if (a === 'retry' || a === 'skip' || a === 'on' || a === 'helped') this.act(a);
     if (a === 'anew') this.act('again');
     if (a === 'version') this.act('version', { id, n: +b.dataset.n });
     if (a === 'again' && p) { p.error = null; this.store(); this.draw(true); this.flush(); }

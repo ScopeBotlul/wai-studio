@@ -16,7 +16,7 @@ import uuid as uuidlib
 from .. import config, notify, nvml
 from ..engine import ENGINE, is_chat
 from ..jobqueue import LOW
-from . import clock, db, digest, export, group, guard, jobs, lab, llm, meet, mind, packages, people, photo, scene, turn, world
+from . import care, clock, db, digest, export, group, guard, jobs, lab, llm, meet, mind, packages, people, photo, scene, turn, world
 
 SETTLE = 1.2          # so lange nach der letzten Nachricht wartet die Antwort
 SETTLE_TYPING = 2.5   # … wenn der Nutzer gerade weiterschreibt
@@ -136,13 +136,15 @@ def send(k: str, text: str, uid: str, reply: int | None = None) -> dict:
         raise ValueError("Die Nachricht hat keine gültige Kennung.")
     v = guard.scan(text)
     if v.level == "nein" and v.kind == "minderjährig":
-        raise ValueError("Das geht hier nicht: Alle Figuren sind erwachsen, und dabei bleibt es.")
+        raise ValueError(care.REFUSED if care.unclear(text, True) else "Das geht hier nicht: Alle Figuren sind erwachsen, und dabei bleibt es.")
     extra = {} if v.level == "ok" else {"schutz": "prüfen" if v.level == "prüfen" else "sexuell"}
     with w.write() as c:
         old = c.execute("SELECT id FROM message WHERE uuid = ?", (uid,)).fetchone()
         if old:
             return {"id": old["id"], "neu": False}
         tale = scene.is_tale(w, c, chat)
+        if not tale and care.danger(text):  # Der Hinweis auf Hilfe wartet nicht auf das Modell. In Geschichten entscheidet es, wer gemeint ist
+            extra["not"] = "gefahr"
         if (meet.of(c, chat) or {}).get("ende"):
             raise ValueError("Dieses Treffen ist vorbei. Schreib im Chat weiter.")
         if clock.paused(c):
@@ -815,6 +817,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
         if w.kind == "test":
             out["lab"] = lab.info(w)
         out |= {"mode": "rollenspiel" if tale else "alltag", "group": ch["kind"] == "gruppe", "title": ch["title"]}
+        worry = next((r["id"] for r in reversed(rs) if r["sender"] == me["id"] and care.box(json.loads(r["extra"]))), 0)  # einmal, unter der letzten Nachricht, die danach klingt
         if tale or out["group"]:
             gone = [i for i in mind.names(c, chat) if i not in there and i != me["id"]]  # wer nicht mehr dabei ist, behält an seinen Nachrichten den Namen
             out["people"] = [{"id": f["id"], "name": f["name"], "about": people.fill(f["card"]["kurz"], f["tok"]), "picture": f["picture"], "gone": f["id"] in gone} for f in (people.figure(c, i) for i in there + gone)]
@@ -825,9 +828,17 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
             if v:
                 now_at = json.loads(c.execute("SELECT extra FROM message WHERE id = ?", (v["message"],)).fetchone()[0]).get("fassung", 1)
                 out["versions"] = {"id": v["message"], "n": now_at, "of": v["n"]}
-        return out | {"messages": [_message(r, me["id"], replies, w.id) | pics.get(r["id"], {}) for r in rs], "more": more, "me": me["name"],
+        return out | {"messages": [_message(r, me["id"], replies, w.id) | pics.get(r["id"], {}) | ({"help": care.box(json.loads(r["extra"]), tale)} if r["id"] == worry else {}) for r in rs], "more": more, "me": me["name"],
                       "person": {"id": who, "name": fig["name"], "about": people.fill(fig["card"]["kurz"], fig["tok"]), "picture": fig["picture"],
                                  "start": "" if tale else people.fill(fig["card"].get("anfang", {}).get("kurz", ""), me["tok"])}}
+
+
+def helped(k: str):
+    """Hinweis auf Hilfe ausblenden. Bei der nächsten Nachricht, die nach Not klingt, ist er wieder da."""
+    w, chat = find(k)
+    with w.write() as c:
+        c.execute("UPDATE message SET extra = json_set(extra, '$.not_weg', 1) WHERE chat = ? AND (json_extract(extra, '$.not') != '' OR json_extract(extra, '$.schutz') = 'minderjährig')", (chat,))
+    changed(w.id, chat)
 
 
 def seen(k: str, mid: int):

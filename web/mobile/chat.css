@@ -65,6 +65,9 @@ body.out #chat, body.boot #chat { display: none; }
 .c-q { border-left: 3px solid var(--accent); padding: 2px 8px; margin-bottom: 4px; font-size: 14px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .c-q b { color: var(--text); font-weight: 600; }
 .c-none { display: block; color: var(--muted); }
+.c-help { flex: none; margin: 14px 0; padding: 14px; border: 1px solid var(--accent); border-radius: 14px; background: var(--panel); font-size: 15px; }
+.c-help > b { font-size: 17px; } .c-help p { margin: 6px 0 12px; } .c-help a { display: block; margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: var(--panel2); color: var(--text); text-decoration: none; }
+.c-help strong { display: block; font-size: 18px; } .c-help span { font-weight: 600; } .c-help small { display: block; color: var(--muted); font-size: 13px; } .c-help .btn { margin-top: 6px; }
 /* Bilder: Breite und Höhe stehen fest (--r: Höhe durch Breite), bevor sie geladen sind */
 .c-pic { --w: min(62vw, 250px); position: relative; display: block; width: var(--w); height: calc(var(--w) * var(--r)); padding: 0; border: 0; border-radius: 14px; overflow: hidden; background: var(--panel); }
 .c-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }

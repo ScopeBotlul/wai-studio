@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 import re
 
-from . import check, clock, db, people, photo, world
+from . import care, check, clock, db, people, photo, world
 
 HISTORY = 7000       # so viele Tokens (geschätzt) darf der Verlauf haben
+SERIOUS = 3 * 3600   # so lange bleibt ein ernster Satz des Nutzers für die Figur ernst
 SILENT = 15          # höchstens einmal in so vielen Zügen liest sie nur
 FEELINGS = ("froh", "gerührt", "genervt", "gekränkt", "wütend", "traurig", "besorgt", "eifersüchtig")
 CORE = ("beruf", "alter", "geburtstag", "wohnort", "familie", "freunde", "haustier")
@@ -72,8 +73,8 @@ def usable(extra: dict) -> bool:
 
 def shown(m, me_name: str) -> str | None:
     """Text einer Nachricht des Nutzers, wie das Modell ihn sehen darf. None: gar nicht (auch, solange er noch zu prüfen ist)."""
-    if m["extra"].get("schutz") == "sexuell":
-        return people.fill(NOTE["sexuell"], {"me": me_name})
+    if m["extra"].get("schutz") == "sexuell":  # Steckt dahinter ein Übergriff oder eine Krankheit, wird niemand dafür abgewimmelt
+        return people.fill(care.NOTE.get(m["extra"].get("not")) or NOTE["sexuell"], {"me": me_name})
     if not usable(m["extra"]):
         return None
     return (f"(Antwort auf „{m['quote']}“) " if m.get("quote") else "") + m["text"]
@@ -400,6 +401,8 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
         extra.insert(0, people.fill("Heute hat {me} Geburtstag" + (", gratuliert hast du schon." if done else "."), me["tok"]))
     if th := None if own else threads(c, fig, me, about, away, n):
         extra.append(f"Noch offen zwischen euch (Stand {clock.ago(th['w_at'], n)}): {th['text']}")
+    if serious := care.talk([m for m in ms if m["sender"] == me["id"] and (m["id"] > (mine[-1]["id"] if mine else 0) or m["w_at"] > n - SERIOUS)]):
+        extra.insert(0, people.fill(serious, me["tok"]))
     knows = {f["slot"]: f["text"] for f in facts if f["slot"] in ("beruf", "alter", "wohnort")}
     said = "\n".join(t for w, t in turns if w == "ich")
     hers = [t for w, t in turns if w == "sie"]
@@ -407,9 +410,9 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
             "system": system(fig, rel["stage"], me, facts_text), "state": state, "calm": calm, "doing": doing, "extra": extra, "knows": knows, "said": said, "now": n, "thread": own.get("thread") if own else th and th["id"], "lived": lived,
             "own": people.fill(own["text"], me["tok"] | fig["tok"]) if own else None,
             "told": "\n".join([facts_text, *(f["text"] for f in facts), *(t for w, t in turns[:len(turns) - len(new)] if w == "ich")]),
-            "may_be_silent": bool(own) and own["key"] == "nachtrag" or bool(new) and not check.is_question(query) and len(hers) >= 3 and [] not in hers[-SILENT:],
+            "may_be_silent": bool(own) and own["key"] == "nachtrag" or bool(new) and not serious and not check.is_question(query) and len(hers) >= 3 and [] not in hers[-SILENT:],
             "fresh": [m["id"] for m in after if m["kind"] == "text" and "schutz" not in m["extra"]],
-            "check_ids": [m["id"] for m in ms if m["sender"] == me["id"] and m["extra"].get("schutz") == "prüfen"],
+            "check_ids": [m["id"] for m in ms if m["sender"] == me["id"] and m["extra"].get("schutz") == "prüfen"], "care": care.open_ids(ms, me["id"]),
             "last_mine": mine[-1]["id"] if mine else 0, "last": query, "asks": query, "cue": "", "group": None, "names": {me["id"]: me["name"], who: fig["name"]}}
 
 

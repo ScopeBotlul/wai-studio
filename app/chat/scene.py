@@ -10,7 +10,7 @@ import random
 import re
 from difflib import SequenceMatcher
 
-from . import check, clock, db, guard, jobs, mind, packages, people, turn, world
+from . import care, check, clock, db, guard, jobs, mind, packages, people, turn, world
 
 TRIES = 4
 ROUND = 2        # so viele Figuren antworten in einer Gruppe höchstens hintereinander
@@ -62,7 +62,7 @@ def look(c, chat: int, who: int, until: int | None = None) -> dict:
     return {"chat": chat, "who": who, "rev": ch["rev"], "meet": bool(mt), "lived": [lived["event"]] if lived else [], "me": me, "fig": figs[who], "figs": figs, "names": {i: f["name"] for i, f in figs.items()} | {me["id"]: me["name"]}, "ms": ms, "old": old, "scene": s.get("szene") or figs[who]["card"].get("szene", ""),
             "length": s.get("länge") if s.get("länge") in ("kurz", "mittel", "lang") else "mittel", "last_id": max((m["id"] for m in ms), default=0),
             "fresh": [m["id"] for m in ms if (m["sender"] == me["id"] or m["extra"].get("geändert")) and m["kind"] == "text" and "schutz" not in m["extra"]],
-            "check_ids": [m["id"] for m in ms if m["extra"].get("schutz") == "prüfen"], "last_mine": mine[-1]["id"] if mine else 0}
+            "check_ids": [m["id"] for m in ms if m["extra"].get("schutz") == "prüfen"], "last_mine": mine[-1]["id"] if mine else 0, "care": care.open_ids(ms, me["id"]), "tale": True}
 
 
 def speaker(c, chat: int, t: dict, extra=lambda f: 0) -> int:
@@ -86,7 +86,7 @@ def speaker(c, chat: int, t: dict, extra=lambda f: 0) -> int:
 def _text(x: dict, m: dict) -> str | None:
     """Beitrag, wie das Modell ihn sehen darf."""
     if m["extra"].get("schutz") == "sexuell":
-        return people.fill(NOTE, {"me": x["me"]["name"]})
+        return people.fill(care.NOTE.get(m["extra"].get("not")) or NOTE, {"me": x["me"]["name"]})
     return m["text"] if mind.usable(m["extra"]) else None
 
 
@@ -195,6 +195,8 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
     lo, hi = people.asset("rollen")["länge"][x["length"]]
     names = [f["name"] for f in x["figs"].values()] + [x["me"]["name"]]
     before = "\n".join(t for m in x["ms"][-4:] if (t := _text(x, m)))
+    if head := " ".join(t[:n] for t, n in ((x["scene"], 280), (x["me"].get("rolle") or "", 140)) if t):  # Der Prüfer soll wissen, wer hier wer ist
+        before = f"(Die Szene: {head})\n{before[-460:]}"
     for i in range(TRIES):
         if cancelled():
             raise Interrupted
@@ -243,6 +245,8 @@ def run(job: dict, cancelled):
         seed = random.Random(f"{db.meta(c, 'seed')}:{p['chat']}:{p['rev']}:{p['mark']}").randrange(2 ** 24)
     if last and last["extra"].get("schutz") == "minderjährig":
         return chats.turn_failed(w, p["chat"], p["rev"], "So geht es nicht weiter: Alle Figuren sind erwachsen. Ändere oder lösche deinen Beitrag.", False, p["mark"])
+    if not x["meet"] and not turn.framed(srv, w, p["chat"], [x["scene"], x["me"].get("rolle")], " und ".join(x["names"].values())):
+        return chats.turn_failed(w, p["chat"], p["rev"], "So geht die Geschichte nicht weiter: Alle Figuren sind erwachsen, und nichts wird sexuell. Ändere oben unter „Szene“ die Szene oder deine Rolle.", False, p["mark"])
     r = compose(srv, x, seed, cancelled)
     if cancelled():
         raise Interrupted

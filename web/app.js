@@ -2593,7 +2593,7 @@ const CtxMenu = {
 };
 document.addEventListener('pointerdown', e => { if (CtxMenu.el && !e.target.closest('.ctx-menu')) CtxMenu.close(); }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && CtxMenu.el) { CtxMenu.close(); e.stopPropagation(); } }, true);
-addEventListener('scroll', () => CtxMenu.close(), true);
+addEventListener('scroll', e => { if (e.target?.id !== 'ch-log' || !CtxMenu.el?.classList.contains('stay')) CtxMenu.close(); }, true);  // „stay“: Das Menü hängt nicht am Verlauf, und der rollt von selbst weiter, wenn etwas Neues kommt
 addEventListener('blur', () => CtxMenu.close());
 
 // ============================================================ Galerie

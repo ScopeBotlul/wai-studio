@@ -822,11 +822,14 @@ def _tell(srv, w: db.World, o: dict, stop_) -> dict | None:
     """Das Modell fasst die Szene in Stichworte. None: Dazu gibt es kein Bild."""
     with w.read() as c:
         me = people.me(c)
-        ms = c.execute("SELECT m.text, m.sender, p.name FROM message m LEFT JOIN person p ON p.id = m.sender WHERE m.chat = ? AND m.id <= ? AND m.deleted IS NULL AND m.kind = 'text' AND COALESCE(json_extract(m.extra, '$.schutz'), 'ok') = 'ok' ORDER BY m.id DESC LIMIT 4",
+        ms = c.execute("SELECT m.text, m.sender, m.extra, p.name FROM message m LEFT JOIN person p ON p.id = m.sender WHERE m.chat = ? AND m.id <= ? AND m.deleted IS NULL AND m.kind = 'text' AND COALESCE(json_extract(m.extra, '$.schutz'), 'ok') = 'ok' ORDER BY m.id DESC LIMIT 4",
                        (o["chat"], o["msg"])).fetchall()[::-1]
         figs = {f["name"]: f for f in (people.figure(c, i) for i in people.members(c, o["chat"]))}
         where = json.loads(c.execute("SELECT settings FROM chat WHERE id = ?", (o["chat"],)).fetchone()[0]).get("szene", "")
     if not ms or not figs:
+        return None
+    unread = [m["text"] for m in ms if "schutz" not in (x := json.loads(m["extra"])) and (m["sender"] == me["id"] or x.get("geändert"))] + [where]
+    if (t := "\n\n".join(t for t in unread if t)) and guard.judge(srv, t, always=True).level != "ok":  # geändert oder noch nie beantwortet: Das hat noch niemand gelesen
         return None
     wrote = ms[-1]["name"] if ms[-1]["name"] in figs else next((m["name"] for m in reversed(ms) if m["name"] in figs), next(iter(figs)))
     q = (f"Ein Ausschnitt aus einer erfundenen Geschichte.{' Anfang der Szene: ' + where[:500] if where else ''}\n\n" + "\n\n".join(f"{m['name']}: {m['text'][-900:]}" for m in ms)

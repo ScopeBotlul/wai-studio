@@ -645,8 +645,10 @@ def work(w: db.World, chat: int, load):
     while xs:
         x = xs[0]
         # Was der Schutz noch nicht entschieden hat, zuerst: Es darf sonst in keinen Prompt
-        if ids := [m["id"] for m in x["ms"] if m["sender"] == x["me"]["id"] and m["extra"].get("schutz") == "prüfen"]:
-            turn.clear_up(srv, w, x | {"check_ids": ids})
+        own = [m for m in x["ms"] if m["kind"] == "text" and (m["sender"] == x["me"]["id"] or m["extra"].get("geändert"))]
+        ids, new = [m["id"] for m in own if m["extra"].get("schutz") == "prüfen"], [m["id"] for m in own if "schutz" not in m["extra"]]
+        if ids or new:
+            turn.clear_up(srv, w, x | {"check_ids": ids, "fresh": new})
             xs = _load(w, chat)
             continue
         got, cache = [], {}

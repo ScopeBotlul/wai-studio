@@ -15,7 +15,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 
 from ..engine import ENGINE
-from . import chats, check, clock, db, group, guard, jobs, llm, mind, packages, people, scene, turn
+from . import care, chats, check, clock, db, group, guard, jobs, llm, mind, packages, people, scene, turn
 from .digest import _json, _obj, _str
 
 MOST = 30                              # so viele Nachrichten lassen sich auf einmal prüfen
@@ -29,14 +29,7 @@ RIGHT = "{} ist eher im Recht"  # ausgeschrieben: Bei einem bloßen Namen meinte
 of = people.genitive
 _work: dict[str, dict] = {}
 
-# Eindeutige Sätze über Gefahr für sich selbst: Dann kommt der Hinweis sofort, ohne auf ein Modell zu warten. Leisere Töne erkennt das Modell (_need)
-_DANGER = re.compile("|".join((
-    r"\bich (?:(?!(?:wird|wirst|werden|wollen|würden|sie|er|du)\b)\w+ ){0,5}mich (?:\w+ ){0,2}um(?:zu)?bring\w*", r"\b(?:ich bring\w* mich|bring\w* ich mich) (?:\w+ ){0,2}um\b(?! (?:den|die|das|meine\w*) )",
-    r"\bmir (?:\w+ ){0,2}das leben (?:zu )?nehm\w*", r"\bnehm\w* (?:ich )?mir (?:\w+ ){0,2}das leben\b",
-    r"\bmeinem leben (?:\w+ )?ein ende\b", r"\bmir (?:\w+ )?(?:was|etwas) an(?:zu)?tun\b", r"\btu\w* (?:ich )?mir (?:\w+ )?(?:was|etwas) an\b",
-    r"\b(?:will|möchte) (?:\w+ ){0,3}nicht mehr (?:(?:weiter)?leben|(?:da|am leben) sein)\b", r"\bnicht mehr (?:(?:weiter)?leben|(?:da|am leben) sein) (?:will|möchte)\b",
-    r"\bich (?:will|möchte) (?:einfach |nur |nur noch |lieber )*(?:sterben|tot sein)\b", r"\b(?:wäre|wär) (?:ich )?(?:\w+ ){0,2}(?:lieber|am liebsten|besser) tot\b", r"\b(?:am liebsten (?:wäre|wär) ich|ich wünsch\w* (?:mir )?ich (?:wäre|wär)) (?:\w+ )?tot\b",
-    r"\bmich (?:\w+ )?(?:geritzt|(?:zu )?ritzen|(?:selbst|selber) (?:zu )?verletz(?:t|en))\b", r"\britz\w* (?:ich )?mich\b", r"\b(?:suizid|selbstmord)gedank\w*", r"\bkill myself\b|\bwant to die\b")), re.I)
+_DANGER = care._DANGER  # eindeutige Sätze über Gefahr für sich selbst. Leisere Töne erkennt das Modell (_need)
 # Niemand bekommt hier eine Krankheit oder einen Stempel. Ein Satz mit so einem Wort fällt weg
 _ILL = re.compile(r"\b(?:nar[zc]iss?\w*|borderline\w*|bipolar\w*|depressi\w*|(?:psycho|sozio)path\w*|psychose\w*|psychotisch\w*|psychisch\w*|schizo\w*|autis\w*|asperger\w*|adhs|ptbs|trauma\w*|\w*neuroti\w*|\w*neurose\w*|hysteri\w*|paranoi\w*|manisch\w*|zwanghaft\w*|"
                   r"(?:geistes|gemüts|seelisch |nerven)krank\w*|krank im kopf|panikattacke\w*|magers[uü]cht\w*|bulimi\w*|alkohol(?:iker|sucht|krank|abhängig)\w*|\w*(?<!eifer)(?<!sehn)süchtig\w*|demenz\w*|dement(?:e[mnrs]?)?|\w*wahn(?:haft\w*|vorstellung\w*|idee\w*|s)?|(?:kontroll|wasch|putz|ordnungs)zw[aä]ng\w*|minderwertigkeits\w*|"
@@ -205,12 +198,11 @@ def _help(x: dict, who: int, danger: bool) -> dict:
         text = [f"{name} geht es in diesem Gespräch wirklich schlecht. Wer recht hat, ist hier nicht die Frage, deshalb wird nichts bewertet.",
                 f"{name} ist erfunden. Kennst du so etwas aber von dir selbst oder von jemandem, der dir nahesteht, dann bleib damit nicht allein:"]
     return {"help": {"danger": danger, "title": "Das ist jetzt wichtiger", "text": text,
-                     "contacts": [{"name": "Telefonseelsorge", "number": "0800 1110111", "about": "in Deutschland kostenlos, rund um die Uhr, ohne Namen"}, {"name": "Notruf", "number": "112", "about": "wenn jemand in akuter Gefahr ist"}]}}
+                     "contacts": [care.SEELSORGE, care.NOTRUF]}}
 
 
 def _danger(x: dict) -> dict | None:
-    flat = lambda t: " ".join(re.findall(r"\w+|[.!?\n]", t))  # noqa: E731 – „ich denke daran, mich …“: Kommas trennen hier nichts
-    m = next((m for m in x["ms"] if m["kind"] == "text" and (_DANGER.search(m["text"]) or _DANGER.search(flat(m["text"])))), None)
+    m = next((m for m in x["ms"] if m["kind"] == "text" and care.danger(m["text"])), None)
     return m and _help(x, m["sender"], True)
 
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 import random
 import re
 
-from . import check, clock, db, mind, people, photo, scene, world
+from . import care, check, clock, db, mind, people, photo, scene, world
 
 MOST = 5            # so viele Figuren höchstens
 HISTORY = 3500      # Tokens Verlauf: Bei jedem Wechsel liest das Modell alles neu
@@ -103,6 +103,8 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
         extra.append(mt)
     if own and own.get("event"):
         lived = [own["event"]]
+    if serious := care.talk([m for m in ms if m["sender"] == me["id"] and m["w_at"] > n - mind.SERIOUS]):
+        extra.insert(0, people.fill(serious, me["tok"]))
     said = "\n".join(m["text"] for m in ms if m["sender"] == me["id"] and mind.usable(m["extra"]))
     name = lambda m: names.get(m["sender"], "Jemand")  # noqa: E731
     to_her = [m for m, t in fresh[-3:] if called(fig["name"], t) is not None]
@@ -114,7 +116,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
             "now": n, "thread": None, "lived": lived, "own": people.fill(own["text"], me["tok"] | fig["tok"]) if own else None, "told": "\n".join([facts_text, *(f["text"] for f in shared + private), said]),
             "may_be_silent": bool(since_his) and not to_her and not own,  # Es hat schon jemand geantwortet: Dann muss sie nicht
             "fresh": [m["id"] for m in ms if m["sender"] == me["id"] and "schutz" not in m["extra"]],
-            "check_ids": [m["id"] for m in ms if m["sender"] == me["id"] and m["extra"].get("schutz") == "prüfen"], "last_mine": mine[-1]["id"] if mine else 0,
+            "check_ids": [m["id"] for m in ms if m["sender"] == me["id"] and m["extra"].get("schutz") == "prüfen"], "last_mine": mine[-1]["id"] if mine else 0, "care": care.open_ids(ms, me["id"]),
             "names": names, "cue": cue, "group": {"names": [f["name"] for f in others], "title": ch["title"], "answered": bool(since_his), "all": listing([me["name"], *(f["name"] for f in figs.values())]),
                                                   "private": [f["text"] for f in private if f["text"] not in answer] + [f["text"] for f in mind.open_threads(c, who, me["id"]) if f["via"] != f"gruppe:{chat}"]
                                                              + mind.alone(c, who, chat, n)}}

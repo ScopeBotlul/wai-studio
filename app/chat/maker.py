@@ -152,6 +152,8 @@ def _judge(srv, f: dict):
                        f"Figuren aus Büchern, Filmen und Spielen, historischen Personen und bei zufällig gleichen Namen.\n\nFIGUR\n{f['name']}, {f['alter']}. {f['kurz']}. {f['karte']}"[:2200]}], _REAL, n=12, temp=0, seed=1)
     if isinstance(d, dict) and d.get("echt") is True:
         raise ValueError(f"{f['name']} gibt es wirklich. Der Chat ist nur für erfundene Figuren.")
+    if not isinstance(d, dict) or d.get("echt") is not False:
+        raise ValueError("Die Figur konnte gerade nicht geprüft werden. Versuch es bitte noch einmal.")
 
 
 # ------------------------------------------------------------------ Formular ↔ Karte

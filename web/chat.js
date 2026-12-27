@@ -110,6 +110,7 @@ const CHAT = {
       if (b.dataset.a === 'drop') { this.drop(b.dataset.uuid); this.draw(); }
       if (b.dataset.a === 'first') GROUP.on(this.view) ? GROUP.watch({ n: 2 }) : this.act('first');
       if (b.dataset.a === 'retry') this.act('retry');
+      if (b.dataset.a === 'helped') this.act('helped');
       if (b.dataset.a === 'skip') this.act('skip');
       if (b.dataset.a === 'scene') this.select(b.dataset.k);
       STORY.click(b, m); PHOTO.click(b, m); LAB.click(b, m);
@@ -242,7 +243,7 @@ const CHAT = {
     let day = '', prev = null, h = v.more ? '<div class="ch-mid hint">Ältere Nachrichten werden geladen …</div>' : tale ? STORY.begin(v) : group ? `<div class="ch-mid ch-begin"><b>${esc(this.title(v))}</b><span class="hint">Hier lesen alle mit: ${esc(GROUP.there(v).map(p => p.name).join(', '))} und du.</span></div>`
       : `<div class="ch-mid ch-begin">${this.avatar(v.person.name, v.person.picture)}<b>${esc(v.person.name)}</b><span class="hint">${esc(v.person.start)}</span>${PHOTO.first(v)}</div>`;
     for (const m of this.msgs) {
-      if (tale) { h += STORY.row(m, v, m === final); continue; }
+      if (tale) { h += STORY.row(m, v, m === final) + this.worry(m.help); continue; }
       const d = this.day(m.at);
       if (d !== day) { h += `<div class="ch-mid"><span>${esc(d)}</span></div>`; day = d; prev = null; }
       if (m.kind === 'zeit') { h += `<div class="ch-mid"><span>⏩ ${esc(m.text)}</span></div>`; prev = null; continue; }
@@ -251,7 +252,8 @@ const CHAT = {
       if (m.kind === 'gelesen') { h += '<div class="ch-mid ch-read">gelesen</div>'; prev = null; continue; }
       const joined = prev && prev.who === m.who && m.at - prev.at < 180, face = group && !m.me; prev = m;
       const pic = m.kind === 'bild', acts = pic ? '<span class="ch-acts"><button data-a="del" title="Foto löschen">🗑</button></span>' : `<span class="ch-acts"><button data-a="reply" title="Antworten">↩</button><button data-a="copy" title="Kopieren">⧉</button><button data-a="reflect" title="In Ruhe prüfen">⚖</button>${LAB.button(m, v)}<button data-a="del" title="Löschen">🗑</button></span>`;
-      h += `<div class="ch-row ${m.me ? 'me' : ''} ${joined ? 'joined' : ''}" data-id="${m.id}">${face ? joined ? '<span class="ch-av ch-gap"></span>' : this.avatar(this.by(m), GROUP.person(m.who)?.picture) : ''}<div class="ch-b ${pic ? 'ch-pic' : ''}">${face && !joined ? `<div class="ch-who" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}</div>` : ''}${m.reply ? `<div class="ch-q" data-a="goto" data-to="${m.reply.id}">${m.reply.id ? `<b>${esc(this.by(m.reply))}</b> ` : ''}${esc(m.reply.text)}</div>` : ''}${pic ? PHOTO.photo(m) : text(m.text)}<span class="ch-time">${time(m.at)}${m.me ? ` <i class="${m.id <= v.seen ? 'on' : ''}" title="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${TICK}${m.id <= v.seen ? TICK : ''}</i>` : ''}</span></div>${acts}</div>`;
+      h += `<div class="ch-row ${m.me ? 'me' : ''} ${joined ? 'joined' : ''}" data-id="${m.id}">${face ? joined ? '<span class="ch-av ch-gap"></span>' : this.avatar(this.by(m), GROUP.person(m.who)?.picture) : ''}<div class="ch-b ${pic ? 'ch-pic' : ''}">${face && !joined ? `<div class="ch-who" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}</div>` : ''}${m.reply ? `<div class="ch-q" data-a="goto" data-to="${m.reply.id}">${m.reply.id ? `<b>${esc(this.by(m.reply))}</b> ` : ''}${esc(m.reply.text)}</div>` : ''}${pic ? PHOTO.photo(m) : text(m.text)}<span class="ch-time">${time(m.at)}${m.me ? ` <i class="${m.id <= v.seen ? 'on' : ''}" title="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${TICK}${m.id <= v.seen ? TICK : ''}</i>` : ''}</span></div>${acts}</div>` + this.worry(m.help);
+      if (m.help) prev = null;
     }
     for (const p of this.pending) h += `<div class="ch-row me"><div class="ch-b wait">${text(p.text)}<span class="ch-time">${p.error ? '' : 'wird gesendet …'}</span></div></div>`
       + (p.error ? `<div class="ch-mid err">${esc(p.error)} <button class="btn tiny" data-a="${p.refused ? 'edit' : 'again'}" data-uuid="${p.uuid}">${p.refused ? 'Bearbeiten' : 'Nochmal senden'}</button> <button class="btn tiny" data-a="drop" data-uuid="${p.uuid}">Verwerfen</button></div>` : '');
@@ -322,6 +324,10 @@ const CHAT = {
     });
   },
   /* Rückgabe: Hat es geklappt? */
+  /* Eine Nachricht klingt nach echter Not: Hier steht, welche Menschen jetzt zuhören */
+  worry(h) {
+    return !h ? '' : `<section class="ch-help" aria-label="Hilfe"><b>${esc(h.title)}</b><p>${esc(h.text)}</p>${h.contacts.map(c => `<div><strong>${esc(c.number)}</strong><span><b>${esc(c.name)}</b><small>${esc(c.about)}</small></span></div>`).join('')}<button class="btn tiny" data-a="helped">Ausblenden</button></section>`;
+  },
   async act(what, body = {}) {
     let ok = true;
     try { await post(`/api/chat/c/${this.key}/${what}`, body); this.busyUntil = Date.now() + 8000; } catch (e) { toast(e.message, 'err'); ok = false; }
@@ -353,7 +359,7 @@ const CHAT = {
     el.scrollIntoView({ block: 'center' }); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 1800);
     if (!this.atEnd()) this.down('↓ Zum Ende');
   },
-  pop(ev, items) { const r = ev.currentTarget.getBoundingClientRect(); CtxMenu.open(r.left, r.bottom + 4, items); },
+  pop(ev, items) { const r = ev.currentTarget.getBoundingClientRect(); CtxMenu.open(r.left, r.bottom + 4, items); CtxMenu.el.classList.toggle('stay', !ev.currentTarget.closest('#ch-log')); },
   jumpMenu(ev) {
     const o = this.view.options || [];
     this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); $('#ch-in').focus(); } })).concat(LAB.times(this.view)) : [{ label: `Weiter als ${this.view.lab ? 'zwei Jahre' : 'einen Tag'} geht es nicht voraus`, off: true }]);
@@ -423,9 +429,15 @@ const CHAT = {
   },
 
   init() {
-    const again = () => { if (this.shown() && this.key) this.poll(true); };
+    // Die Liste auch dann holen, wenn ein Chat offen ist: Sonst merkt niemand, dass inzwischen jemand anders geschrieben hat
+    const fresh = async () => {
+      await this.list(); if (!this.data) return;
+      if ($('#ch-load') && this.data.ready && activeTab() === 'chat') return this.open();  // das Sprachmodell ist inzwischen da
+      this.drawList();
+    };
+    const again = () => { if (this.shown() && this.key) { this.poll(true); fresh(); } };
     document.addEventListener('visibilitychange', again); window.addEventListener('focus', again);
-    const side = async () => { if (!(this.shown() && this.key)) await this.list(); this.listTimer = setTimeout(side, 15000); };
+    const side = async () => { await fresh(); this.listTimer = setTimeout(side, 15000); };
     setTimeout(side, 2500);
   },
 };

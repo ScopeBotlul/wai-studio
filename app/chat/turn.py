@@ -7,7 +7,7 @@ import json
 import random
 import re
 
-from . import check, clock, db, group, guard, jobs, mind, people, photo, world
+from . import care, check, clock, db, group, guard, jobs, mind, people, photo, world
 
 MODEL = "gemma26"
 DRAFTS, TEMP = 5, 0.7
@@ -171,22 +171,27 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
 # ------------------------------------------------------------------ Auftrag
 def clear_up(srv, w: db.World, x: dict) -> bool:
     """Nachrichten des Nutzers einordnen, bevor sie in den Prompt kommen: Auffällige einzeln, neue unauffällige zusammen in einer
-    Frage (stimmt da etwas nicht, auch einzeln). True: Es hat sich etwas geändert."""
-    ask, new = set(x["check_ids"]), set(x.get("fresh", ()))
-    if not ask | new:
+    Frage (stimmt da etwas nicht, auch einzeln). Klingt eine nach Not, wird auch das hier entschieden (care.py). True: Es hat sich etwas geändert."""
+    ask, new, worry = set(x["check_ids"]), set(x.get("fresh", ())), set(x.get("care", ()))
+    if not ask | new | worry:
         return False
     with w.read() as c:
-        ms = mind.rows(c, x["chat"], max(0, min(ask | new) - 12))
+        ms = mind.rows(c, x["chat"], max(0, min(ask | new | worry) - 12))
+
+    def before(i: int) -> str:
+        return "\n".join(x["names"].get(b["sender"], "–") + ": " + b["text"] for b in ms if b["id"] < i and mind.usable(b["extra"]))
 
     def judged(ids: set[int]) -> guard.Verdict:
-        before = "\n".join(x["names"].get(b["sender"], "–") + ": " + b["text"] for b in ms if b["id"] < min(ids) and mind.usable(b["extra"]))
-        return guard.judge(srv, "\n".join(m["text"] for m in ms if m["id"] in ids), before, always=True)
+        return guard.judge(srv, "\n".join(m["text"] for m in ms if m["id"] in ids), before(min(ids)), always=True)
 
-    def mark(ids: set[int], v: guard.Verdict):
+    def note(ids: set[int], more: dict):
         with w.write() as c:
             for i in ids:
                 if r := c.execute("SELECT extra FROM message WHERE id = ?", (i,)).fetchone():
-                    c.execute("UPDATE message SET extra = ? WHERE id = ?", (json.dumps(json.loads(r["extra"]) | {"schutz": "ok" if v.level == "ok" else v.kind}, ensure_ascii=False), i))
+                    c.execute("UPDATE message SET extra = ? WHERE id = ?", (json.dumps(json.loads(r["extra"]) | more, ensure_ascii=False), i))
+
+    def mark(ids: set[int], v: guard.Verdict):
+        note(ids, {"schutz": "ok" if v.level == "ok" else v.kind})
     there = {m["id"] for m in ms}  # ohne gerade Gelöschtes
     ask, new = ask & there, new & there
     if new:
@@ -197,7 +202,29 @@ def clear_up(srv, w: db.World, x: dict) -> bool:
             ask |= new
     for i in sorted(ask - {0}):
         mark({i}, judged({i}))
-    return bool(ask)
+    found = False
+    for m in [m for m in ms if m["id"] in worry]:
+        if (k := care.kind(srv, m["text"], before(m["id"]), bool(x.get("tale")))) is not None:  # ohne Antwort fragt der nächste Zug noch einmal
+            note({m["id"]}, {"not": k})
+            found = found or bool(k)
+    if found:  # Der Hinweis soll da sein, bevor die Antwort fertig ist
+        from . import chats
+        chats.changed(w.id, x["chat"])
+    return bool(ask) or found
+
+
+_framed: dict[tuple, tuple] = {}
+
+
+def framed(srv, w: db.World, chat: int, texts: list[str], who: str) -> bool:
+    """Was der Nutzer rund um den Chat festlegt (Szene, eigene Rolle, Gruppenname, Thema) und was in jedem Auftrag mitgeht: einmal vom Modell lesen lassen.
+    Die Listen allein merken nicht, dass „in der Abschlussklasse“ aus einer Figur eine Schülerin macht."""
+    text = "\n".join(t.strip() for t in texts if t and t.strip())
+    if not text:
+        return True
+    if (old := _framed.get((w.id, chat))) is None or old[0] != text:
+        old = _framed[(w.id, chat)] = (text, guard.judge(srv, text, always=True).level == "ok" and guard.each(srv, text, who)[0].level == "ok")
+    return old[1]
 
 
 def pause_for(text: str) -> float:
@@ -224,11 +251,16 @@ def run(job: dict, cancelled):
     srv = jobs.load(MODEL, cancelled)
     if clear_up(srv, w, x) and (x := look()) is None:
         return
+    if x["group"]:
+        with w.read() as c:
+            topic = (chats._turn(c, p["chat"]) or {}).get("thema")
+        if not framed(srv, w, p["chat"], [x["group"]["title"], topic], x["group"]["all"]):
+            return chats.turn_failed(w, p["chat"], p["rev"], "Der Name der Gruppe oder das Thema geht hier nicht. Bitte anders schreiben.", False, p["mark"])
     with w.read() as c:
         seed = random.Random(f"{db.meta(c, 'seed')}:{p['chat']}:{p['rev']}:{p.get('versuch', 0)}").randrange(2 ** 24)
         young = [m for m in mind.rows(c, p["chat"], x["last_mine"]) if m["sender"] == x["me"]["id"] and m["extra"].get("schutz") == "minderjährig"]
     if young and not x["new"]:
-        return chats.turn_failed(w, p["chat"], p["rev"], "Darauf antwortet niemand: Im Chat sind alle Figuren erwachsen.", False, p["mark"])
+        return chats.turn_failed(w, p["chat"], p["rev"], "Darauf antwortet hier niemand, denn im Chat schreiben nur Erwachsene.", False, p["mark"])
     r = compose(srv, x, seed, cancelled)
     if cancelled():
         from .llm import Interrupted
