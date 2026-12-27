@@ -254,6 +254,12 @@ def figure_draft(kind: str, body: dict = Body(...)):
     return {"id": _call(maker.draft, kind, body.get("idea", ""))}
 
 
+@pc.post("/figures/{kind}/file")
+def figure_file(kind: str, body: dict = Body(...)):
+    """Formular für die Datei zum Weitergeben (out): ohne den Namen des Nutzers. Ohne out: eingelesen, mit dem eigenen Namen."""
+    return {"form": _call(maker.for_file, kind, body.get("form"), body.get("out") is True)}
+
+
 @pc.get("/figures/work/{key}")
 def figure_work(key: str):
     return _call(maker.state, key)

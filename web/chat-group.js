@@ -83,8 +83,12 @@ const GROUP = {
       <button class="btn primary" id="gr-go">Los</button>`);
     const t = $('#gr-topic', el); t.focus();
     $$('#gr-n button', el).forEach(b => b.onclick = () => { n = +b.dataset.v; $$('#gr-n button', el).forEach(x => x.classList.toggle('active', x === b)); });
-    const go = () => { const topic = t.value.trim(); if (!topic) return toast('Schreib kurz, worum es gehen soll.', 'err'); closeModal(); this.watch({ n, topic }); };
-    $('#gr-go', el).onclick = go; t.onkeydown = e => { if (e.key === 'Enter') go(); };
+    const b = $('#gr-go', el), go = async () => {
+      const topic = t.value.trim(); if (!topic) return toast('Schreib kurz, worum es gehen soll.', 'err');
+      if (b.disabled) return; b.disabled = true;
+      if (await CHAT.act('watch', { n, topic })) { closeModal(); CHAT.toEnd(); } else b.disabled = false;  // abgelehnt: Das Thema bleibt stehen
+    };
+    b.onclick = go; t.onkeydown = e => { if (e.key === 'Enter') go(); };
   },
 
   menu() {

@@ -604,3 +604,18 @@ def remove(kind: str, pid: int) -> bool:
     except RuntimeError as e:  # steht in der Welt vermerkt, der Taktgeber macht weiter
         print("[Chat] Figur löschen:", e)
         return False
+
+
+# ------------------------------------------------------------------ Datei zum Weitergeben
+def for_file(kind: str, form: dict, out: bool) -> dict:
+    """out: In der Datei steht statt des Nutzers sein Platzhalter. Sonst eingelesen: Dort steht dann, wer die Datei öffnet."""
+    with _world(kind).read() as c:
+        name = people.me(c)["name"]
+    if not isinstance(form, dict):
+        raise ValueError("Das ist keine Figur aus WAI Studio.")
+
+    def each(x):
+        if isinstance(x, str):
+            return _named(x, name) if out else people.fill(x, {"me": name, "mes": people.genitive(name)})
+        return [each(y) for y in x] if isinstance(x, list) else {k: each(y) for k, y in x.items()} if isinstance(x, dict) else x
+    return {k: each(v) if k in FORM[kind] or k in ("wissen", "geheimnisse", "beispiele") else v for k, v in form.items()}

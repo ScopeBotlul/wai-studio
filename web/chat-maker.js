@@ -15,7 +15,11 @@ const MAKER = {
   pen: f => f.own ? `<span class="mk-pen" role="button" tabindex="0" data-mk="${esc(f.id)}" title="${esc(f.name)} bearbeiten">✎</span>` : '',
   bind(el, kind) {
     $$('[data-mk]', el).forEach(b => {
-      const go = e => { e.preventDefault(); e.stopPropagation(); if (b.dataset.mk === 'new') this.open(kind); else this.edit(kind, b.dataset.mk); };
+      const go = async e => {
+        e.preventDefault(); e.stopPropagation();
+        if (modalDirty() && !await ask('Änderungen verwerfen?', { ok: 'Verwerfen', danger: true })) return;  // zum Beispiel eine schon geschriebene Szene
+        if (b.dataset.mk === 'new') this.open(kind); else this.edit(kind, b.dataset.mk);
+      };
       b.onclick = go; if (b.tagName === 'SPAN') b.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') go(e); };
     });
   },
@@ -34,25 +38,26 @@ const MAKER = {
       let d; try { d = f.size < 200000 ? JSON.parse(await f.text()) : null; } catch { d = null; }
       if (!d || d.wai_figur !== 1 || !d.form || typeof d.form !== 'object') return toast('Das ist keine Figur aus WAI Studio.', 'err');
       if (d.form.art !== kind) return toast(d.form.art === 'alltag' ? 'Diese Figur lebt im Alltag. Öffne sie über „Alltag → Neu“.' : 'Diese Figur ist fürs Rollenspiel. Öffne sie über „Rollenspiel → Neu“.', 'err');
+      try { d = await post(`/api/chat/figures/${kind}/file`, { form: d.form }); } catch (x) { return toast(x.message, 'err'); }
       this.form(kind, d.form, null, { fresh: true });
     };
   },
   async draft(kind, idea) {
     let r; try { r = await post(`/api/chat/figures/${kind}/draft`, { idea }); } catch (e) { return toast(e.message, 'err'); }
-    const d = await this.wait(r.id, 'Die Figur entsteht'); if (!d) return;
+    const d = await this.wait(r.id, 'Die Figur entsteht'); if (!d) { if (idea && !modalOpen()) this.open(kind, idea); return; }  // Der Satz bleibt
     if (d.error) { toast(d.error, 'err'); return this.open(kind, idea); }
     this.form(kind, d.form, null, { fresh: true, idea });
   },
-  /* Wartet im Fenster auf den Auftrag. null: Der Nutzer hat das Fenster geschlossen, dann wird abgebrochen */
+  /* Wartet im Fenster auf den Auftrag. null: Der Nutzer hat das Fenster geschlossen, dann wird abgebrochen (außer die Figur ist gerade noch gespeichert worden) */
   async wait(id, title) {
     const el = modal(`<h2>${esc(title)}</h2><div class="mk-wait"><span class="ch-dots"><i></i><i></i><i></i></span><span id="mk-step"></span></div><button class="btn" id="mk-stop">Abbrechen</button>`), gen = MODAL_GEN;
     $('#mk-stop', el).onclick = closeModal;
     for (let lost = 0; ;) {
       let d; try { d = await api(`/api/chat/figures/work/${id}`); lost = 0; } catch (e) { if (++lost > 5) d = { state: 'fehler', error: e.message }; }
-      if (gen !== MODAL_GEN) { api(`/api/chat/figures/work/${id}`, { method: 'DELETE' }).catch(() => {}); return null; }
+      if (gen !== MODAL_GEN) { api(`/api/chat/figures/work/${id}`, { method: 'DELETE' }).catch(() => {}); return d?.id ? d : null; }
       if (d && d.state !== 'läuft') return d;
       if (d) $('#mk-step', el).textContent = d.step;
-      await new Promise(r => setTimeout(r, 500));
+      for (let i = 0; i < 5 && gen === MODAL_GEN; i++) await sleep(100);
     }
   },
   async edit(kind, ref) {
@@ -112,14 +117,19 @@ const MAKER = {
     });
     return f;
   },
-  file(form) {
+  /* In der Datei steht statt deines Namens ein Platzhalter. Wer sie einliest, setzt damit seinen eigenen ein */
+  async file(form) {
+    try { form = (await post(`/api/chat/figures/${form.art}/file`, { form, out: true })).form; } catch (e) { return toast(e.message, 'err'); }
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ wai_figur: 1, form }, null, 1)], { type: 'application/json' }));
     a.download = `${(form.name || 'Figur').replace(/[^\p{L}\p{N} _-]/gu, '')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   },
   async save(kind, form, id, idea) {
     let r; try { r = await post(`/api/chat/figures/${kind}`, { form, id }); } catch (e) { return toast(e.message, 'err'); }
-    const d = await this.wait(r.id, id ? 'Änderungen speichern' : 'Figur speichern'); if (!d) return;
-    if (d.error) { toast(d.error, 'err'); this.form(kind, form, id, { fresh: true, idea: idea || null }); return; }
+    const d = await this.wait(r.id, id ? 'Änderungen speichern' : 'Figur speichern');
+    if (!d || d.error) {  // Das Ausgefüllte geht nicht verloren
+      if (d) toast(d.error, 'err'); else if (modalOpen()) return;
+      this.form(kind, form, id, { fresh: true, idea: idea || null }); return;
+    }
     toast(`${form.name} ist gespeichert.`, 'ok'); await CHAT.list();
     if (kind === 'rollenspiel') return id ? STORY.create() : STORY.create([String(d.id)]);
     closeModal(); if (d.key) { if (CHAT.view) CHAT.view.tag = ''; if (!$('#ch-main')) await CHAT.open(); CHAT.select(d.key); $('#ch-in')?.focus(); }
@@ -127,7 +137,7 @@ const MAKER = {
   async remove(kind, id, name) {
     if (!await ask(kind === 'alltag' ? `${name} endgültig löschen? Euer Chat und alles, was ${name} weiß, ist dann weg.` : `${name} endgültig löschen? Auch die Geschichten, die ihr zu zweit gespielt habt, sind dann weg.`, { ok: 'Löschen', danger: true })) return;
     try { await api(`/api/chat/figures/${kind}/${id}`, { method: 'DELETE' }); } catch (e) { return toast(e.message, 'err'); }
-    closeModal(); toast(`${name} ist gelöscht.`, 'ok'); CHAT.key = ''; CHAT.view = null; CHAT.open();
+    closeModal(); toast(`${name} ist gelöscht.`, 'ok'); CHAT.key = ''; CHAT.view = null; await CHAT.forget(); CHAT.open();
   },
 };
 const ASKED_STAGES = { fremd: 1, vertraut: 1 };
