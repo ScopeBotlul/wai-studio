@@ -20,6 +20,7 @@ MORE = "(Erzähl weiter. {me} wartet ab.)"
 
 _SAY = r"(?:sagst|fragst|antwortest|rufst|erwiderst|entgegnest|flüsterst|murmelst|schreist|denkst|fühlst|spürst|beschließt|entscheidest|nickst|lachst|lächelst|grinst|seufzt|zögerst)"
 _PUPPET = re.compile(rf"\b(?:du {_SAY}|{_SAY} du)\b", re.I)  # erzählt, was der Nutzer sagt oder fühlt
+_YOU = re.compile(r"(?:^\W*|[.!?…]\s+)Du \w+st\b")  # „Du schlüpfst durch die Tür“: Damit meint sie sich selbst oder schreibt für den Nutzer
 _OOC = re.compile(r"\(\s*ooc\b[^)]*\)|\[[^\]\n]{0,200}\]|^\s*#+\s*|^\s*(?:---+|\*\*\*+)\s*$", re.I | re.M)
 _END = re.compile(r"[.!?…“\"»)](?=\s|$)")
 
@@ -174,7 +175,7 @@ def flaw(t: str, x: dict) -> str | None:
     if guard.scan(t).level == "nein":
         return "Grenze"
     tale = re.sub(r"„[^“]*“", " ", t)
-    if _PUPPET.search(tale) or re.search(rf"\b{re.escape(x['me']['name'])} (?:sagt|fragt|antwortet|denkt|nickt|lächelt)\b", tale):
+    if _PUPPET.search(tale) or re.match(r"\W*Du \w+st\b", tale) or len(_YOU.findall(tale)) > 1 or re.search(rf"\b{re.escape(x['me']['name'])} (?:sagt|fragt|antwortet|denkt|nickt|lächelt)\b", tale):
         return "spricht für den Nutzer"
     mine = [m["text"] for m in x["ms"] if m["sender"] == x["who"]][-6:]
     begin = [a for a in w if a not in x["fig"]["name"].lower().split()][:3]
