@@ -13,7 +13,7 @@ import time
 from datetime import date
 
 from ..engine import ENGINE
-from . import chats, check, clock, db, group, guard, jobs, llm, packages, people, roles, turn, world
+from . import chats, check, clock, db, group, guard, jobs, llm, packages, people, photo, roles, turn, world
 
 KINDS = ("alltag", "rollenspiel")
 # Feld → (Name für Meldungen, höchstens Zeichen, Pflicht)
@@ -594,9 +594,11 @@ def remove(kind: str, pid: int) -> bool:
             c.execute(f"DELETE FROM {table} WHERE {where}", (pid,))
         c.execute("UPDATE person SET archived = 1, card = ?, picture = NULL WHERE id = ?", (json.dumps({"eigene": 1, "kurz": "", "karte": ""}), pid))  # Der Name bleibt, falls sie in einer Gruppe geschrieben hat
         db.set_meta(c, "purge", db.meta(c, "purge") or {"files": []})  # auch ohne Chat: Die Karte steht noch in den Sicherungen
+        photo.forget(c, pid)
     for t in stop:
         chats._stop_job(t)
     try:
+        photo.wipe(w)
         for i in gone:
             w.drop_chat(i)
         w.purge(0)

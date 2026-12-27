@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import check, clock, db, people, world
+from . import check, clock, db, people, photo, world
 
 HISTORY = 7000       # so viele Tokens (geschätzt) darf der Verlauf haben
 SILENT = 15          # höchstens einmal in so vielen Zügen liest sie nur
@@ -79,7 +79,7 @@ def shown(m, me_name: str) -> str | None:
 
 
 def rows(c, chat: int, after: int = 0, before: int | None = None) -> list[dict]:
-    r = c.execute("SELECT m.id, m.sender, m.kind, m.text, m.turn, m.extra, m.w_at, substr(q.text, 1, 120) AS quote FROM message m "
+    r = c.execute("SELECT m.id, m.sender, m.kind, m.text, m.turn, m.extra, m.w_at, substr(q.text, 1, 120) AS quote, (SELECT about FROM media WHERE id = m.media) AS about, (SELECT name FROM person WHERE id = m.sender) AS von FROM message m "
                   "LEFT JOIN message q ON q.id = m.reply_to AND q.deleted IS NULL AND COALESCE(json_extract(q.extra, '$.schutz'), 'ok') = 'ok' "
                   "WHERE m.chat = ? AND m.id > ? AND m.id <= ? AND m.deleted IS NULL ORDER BY m.id", (chat, after, before or 1 << 60)).fetchall()
     return [dict(x) | {"extra": json.loads(x["extra"])} for x in r]
@@ -117,8 +117,8 @@ def to_turns(ms: list[dict], me: dict, fig_id: int, n: float | None = None, who:
     who: In Gruppen steht vor allem, was nicht von ihr selbst ist, der Name."""
     out, used, last_t, last_turn = [], [], None, None
     for m in ms:
-        if is_meeting(m):
-            out.append(("zeit", _met_line(m, fig_id, me["name"])))
+        if is_meeting(m) or photo.is_photo(m):
+            out.append(("zeit", photo.note(m, fig_id) or _met_line(m, fig_id, me["name"])))
             used.append(m["id"])
             last_t, last_turn = m["w_at"], None
             continue
@@ -351,9 +351,9 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     rel = people.relation(c, who, me["id"])
     fig["tok"] = fig["tok"] | {"seit": clock.since(rel["w_since"] or n, n)}
     cut = c.execute(f"SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND {db.SUMMARY}", (chat,)).fetchone()[0]
-    ms = [m for m in _fit(rows(c, chat, cut)) if m["kind"] in ("text", "gelesen") or is_meeting(m)]
+    ms = [m for m in _fit(rows(c, chat, cut)) if m["kind"] in ("text", "gelesen") or is_meeting(m) or photo.is_photo(m)]
     turns, used = to_turns(ms, me, who, n)
-    ms = [m for m in ms if not is_meeting(m)]
+    ms = [m for m in ms if m["kind"] in ("text", "gelesen")]
     first = used[0] if used else cut + 1
     start = rel["stage"] == "fremd" and c.execute("SELECT COUNT(DISTINCT turn) FROM message WHERE chat = ? AND sender = ? AND deleted IS NULL", (chat, who)).fetchone()[0] < NEW
     facts_text, facts, ids = _facts_block(c, fig, me, rel["stage"], chat, first, start)

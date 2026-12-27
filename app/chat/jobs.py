@@ -11,10 +11,10 @@ HANDLERS: dict = {}   # Art -> Funktion(job, cancelled); trägt sich beim Laden 
 FINISHED: dict = {}   # Art -> Funktion(job), sobald der Auftrag endgültig zu Ende ist (auch bei Abbruch in der Schlange)
 
 
-def submit(kind: str, *, background: bool = False, **ids) -> str:
+def submit(kind: str, *, background: bool = False, prio: int | None = None, **ids) -> str:
     if kind not in HANDLERS:
         raise ValueError(f"Unbekannte Chat-Aufgabe: {kind}")
-    return ENGINE.submit({"mode": "chat", "kind": kind, **ids}, LOW if background else HIGH)
+    return ENGINE.submit({"mode": "chat", "kind": kind, **ids}, (LOW if background else HIGH) if prio is None else prio)
 
 
 def run(engine, job: dict):

@@ -8,7 +8,7 @@ from __future__ import annotations
 import random
 import re
 
-from . import check, clock, db, mind, people, scene, world
+from . import check, clock, db, mind, people, photo, scene, world
 
 MOST = 5            # so viele Figuren höchstens
 HISTORY = 3500      # Tokens Verlauf: Bei jedem Wechsel liest das Modell alles neu
@@ -72,7 +72,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     fig["tok"] = fig["tok"] | {"seit": clock.since(rel["w_since"] or n, n)}
     since = c.execute("SELECT joined FROM chat_member WHERE chat = ? AND person = ?", (chat, who)).fetchone()[0]
     cut = max(since, c.execute(f"SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND {db.SUMMARY}", (chat,)).fetchone()[0])
-    ms = [m for m in mind._fit(mind.rows(c, chat, cut), HISTORY) if m["kind"] == "text" or mind.is_meeting(m)]
+    ms = [m for m in mind._fit(mind.rows(c, chat, cut), HISTORY) if m["kind"] == "text" or mind.is_meeting(m) or photo.is_photo(m)]
     names = mind.names(c, chat)
     turns, used = mind.to_turns(ms, me, who, n, names)
     ms = [m for m in ms if m["kind"] == "text"]

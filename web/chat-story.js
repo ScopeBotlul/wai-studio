@@ -48,13 +48,13 @@ const STORY = {
   },
   person(id) { return CHAT.view.people.find(p => p.id === id); },
   begin(v) {
-    return `<div class="ch-mid ch-begin">${v.people.length === 1 ? CHAT.avatar(v.people[0].name, v.people[0].picture) : ''}<b>${esc(CHAT.title(v))}</b><span class="hint">${esc(v.scene)}</span></div>`;
+    return `<div class="ch-mid ch-begin">${v.people.length === 1 ? CHAT.avatar(v.people[0].name, v.people[0].picture) : ''}<b>${esc(CHAT.title(v))}</b><span class="hint">${esc(v.scene)}</span>${PHOTO.first(v)}</div>`;
   },
   row(m, v, last) {
     if (m.kind === 'hinweis') return `<div class="ch-mid"><span>${esc(m.text)}</span></div>`;
     const p = this.person(m.who), again = v.busy?.again === m.id;
     const acts = v.meet?.ended ? '' : `<span class="ch-acts"><button data-a="copy" title="Kopieren">⧉</button><button data-a="change" title="Ändern">✎</button>${last ? '' : `<button data-a="rewind" title="${m.me ? 'Ab hier neu: alles danach verwerfen und neu antworten lassen' : 'Ab hier neu: alles danach verwerfen'}">↶</button>`}<button data-a="del" title="Löschen">🗑</button></span>`;
-    return `<div class="ch-row st-row ${m.me ? 'me' : ''} ${again ? 'st-old' : ''}" data-id="${m.id}">${m.me ? '' : CHAT.avatar(p?.name, p?.picture)}<div class="ch-b"><div class="st-name">${m.me ? 'Du' : esc(p?.name || 'Figur')}${m.edited ? ' <small>geändert</small>' : ''}</div>${this.text(m.text)}</div>${acts}</div>`;
+    return `<div class="ch-row st-row ${m.me ? 'me' : ''} ${again ? 'st-old' : ''}" data-id="${m.id}">${m.me ? '' : CHAT.avatar(p?.name, p?.picture)}<div class="ch-b"><div class="st-name">${m.me ? 'Du' : esc(p?.name || 'Figur')}${m.edited ? ' <small>geändert</small>' : ''}</div>${this.text(m.text)}${PHOTO.scene(m, v)}</div>${acts}</div>`;
   },
   /* Unter dem letzten Beitrag: Fassungen, neu schreiben, weiter */
   tools(v, last) {
@@ -63,7 +63,7 @@ const STORY = {
     if (!last) return '<div class="ch-mid"><button class="btn small" data-a="on">Geschichte beginnen lassen</button></div>';
     const x = v.versions?.id === last.id ? v.versions : null;
     const flip = x ? `<button class="btn tiny" data-a="version" data-n="${x.n - 1}" ${x.n <= 1 ? 'disabled' : ''} title="Vorige Fassung">‹</button><span>${x.n} / ${x.of}</span><button class="btn tiny" data-a="version" data-n="${x.n + 1}" ${x.n >= x.of ? 'disabled' : ''} title="Nächste Fassung">›</button>` : '';
-    return `<div class="st-tools" data-id="${last.id}">${last.me ? '' : flip + '<button class="btn tiny" data-a="anew" title="Diesen Beitrag neu schreiben lassen. Die alte Fassung bleibt.">↻ Neu schreiben</button>'}${v.group ? '' : `<button class="btn tiny" data-a="on" title="Weiterschreiben lassen, ohne selbst etwas zu sagen">${last.me ? '▶ Antworten lassen' : '▶ Weiter'}</button>`}</div>`;
+    return `<div class="st-tools" data-id="${last.id}">${last.me ? '' : flip + '<button class="btn tiny" data-a="anew" title="Diesen Beitrag neu schreiben lassen. Die alte Fassung bleibt.">↻ Neu schreiben</button>'}${v.group ? '' : `<button class="btn tiny" data-a="on" title="Weiterschreiben lassen, ohne selbst etwas zu sagen">${last.me ? '▶ Antworten lassen' : '▶ Weiter'}</button>`}${PHOTO.tool(v, last)}</div>`;
   },
   dots(v) {
     if (v.busy?.again) return '';
@@ -119,7 +119,7 @@ const STORY = {
   },
   menu() {
     const v = CHAT.view, k = CHAT.key;
-    return [{ label: '⚙ Szene und Länge …', act: () => this.settings() },
+    return [{ label: '⚙ Szene und Länge …', act: () => this.settings() }, ...PHOTO.menu(v),
       { label: '✚ Neue Geschichte …', act: () => this.create() },
       { label: '🗑 Geschichte löschen …', danger: true, act: async () => {
         if (!await ask(`„${CHAT.title(v)}“ endgültig löschen, auch aus den Sicherungen? Das lässt sich nicht zurücknehmen.`, { ok: 'Endgültig löschen', danger: true })) return;
