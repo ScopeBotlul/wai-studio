@@ -1,6 +1,8 @@
 """Schnittstelle des Chats. „shared“ bekommt auch das Handy, „pc“ nur der PC."""
 from __future__ import annotations
 
+import sqlite3
+
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from . import chats, export, group, lab, maker, meet, packages, people, roles
@@ -18,6 +20,9 @@ def _call(f, *a):
         raise HTTPException(400, str(e)) from e
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
+    except (OSError, sqlite3.Error) as e:
+        print("[Chat]", type(e).__name__, e)
+        raise HTTPException(409, "Eine Datei ließ sich nicht lesen oder schreiben. Ist das Laufwerk voll, oder hält ein anderes Programm sie fest?") from e
 
 
 def _number(body: dict, key: str) -> int:

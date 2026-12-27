@@ -8,6 +8,7 @@ Texte aus einer eingelesenen Welt laufen zuerst durch guard.scan. Bevor das Spra
 einmal mit (vet, hängt an jobs.load): Was er ablehnt, verschwindet, und der Auftrag beginnt danach noch einmal von vorn."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -23,6 +24,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
 
+from ..engine import ENGINE, is_chat
 from . import clock, db, group, guard, jobs, llm, meet, mind, people, scene, world
 
 FORMAT = 1
@@ -31,20 +33,23 @@ GB = 1 << 30
 MAX_ZIP, MAX_ALL, MAX_DB, MAX_FILE = 4 * GB, 8 * GB, GB // 2, GB // 2
 MAX_FILES, MAX_ROWS, MAX_TEXT = 20000, 1_000_000, 20000
 LAST = 4102444800   # 1. Januar 2100: spätere Zeiten sind Unsinn
-WINDOW = 24000      # so viele Zeichen vom Ende eines Chats liest der Prüfer; mehr sieht das Modell nie auf einmal
+WINDOW, LEAST = 24000, 24  # so viele Zeichen und Nachrichten vom Ende eines Chats liest der Prüfer mindestens; mehr sieht das Modell nie auf einmal
 PACK = 700          # so viel liest er auf einmal
 BROKEN = "Das ist keine Welt aus WAI Studio, oder die Datei ist beschädigt."
-_busy = threading.Lock()
+_busy, _naming = threading.Lock(), threading.Lock()
 _good: dict[str, set[int]] = {}  # Welt -> was der Prüfer schon gelesen hat (nach einer Unterbrechung geht es dort weiter)
 
 
 # ------------------------------------------------------------------ Werkstatt
 class Draft(db.World):
-    """Welt in Arbeit: Sie steht in keiner Liste, und ihre Sicherungen liegen bei ihr."""
+    """Welt in Arbeit: Sie steht in keiner Liste und braucht keine Sicherungen."""
 
     @property
     def backups(self) -> Path:
         return self.dir / "sicherung"
+
+    def backup(self, reason: str = ""):
+        """Keine: purge() legte sonst eine an, sie zöge mit um, und darin stünde für immer, was man später löscht."""
 
 
 @contextmanager
@@ -137,7 +142,7 @@ def _date(t: float) -> str:
 def forget(wid: str):
     """Was der Taktgeber sich zu dieser Welt gemerkt hat, stimmt nicht mehr."""
     from . import chats
-    for d in (chats._digests, chats._typing):
+    for d in (chats._digests, chats._typing, meet._tries):
         for k in [k for k in list(d) if k[0] == wid]:
             d.pop(k, None)
     for d in (chats._ticks, chats._full, chats._rest):
@@ -147,7 +152,7 @@ def forget(wid: str):
 
 
 def _halt(w: db.World):
-    """Alles anhalten, was in dieser Welt gerade geschrieben wird."""
+    """Alles anhalten, was in dieser Welt gerade geschrieben oder ausgewertet wird."""
     from . import chats
     with w.write() as c:
         ids = [r[0] for r in c.execute("SELECT id FROM chat").fetchall()]
@@ -155,6 +160,12 @@ def _halt(w: db.World):
         c.execute("UPDATE chat SET turn = NULL, rev = rev + 1")
     for t in ts:
         chats._stop_job(t)
+    mine = [j for j in list(ENGINE.jobs.values()) if is_chat(j) and j["params"].get("welt") == w.id]
+    for j in mine:
+        ENGINE.cancel(j["id"])
+    end = time.monotonic() + 5  # Was gerade fertig wurde, schreibt noch zu Ende: Es gehört zum alten Stand
+    while time.monotonic() < end and any(j["id"] in ENGINE.jobs for j in mine):
+        time.sleep(0.05)
     return ids
 
 
@@ -171,6 +182,7 @@ def use(wid: str):
         except RuntimeError as e:  # dann holt es der Taktgeber nach
             print("[Chat] Aufräumen vor dem Ablegen:", e)
         forget(old)
+    w.set("created", time.time())  # Geht die Liste der Welten verloren, gilt die jüngste als die benutzte (db._rebuild)
     db.activate(wid)
     forget(wid)
     # Der Nutzer heißt im Alltag und im Rollenspiel gleich
@@ -219,6 +231,9 @@ def restore(wid: str, name: str):
         raise ValueError("Diese Sicherung gibt es nicht mehr.")
     before = _halt(w)
     w.restore(w.backups / name)
+    with w.write() as c:  # War dort gerade etwas gelöscht, ist es wieder da: Sonst räumte der Taktgeber es weg und mit ihm alle Sicherungen, auch die von eben
+        if c.execute("UPDATE message SET deleted = NULL WHERE deleted IS NOT NULL").rowcount:
+            db.settle(c)
     after = _halt(w)  # auch in der Sicherung kann mitten in einer Antwort Schluss gewesen sein
     with w.write() as c:
         c.execute("UPDATE impulse SET state = 'verfallen' WHERE state = 'eingereiht'")
@@ -265,7 +280,10 @@ def _target(name: str, suffix: str) -> Path:
 
 
 def _finish(tmp: Path, target: Path) -> dict:
-    db._swap(tmp, target)
+    with _naming:  # Zwei Welten derselben Art heißen gleich: Wurde währenddessen die andere gespeichert, bleibt auch die
+        if target.exists():
+            target = _target(re.sub(r" \(\d+\)$", "", target.stem), target.suffix)
+        db._swap(tmp, target)
     show(target)
     return {"name": target.name, "folder": str(target.parent)}
 
@@ -326,7 +344,7 @@ def transcript(w: db.World, c, chat: int) -> tuple[str, str]:
 
 def _shown(c, chat: int) -> list[dict]:
     now = clock.real()
-    rs = c.execute("SELECT m.*, q.text AS quote, q.sender AS quoted FROM message m LEFT JOIN message q ON q.id = m.reply_to AND q.deleted IS NULL "
+    rs = c.execute("SELECT m.*, q.text AS quote, q.sender AS quoted, q.extra AS quote_extra FROM message m LEFT JOIN message q ON q.id = m.reply_to AND q.deleted IS NULL "
                    "WHERE m.chat = ? AND m.deleted IS NULL AND (m.visible <= ? OR m.at > ?) ORDER BY m.id", (chat, now, now)).fetchall()
     return [dict(r) | {"extra": json.loads(r["extra"])} for r in rs]
 
@@ -361,7 +379,7 @@ def _messenger(c, chat: int, me: dict) -> str:
         elif m["kind"] in ("bild", "video"):
             out.append(f"{d:%H:%M}  {who}: [{m['kind'].capitalize()}]" + (f" {_said(m)}" if m["text"] else ""))
         elif m["kind"] == "text":
-            quote = f"[zu {names.get(m['quoted'], '–')}: „{' '.join(m['quote'].split())[:80]}“] " if m["quote"] else ""
+            quote = f"[zu {names.get(m['quoted'], '–')}: „{' '.join(_said({'text': m['quote'], 'extra': json.loads(m['quote_extra'])}).split())[:80]}“] " if m["quote"] else ""
             out.append(f"{d:%H:%M}  {who}: {quote}" + _said(m).replace("\n", "\n       "))
     return "\n".join(out).strip()
 
@@ -627,12 +645,12 @@ class _Reader:
 
     def window(self, chat: int) -> list[int]:
         """Das Ende des Chats liest der Prüfer vor dem ersten Gebrauch. Alles davor gilt als ungeprüft: Man kann es lesen, das Modell bekommt es nicht."""
-        c, size, first, last = self.c, 0, 0, 0
+        c, size, n, first, last = self.c, 0, 0, 0, 0
         cut = c.execute("SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND stale = 0", (chat,)).fetchone()[0]
         for r in c.execute("SELECT id, length(text) FROM message WHERE chat = ? ORDER BY id DESC", (chat,)):
-            if size > WINDOW and (r[0] <= cut or size > 4 * WINDOW):  # was noch nicht zusammengefasst ist, gehört dazu, solange es nicht unendlich wird
+            if n >= LEAST and size > WINDOW and (r[0] <= cut or size > 4 * WINDOW):  # was noch nicht zusammengefasst ist, gehört dazu, solange es nicht unendlich wird
                 break
-            first, last, size = r[0], last or r[0], size + r[1]
+            first, last, size, n = r[0], last or r[0], size + r[1], n + 1
         c.execute("UPDATE message SET extra = json_set(extra, '$.schutz', 'prüfen') WHERE chat = ? AND id < ? AND kind = 'text' AND json_type(extra, '$.schutz') IS NULL", (chat, first))
         c.execute("UPDATE chat SET digested = MAX(digested, ?) WHERE id = ?", (first - 1, chat))
         return [first, last]
@@ -695,6 +713,7 @@ def _fill(file: Path, w: Draft) -> tuple[str, int, list[str]]:
             c.execute("PRAGMA defer_foreign_keys=ON")
             r = _Reader(old, c, kind, {p.relative_to(w.media).as_posix() for p in w.media.rglob("*") if p.is_file()})
             db.set_meta(c, "fremd", r.run())
+            db.set_meta(c, "created", 0)  # noch nie benutzt, siehe use()
     finally:
         old.close()
     (w.dir / "fremd.db").unlink()
@@ -836,6 +855,12 @@ def _drop(w: db.World, items: list, bad: dict):
         w._finish_purge()
 
 
+def _stamp(c, pid: int) -> str:
+    """Fingerabdruck einer Figur, wie sie jetzt ist. Leer: inzwischen gelöscht."""
+    r = c.execute("SELECT name, born, card FROM person WHERE id = ? AND archived = 0", (pid,)).fetchone()
+    return hashlib.sha256(repr(tuple(r)).encode()).hexdigest()[:16] if r else ""
+
+
 def vet(srv, job: dict | None, cancelled=None):
     """Läuft, sobald das Modell für einen Auftrag bereit ist. Ist die Welt eingelesen und noch ungeprüft, liest zuerst der Prüfer. Danach
     beginnt der Auftrag von vorn (llm.Interrupted), denn er hatte seinen Text vielleicht schon vorher zusammengestellt."""
@@ -851,15 +876,19 @@ def vet(srv, job: dict | None, cancelled=None):
     tale, touched = w.kind == "rollenspiel", False
     with w.read() as c:
         there = people.members(c, p["chat"]) if p.get("chat") else []
+        for i in [int(i) for i, (_, old) in todo["nein"].items() if _stamp(c, int(i)) != old]:  # inzwischen geändert (oder gelöscht): noch einmal lesen
+            del todo["nein"][str(i)]
+            todo["figuren"].append(i)
     for i in [i for i in todo["figuren"] if not tale or i in there]:
         if cancelled and cancelled():
             raise llm.Interrupted
         with w.read() as c:
-            f, me = people.figure(c, i), people.me(c)
+            f, me, mark = people.figure(c, i), people.me(c), _stamp(c, i)
         try:
-            maker._judge(srv, maker._of_card(w.kind, f["name"], f["card"].get("alter") or f["tok"]["alter"], f["card"], me["name"], f["traits"]))
+            if mark:
+                maker._judge(srv, maker._of_card("rollenspiel" if tale else "alltag", f["name"], f["card"].get("alter") or f["tok"]["alter"], f["card"], me["name"], f["traits"]))
         except ValueError as e:
-            todo["nein"][str(i)] = f"{f['name']}: {e}"
+            todo["nein"][str(i)] = [f"{f['name']}: {e}", mark]
         todo["figuren"].remove(i)
         w.set("fremd", todo)
         touched = True
@@ -875,7 +904,7 @@ def vet(srv, job: dict | None, cancelled=None):
         with w.write() as c:
             c.execute("DELETE FROM meta WHERE key = 'fremd'")
         _good.pop(w.id, None)
-    if why := next((todo["nein"][str(i)] for i in there if str(i) in todo["nein"]), None):
+    if why := next((todo["nein"][str(i)][0] for i in there if str(i) in todo["nein"]), None):
         raise ValueError(why)
     if touched:
         raise llm.Interrupted

@@ -342,7 +342,7 @@ const CHAT = {
   pop(ev, items) { const r = ev.currentTarget.getBoundingClientRect(); CtxMenu.open(r.left, r.bottom + 4, items); },
   jumpMenu(ev) {
     const o = this.view.options || [];
-    this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); $('#ch-in').focus(); } })).concat(LAB.times(this.view)) : [{ label: 'Weiter als einen Tag geht es nicht voraus', off: true }]);
+    this.pop(ev, o.length ? o.map(x => ({ label: esc(`${x.label} (${x.text})`), act: async () => { await this.act('jump', { option: x.id }); this.toEnd(); $('#ch-in').focus(); } })).concat(LAB.times(this.view)) : [{ label: `Weiter als ${this.view.lab ? 'zwei Jahre' : 'einen Tag'} geht es nicht voraus`, off: true }]);
   },
   /* Wie oft und wann von sich aus geschrieben wird. who: Name der Figur oder „die Gruppe“ */
   optionRows(v, who) {
@@ -371,7 +371,7 @@ const CHAT = {
       if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
       this.leave(w, false);
     } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {
-      if (!await ask('Alle Nachrichten, Erinnerungen und Sicherungen dieser Welt endgültig löschen? Das lässt sich nicht zurücknehmen.', { ok: 'Endgültig löschen', danger: true })) return;
+      if (!await ask(`Alle Nachrichten, Erinnerungen und Sicherungen dieser Welt endgültig löschen?${this.data.chats.some(c => c.lab) ? ' Testwelten, die aus ihr entstanden sind, verschwinden mit.' : ''} Das lässt sich nicht zurücknehmen.`, { ok: 'Endgültig löschen', danger: true })) return;
       this.leave(w, true);
     } }]));
   },
@@ -384,7 +384,8 @@ const CHAT = {
   },
   async leave(w, forever) {
     try { if (!(await post(`/api/chat/worlds/${w}/restart`, { forever })).done) toast('Ein anderes Programm hält noch Dateien des Chats fest. Sie werden gelöscht, sobald es geht.'); } catch (e) { return toast(e.message, 'err'); }
-    for (const c of this.data.chats.filter(c => c.world === w)) for (const x of ['draft', 'unsent']) localStorage.removeItem(`wai-chat-${x}-${c.key}`);
+    const had = this.data.chats; await this.list();  // auch Testwelten können mitgegangen sein
+    for (const c of had.filter(c => c.world === w || !this.data.chats.some(x => x.world === c.world))) for (const x of ['draft', 'unsent']) localStorage.removeItem(`wai-chat-${x}-${c.key}`);
     this.key = null; this.view = null; this.msgs = []; $('#chat-root').innerHTML = ''; this.open();
   },
 
