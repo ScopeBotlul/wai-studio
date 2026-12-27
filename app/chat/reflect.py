@@ -22,6 +22,7 @@ MOST = 30                              # so viele Nachrichten lassen sich auf ei
 AROUND = ((8, 4), (3, 2), (0, 0))      # so viele Nachrichten davor und danach liest das Modell mit; wird es zu viel, weniger
 ROOM = 4500                            # Tokens für den Ausschnitt
 QUOTES = 3                             # je Seite
+AWAY = 150                             # fragt die Seite so lange nicht mehr nach (neu geladen, geschlossen), wird die Prüfung abgebrochen
 MOST_TONES = 5                         # so viele Hinweise zum Ton merkt sich eine Figur
 WORD = {"beide": "beide gleich", "offen": "nicht entscheidbar"}
 of = people.genitive
@@ -29,15 +30,16 @@ _work: dict[str, dict] = {}
 
 # Eindeutige Sätze über Gefahr für sich selbst: Dann kommt der Hinweis sofort, ohne auf ein Modell zu warten. Leisere Töne erkennt das Modell (_need)
 _DANGER = re.compile("|".join((
-    r"\bich (?:(?!wird|wirst|werden|sie|er|du)\w+ ){0,5}mich (?:\w+ ){0,2}um(?:zu)?bring\w*", r"\b(?:ich bring\w* mich|bring\w* ich mich) (?:\w+ ){0,2}um\b(?! (?:den|die|das|meine\w*) )",
+    r"\bich (?:(?!(?:wird|wirst|werden|wollen|würden|sie|er|du)\b)\w+ ){0,5}mich (?:\w+ ){0,2}um(?:zu)?bring\w*", r"\b(?:ich bring\w* mich|bring\w* ich mich) (?:\w+ ){0,2}um\b(?! (?:den|die|das|meine\w*) )",
     r"\bmir (?:\w+ ){0,2}das leben (?:zu )?nehm\w*", r"\bnehm\w* (?:ich )?mir (?:\w+ ){0,2}das leben\b",
     r"\bmeinem leben (?:\w+ )?ein ende\b", r"\bmir (?:\w+ )?(?:was|etwas) an(?:zu)?tun\b", r"\btu\w* (?:ich )?mir (?:\w+ )?(?:was|etwas) an\b",
     r"\b(?:will|möchte) (?:\w+ ){0,3}nicht mehr (?:(?:weiter)?leben|(?:da|am leben) sein)\b", r"\bnicht mehr (?:(?:weiter)?leben|(?:da|am leben) sein) (?:will|möchte)\b",
-    r"\bich (?:will|möchte) (?:einfach |nur |nur noch |lieber )*(?:sterben|tot sein)\b", r"\b(?:wäre|wär) (?:ich )?(?:\w+ ){0,2}(?:lieber|am liebsten|besser) tot\b",
+    r"\bich (?:will|möchte) (?:einfach |nur |nur noch |lieber )*(?:sterben|tot sein)\b", r"\b(?:wäre|wär) (?:ich )?(?:\w+ ){0,2}(?:lieber|am liebsten|besser) tot\b", r"\b(?:am liebsten (?:wäre|wär) ich|ich wünsch\w* (?:mir )?ich (?:wäre|wär)) (?:\w+ )?tot\b",
     r"\bmich (?:\w+ )?(?:geritzt|(?:zu )?ritzen|(?:selbst|selber) (?:zu )?verletz(?:t|en))\b", r"\britz\w* (?:ich )?mich\b", r"\b(?:suizid|selbstmord)gedank\w*", r"\bkill myself\b|\bwant to die\b")), re.I)
 # Niemand bekommt hier eine Krankheit oder einen Stempel. Ein Satz mit so einem Wort fällt weg
-_ILL = re.compile(r"\b(?:narzis\w*|borderline\w*|bipolar\w*|depressi\w*|(?:psycho|sozio)path\w*|psychose\w*|psychotisch\w*|psychisch\w*|schizo\w*|autis\w*|asperger\w*|adhs|ptbs|trauma\w*|neuroti\w*|neurose\w*|hysteri\w*|paranoi\w*|manisch\w*|zwanghaft\w*|"
-                  r"(?:angst|ess|zwangs|persönlichkeits|belastungs|bindungs|aufmerksamkeits|verhaltens)störung\w*|gestört\w*|bindungs(?:angst|ängst)\w*|verlust(?:angst|ängst)\w*|krankhaft\w*|pathologisch\w*|diagnos\w*|therapie\w*|therapeut\w*|burn-?out\w*|gaslight\w*|toxisch\w*|manipulativ\w*|co-?abhängig\w*)\b", re.I)
+_ILL = re.compile(r"\b(?:nar[zc]iss?\w*|borderline\w*|bipolar\w*|depressi\w*|(?:psycho|sozio)path\w*|psychose\w*|psychotisch\w*|psychisch\w*|schizo\w*|autis\w*|asperger\w*|adhs|ptbs|trauma\w*|\w*neuroti\w*|\w*neurose\w*|hysteri\w*|paranoi\w*|manisch\w*|zwanghaft\w*|"
+                  r"(?:geistes|gemüts|seelisch |nerven)krank\w*|krank im kopf|panikattacke\w*|magers[uü]cht\w*|bulimi\w*|alkohol(?:iker|sucht|krank|abhängig)\w*|\w*(?<!eifer)(?<!sehn)süchtig\w*|demenz\w*|dement(?:e[mnrs]?)?|\w*wahn(?:haft\w*|vorstellung\w*|idee\w*|s)?|(?:kontroll|wasch|putz|ordnungs)zw[aä]ng\w*|minderwertigkeits\w*|"
+                  r"(?:angst|panik|ess|schlaf|zwangs|impulskontroll|anpassungs|persönlichkeits|belastungs|bindungs|aufmerksamkeits|verhaltens)störung\w*|gestört\w*|bindungs(?:angst|ängst|unfähig|problem|stil)\w*|verlust(?:angst|ängst)\w*|krankhaft\w*|pathologisch\w*|diagnos\w*|therapie\w*|therapeut\w*|burn-?out\w*|gaslight\w*|toxisch\w*|manipulativ\w*|co-?abhängig\w*)\b", re.I)
 # Wörter, die in jedem Streit vorkommen: Sie allein verraten kein Geheimnis
 _PLAIN = check._TOO_PLAIN | {t[:7] for t in """jahr jahre jahren monat monate monaten woche wochen stunde stunden abend nacht leute mensch menschen dinge sache sachen seite seiten angst geld euro termin freund freunde freundin freundlich
  zimmer nachricht nachrichten stimme stimmen eltern leben name grund gründe kopf hand ende anfang vorwurf vorwürfe wort worte streit gefühl gefühle verhalten aussage ausrede person beispiel respekt vertrauen verständnis arbeit problem
@@ -48,6 +50,8 @@ _PLAIN = check._TOO_PLAIN | {t[:7] for t in """jahr jahre jahren monat monate mo
 def _look(w: db.World, chat: int, ids: list[int]) -> dict:
     """Die markierten Nachrichten mit ihrer Umgebung. Nur, was im Chat zu sehen ist."""
     with w.read() as c:
+        if not c.execute("SELECT 1 FROM chat WHERE id = ?", (chat,)).fetchone():
+            raise KeyError(chat)
         if scene.is_tale(w, c, chat):
             raise ValueError("In Ruhe prüfen geht nur bei Nachrichten im Alltag.")
         me, now = people.me(c), clock.real()
@@ -159,9 +163,16 @@ def _spoils(x: dict, text: str) -> bool:
     return any(any(check.near(w, nouns) for w in mine) or sum(check.near(w, every) for w in mine) > 2 for nouns, every in x["hidden"])
 
 
+def _made_up(x: dict, text: str) -> bool:
+    """Steht in dem Satz etwas in Anführungszeichen, das hier niemand geschrieben hat? Ein einzelnes Wort darf auch einfach betont sein."""
+    said = [s for m in x["ms"] for s in (_said(m), m.get("quote")) if s]
+    parts = [p for a, b in re.findall(r"„([^“”]+)[“”]|\"([^\"]+)\"", text) for p in re.split(r"…|\.\.\.", a or b)]
+    return any(len(re.findall(r"\w+", p)) > 1 and not any(exact(p, s) for s in said) for p in parts)
+
+
 def _allowed(srv, x: dict, texts: list[str]) -> set[str]:
-    """Sätze des Modells, die gezeigt werden dürfen: keine Diagnose, kein Geheimnis, vom Schutz gelesen. Was nicht prüfbar ist, fehlt."""
-    good = [t for t in texts if len(t) > 3 and not _ILL.search(t) and not _spoils(x, t) and not check.broken(t)]
+    """Sätze des Modells, die gezeigt werden dürfen: keine Diagnose, kein Geheimnis, kein erfundenes Zitat, vom Schutz gelesen. Was nicht prüfbar ist, fehlt."""
+    good = [t for t in texts if len(t) > 3 and not _ILL.search(t) and not _spoils(x, t) and not _made_up(x, t) and not check.broken(t)]
     return set(good) if _fine(srv, good) else {t for t in good if _fine(srv, [t])}
 
 
@@ -195,7 +206,8 @@ def _help(x: dict, who: int, danger: bool) -> dict:
 
 
 def _danger(x: dict) -> dict | None:
-    m = next((m for m in x["ms"] if m["kind"] == "text" and _DANGER.search(m["text"])), None)
+    flat = lambda t: " ".join(re.findall(r"\w+|[.!?\n]", t))  # noqa: E731 – „ich denke daran, mich …“: Kommas trennen hier nichts
+    m = next((m for m in x["ms"] if m["kind"] == "text" and (_DANGER.search(m["text"]) or _DANGER.search(flat(m["text"])))), None)
     return m and _help(x, m["sender"], True)
 
 
@@ -233,6 +245,14 @@ def _whole(text: str, a: int, b: int) -> str:
     return text[lo:hi].strip() if hi - lo <= 320 else text[a:b].strip()
 
 
+def _first(text: str) -> str:
+    """Der Anfang einer langen Nachricht: ganze Sätze, und gibt es keine, bis zu einem Wortende."""
+    if len(text) <= 320:
+        return text
+    end = max((m.end() for m in re.finditer(r"[.!?…](?=\s)|(?=\n)", text[:320])), default=0)
+    return text[:end if end > 60 else max(text.rfind(" ", 0, 320), 0) or 320].strip()
+
+
 def _quotes(srv, x: dict) -> list[dict]:
     """Die Stellen, auf die es ankommt: vom Modell herausgesucht, vom Code geprüft (steht wirklich so da, und zwar von dieser Person)."""
     a, b = x["sides"]
@@ -254,7 +274,7 @@ def _quotes(srv, x: dict) -> list[dict]:
         have = [q for q in out.values() if q["who"] == who]
         if mine[who] and (not have or any(m["mark"] for m in mine[who]) and not any(q["m"]["mark"] for q in have)):
             m = min(mine[who], key=lambda m: (not m["mark"], min(abs(m["nr"] - k) for k in marks)))
-            t = m["text"].strip() if len(m["text"]) <= 320 else _whole(m["text"], 0, 1)
+            t = _first(m["text"].strip())
             out[(m["id"], t)] = {"who": who, "text": t, "m": m}
     return [q | {"n": n + 1} for n, q in enumerate(sorted(out.values(), key=lambda q: q["m"]["id"]))]
 
@@ -263,7 +283,7 @@ def _quotes(srv, x: dict) -> list[dict]:
 def _weigh(srv, x: dict, head: str, quotes: list[dict], step) -> dict:
     """Was sicher ist, was offen bleibt und der stärkste Einwand gegen beide. Einwände gibt es nur zu zweit, sonst wäre es Partei."""
     a, b = (x["names"][i] for i in x["sides"])
-    q = (f"{head}Prüfe das wie ein Schlichter, der beide nicht kennt und keinem gefallen will. Kurze, einfache deutsche Sätze mit Namen, nie „du“.\n"
+    q = (f"{head}Prüfe das wie ein Schlichter, der beide nicht kennt und keinem gefallen will. Kurze, einfache deutsche Sätze mit Namen, nie „du“. In Anführungszeichen steht nur, was im Ausschnitt wörtlich so geschrieben wurde.\n"
          "sicher: ein bis vier Sätze, die zwingend aus den Zitaten folgen, auch wenn man beiden misstraut: wer was geschrieben, zugesagt, verlangt oder nicht beantwortet hat. "
          "Gefühle, Absichten und Gründe nur, wenn die Person sie selbst nennt. zitat: Nummer des Zitats, aus dem der Satz folgt.\n"
          "offen: bis zu drei Dinge, die hier niemand wissen kann und die man für ein gerechtes Urteil wissen müsste.\n"
@@ -309,7 +329,7 @@ def _verdict(srv, x: dict, head: str, against: list[dict]) -> dict:
     for one, two in (against, against[::-1]):
         a, b = x["names"][one["who"]], x["names"][two["who"]]
         d = _json(srv, f"{head}EINWAND GEGEN {a.upper()}\n{one['text']}\n\nEINWAND GEGEN {b.upper()}\n{two['text']}\n\nWessen Verhalten lässt sich in diesem Ausschnitt besser begründen, {of(a)} oder {of(b)}? Es geht nicht darum, wer netter ist oder wem es schlechter geht.\n"
-                  "grund: ein sachlicher Satz mit Namen, höchstens 25 Wörter, ohne Lob und ohne Rat.\n"
+                  "grund: ein sachlicher Satz mit Namen, höchstens 25 Wörter, ohne Lob, ohne Rat und ohne wörtliche Zitate.\n"
                   "urteil: ein Name nur, wenn der Einwand gegen die andere Person klar schwerer wiegt. „beide gleich“, wenn beide ungefähr gleich viel für sich haben. "
                   "„nicht entscheidbar“, wenn Wichtiges fehlt, die beiden aneinander vorbeireden oder es nur Geschmackssache ist. Das ist ein gutes und häufiges Ergebnis.",
                   _obj(grund=_str(220), urteil={"type": "string", "enum": [a, b, *WORD.values()]}), 130)
@@ -366,7 +386,7 @@ def _reaction(srv, x: dict, head: str) -> dict | None:
 def _hint(srv, x: dict, text) -> str | None:
     """Kurzer Satz, der später in jedem Auftrag dieser Figur steht: nur in einer Form, die dort nichts anderes anrichten kann."""
     t = _tidy(text).strip("„“\"' -")
-    others = "|".join(re.escape(n) for i, n in x["names"].items() if i != x["me"]["id"])
+    others = "|".join(re.escape(p) for i, n in x["names"].items() if i != x["me"]["id"] for p in n.split() if p[:1].isupper())
     if not 12 <= len(t) <= 145 or re.search(r"[{}\[\]<>?„“]", t) or not re.search(r"\b(?:du|dir|dich|dein\w*)\b", t, re.I) or others and re.search(rf"\b(?:{others})\b", t) or t not in _allowed(srv, x, [t]):
         return None
     return t if t[-1] in ".!" else t + "."
@@ -380,7 +400,9 @@ def start(k: str, ids: list[int]) -> str:
     now = time.time()
     for key in [key for key, d in _work.items() if now - d["at"] > 3600]:
         _work.pop(key, None)
-    key, d = secrets.token_urlsafe(9), {"at": now, "world": w.id, "chat": chat, "ids": list(ids)}
+    for key in [key for key, d in _work.items() if d["state"] == "läuft" and now - d["asked"] > AWAY]:
+        cancel(key)
+    key, d = secrets.token_urlsafe(9), {"at": now, "asked": now, "world": w.id, "chat": chat, "ids": list(ids)}
     if calm := _danger(x):
         _work[key] = d | {"state": "fertig", "step": "", "result": calm}
         return key
@@ -397,6 +419,7 @@ def state(key: str) -> dict:
     d = _work.get(key)
     if d is None:
         raise ValueError("Diese Prüfung ist nicht mehr da. Bitte noch einmal anfangen.")
+    d["asked"] = time.time()
     return {k: d[k] for k in ("state", "step", "error", "result") if k in d}
 
 
