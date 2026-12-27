@@ -196,11 +196,12 @@ def judge(tags: dict[str, float], photo: dict[str, float] | None) -> str | None:
 
 
 def check(img: Image.Image, photo: bool, people: int | None = 1) -> dict:
-    """→ {"ok", "grund", "note" (klein ist gut), "werte"}. photo: auch mit dem Fotoprüfer. people: so viele sollten zu sehen sein. Das zählt für die Note, nur bei 0 darf
+    """→ {"ok", "grund", "note" (klein ist gut), "werte"}. photo: auch mit dem Fotoprüfer; sieht das Bild wie ein Foto aus, immer. people: so viele sollten zu sehen sein. Das zählt für die Note, nur bei 0 darf
     wirklich niemand im Bild sein: In diesem Auftrag steht nichts von erwachsen und angezogen."""
     if min(img.size) < 256 or max(ImageStat.Stat(img.convert("L").resize((64, 64))).stddev) < 6:  # schwarz oder leer: Malen misslungen
         return {"ok": False, "grund": "leer", "note": 9.0, "werte": {}}
     tags = raw(img)
+    photo = photo or max(tags.get("realistic", 0), tags.get("photorealistic", 0)) > 0.3  # auch im Rollenspiel, wenn dort ein Modell malt, dessen Bilder wie Fotos aussehen
     extra = photo_values(img) if photo else None
     if photo and not extra:
         raise Missing("Der Fotoprüfer fehlt.")

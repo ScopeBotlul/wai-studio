@@ -250,11 +250,11 @@ class Studio(Engine):
             self._photo_model(room)
         else:
             self._ensure_model({"message": ""}, None)
+        if self.compel is None:  # Sonst würden lange Aufträge gekürzt: Die festen Teile fehlten, und der Rest stünde als Warnung im Protokoll
+            raise RuntimeError("Compel fehlt")
         vae = self.pipe.vae
         vae.enable_tiling()
         vae.tile_sample_min_size, vae.tile_latent_min_size = TILE, TILE // 8
-        if self.compel is None:  # Sonst würden lange Aufträge gekürzt: Die festen Teile fehlten, und der Rest stünde als Warnung im Protokoll
-            raise RuntimeError("Compel fehlt")
         if stop():
             raise llm.Interrupted
 
