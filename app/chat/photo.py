@@ -10,6 +10,7 @@ Datenbank, nie in einem Auftrag, einer Meldung oder einem Protokoll."""
 from __future__ import annotations
 
 import hashlib
+import hmac
 import io
 import json
 import re
@@ -196,7 +197,40 @@ def look_after(w: db.World) -> float:
 
 
 # ------------------------------------------------------------------ Dateien
-_NAME = re.compile(r"[0-9a-f]{24}(?:_k)?\.jpg")
+_NAME = re.compile(r"([0-9a-f]{8})([0-9a-f]{16})(?:_k([0-9a-f]{16}))?\.jpg")
+_seen: dict[str, tuple] = {}  # Datei -> Größe und Zeit, als ihr Siegel zuletzt gestimmt hat
+
+
+def _seal(stem: str, data: bytes, new: bool = False) -> str | None:
+    """Siegel im Dateinamen: Dieses Bild wurde hier gemalt und geprüft. Der Schlüssel steht in keiner gespeicherten Welt. Legt jemand ein anderes Bild hinein und
+    liest sie wieder ein, passt es nicht: Dann wird es weder gezeigt noch als Vorlage genommen."""
+    f = db.DIR / "bilder.key"
+    with _lock:
+        key = f.read_bytes() if f.is_file() else b""
+        if len(key) != 32:
+            if not new:
+                return None
+            key, tmp = secrets.token_bytes(32), f.with_name("bilder.key.tmp")
+            tmp.write_bytes(key)
+            db._swap(tmp, f)
+    return hmac.new(key, stem.encode() + b"\0" + data, hashlib.sha256).hexdigest()[:16]
+
+
+def _own(w: db.World, name: str) -> Path | None:
+    """Die Datei, wenn es sie gibt und ihr Siegel stimmt."""
+    p = _path(w, name)
+    try:
+        if p is None:
+            return None
+        s = p.stat()
+        state, m = (s.st_size, s.st_mtime_ns), _NAME.fullmatch(name)
+        if _seen.get(str(p)) != state:
+            if _seal(m[1] + m[2] + "_k" if m[3] else m[1], p.read_bytes()) != (m[3] or m[2]):
+                return None
+            _seen[str(p)] = state
+        return p
+    except OSError:
+        return None
 
 
 def _path(w: db.World, name: str) -> Path | None:
@@ -210,18 +244,25 @@ def _path(w: db.World, name: str) -> Path | None:
 @contextmanager
 def _files(w: db.World, *pictures):
     """Bilder schreiben. Sie gelten als Abfall, bis die Transaktion sie übernimmt (_take): Bricht jetzt etwas ab, räumt wipe() sie weg."""
-    names = [secrets.token_hex(12) + "_k" * bool(small) + ".jpg" for _, small in pictures]
+    data, names, stems = [], [], []
+    mine = iter(stems)  # zuerst die großen, dann in derselben Reihenfolge die kleinen Fassungen: Ihr Name beginnt gleich, so bleiben sie beim Kopieren zusammen
+    for img, small in pictures:
+        clean, buf = Image.new("RGB", img.size), io.BytesIO()  # ein neues Bild: ohne Zusatzdaten aus dem alten
+        clean.paste(img.convert("RGB"))
+        clean.save(buf, "JPEG", quality=92, optimize=True)
+        data.append(buf.getvalue())
+        s = next(mine) + "_k" if small else secrets.token_hex(4)
+        names.append(s + _seal(s, data[-1], True) + ".jpg")
+        if not small:
+            stems.append(names[-1][:-4])
     with _lock:
         _fresh.update(names)
     try:
         with w.write() as c:
             _drop(c, names)
         w.media.mkdir(parents=True, exist_ok=True)
-        for n, (img, _) in zip(names, pictures):
-            clean, buf = Image.new("RGB", img.size), io.BytesIO()  # ein neues Bild: ohne Zusatzdaten aus dem alten
-            clean.paste(img.convert("RGB"))
-            clean.save(buf, "JPEG", quality=92, optimize=True)
-            (w.media / n).write_bytes(buf.getvalue())
+        for n, d in zip(names, data):
+            (w.media / n).write_bytes(d)
         yield names
     finally:
         with _lock:
@@ -296,8 +337,8 @@ def file(wid: str, mid: int, small: bool = False) -> Path:
         r = c.execute("SELECT file, kind, info, (SELECT COUNT(*) FROM message WHERE message.media = media.id AND deleted IS NULL) AS used FROM media WHERE id = ?", (mid,)).fetchone()
     if r is None or r["kind"] != "portrait" and not r["used"]:
         raise KeyError(mid)
-    p = _path(w, json.loads(r["info"]).get("klein") if small else r["file"])
-    if p is None or not p.is_file():
+    p = _own(w, json.loads(r["info"]).get("klein") if small else r["file"])
+    if p is None:
         raise KeyError(mid)
     return p
 
@@ -311,8 +352,7 @@ def pictures(c, w: db.World, rs) -> dict:
         r, x = ids[m["id"]], json.loads(m["info"])
         if m["kind"] == "szene" and x.get("text") != _hash(r["text"]):
             continue
-        p = _path(w, m["file"])
-        out[r["id"]] = {"picture": {"url": url(w.id, m["id"]) if p and p.is_file() else None, "w": x.get("w"), "h": x.get("h"), "alt": m["about"]}}
+        out[r["id"]] = {"picture": {"url": url(w.id, m["id"]) if _own(w, m["file"]) else None, "w": x.get("w"), "h": x.get("h"), "alt": m["about"]}}
     return out
 
 
@@ -633,7 +673,7 @@ def faces(wid: str, pid: int) -> dict:
     """Stand für das Fenster „Profilbild“."""
     w, fig = _figure(wid, pid)
     with w.read() as c:
-        rows = c.execute("SELECT id FROM media WHERE kind = 'portrait' AND person = ? ORDER BY id", (pid,)).fetchall()
+        rows = [r for r in c.execute("SELECT id, file FROM media WHERE kind = 'portrait' AND person = ? ORDER BY id", (pid,)).fetchall() if _own(w, r["file"])]
         mark = next((m for m, o in _orders(c).items() if o["art"] == "portrait" and o["who"] == pid), None)
         work = _label(w, mark, _orders(c)[mark], fig["name"]) if mark else None
     now = _shown(fig["picture"])
@@ -665,7 +705,7 @@ def choose(wid: str, pid: int, mid: int | None):
     w, _ = _figure(wid, pid)
     with w.write() as c:
         rows = c.execute("SELECT * FROM media WHERE kind = 'portrait' AND person = ?", (pid,)).fetchall()
-        if mid is not None and mid not in [r["id"] for r in rows]:
+        if mid is not None and mid not in [r["id"] for r in rows if _own(w, r["file"])]:
             raise ValueError("Dieses Bild gibt es nicht mehr.")
         c.execute("UPDATE person SET picture = ? WHERE id = ?", (url(wid, mid, True) if mid is not None else None, pid))
         _rows_gone(c, [r for r in rows if r["id"] != mid])
@@ -676,8 +716,8 @@ def choose(wid: str, pid: int, mid: int | None):
 def _model_of(w: db.World, c, fig: dict) -> Image.Image | None:
     """Das gewählte Profilbild als Vorlage. Es kann nur ein eigenes, geprüftes sein, nie ein fremdes Foto."""
     r = c.execute("SELECT file FROM media WHERE id = ? AND kind = 'portrait' AND person = ?", (_shown(fig["picture"]), fig["id"])).fetchone()
-    p = _path(w, r["file"]) if r else None
-    if p is None or not p.is_file():
+    p = _own(w, r["file"]) if r else None
+    if p is None:
         return None
     with Image.open(p) as im:
         return im.convert("RGB")
