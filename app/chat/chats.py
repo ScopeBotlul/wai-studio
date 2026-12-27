@@ -701,6 +701,7 @@ def _tidy(wid: str, active: bool = True) -> float:
         meet.sweep(w)  # falls beim letzten Löschen etwas dazwischenkam
         w.backup()
         w.set("backup", today)
+        w.tidy_media()
     return max(1.0, first + UNDO - now) if first else 60
 
 
@@ -968,11 +969,7 @@ def restart(wid: str, forever: bool = False) -> bool:
     False: Dateien sind gerade gesperrt und verschwinden, sobald es geht."""
     done = True
     w = db.world(wid)
-    with w.write() as c:
-        ts = [_turn(c, r["id"]) for r in c.execute("SELECT id FROM chat").fetchall()]
-        c.execute("UPDATE chat SET turn = NULL, rev = rev + 1")
-    for t in ts:
-        _stop_job(t)
+    export._halt(w)  # auch Bilder, Prüfungen und Tagebuch
     if forever:
         twins = lab.copies(wid)
         done = all([db.delete(wid), *(restart(t, True) for t in twins)])
@@ -983,7 +980,7 @@ def restart(wid: str, forever: bool = False) -> bool:
         except Exception as e:  # noqa: BLE001 – dann holt es der Taktgeber nach
             print("[Chat] Aufräumen vor dem Ablegen:", type(e).__name__, e)
         db.archive(wid)
-        _shelved.discard(wid)
+    export.forget(wid)
     _wake.set()
     return done
 

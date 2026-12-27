@@ -179,7 +179,7 @@ table.pk td, table.pk th { padding: 6px; border-bottom: 1px solid var(--line); t
 
 /* Toasts */
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 100; }
-.toast { background: var(--panel2); border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 10px 14px; border-radius: 8px; max-width: 420px; box-shadow: 0 4px 20px #0008; animation: in .2s; }
+.toast { background: var(--panel2); border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 10px 14px; border-radius: 8px; max-width: 420px; overflow-wrap: anywhere; box-shadow: 0 4px 20px #0008; animation: in .2s; }
 .toast.err { border-left-color: var(--err); } .toast.ok { border-left-color: var(--ok); }
 @keyframes in { from { transform: translateY(10px); opacity: 0; } }
 

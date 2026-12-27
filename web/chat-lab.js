@@ -16,8 +16,9 @@ const LAB = {
     const at = items.findIndex(i => i.danger); return at < 0 ? [...items, ...more] : [...items.slice(0, at), ...more, ...items.slice(at)];
   },
   asText() { const k = CHAT.key; return { label: '⬇ Als Textdatei speichern', act: () => this.text(k) }; },
+  /* Alles, was sich in einer Kopie ausprobieren lässt. Wer in einer Gruppe ist, steht fest: Dazuholen gibt es nur im echten Chat */
   menu(v) {
-    return [...(GROUP.on(v) ? [] : [{ label: '⚙ Von sich aus schreiben …', act: () => CHAT.options() }]), this.asText(), { label: '💾 Welten und Sicherungen …', act: () => this.worlds() },
+    return [{ label: '⚙ Einstellungen …', act: () => CHAT.options() }, { label: '⚖ In Ruhe prüfen …', act: () => REFLECT.begin() }, INSIGHT.item(), ...PHOTO.menu(v), this.asText(), { label: '💾 Welten und Sicherungen …', act: () => this.worlds() },
       { label: '🗑 Testwelt löschen …', danger: true, act: () => this.remove(v.lab.world, v.lab.title) }];
   },
   /* Oranger Rahmen und Leiste über dem Verlauf */
@@ -46,8 +47,8 @@ const LAB = {
   /* Welt löschen und alles vergessen, was die Seite sich zu ihr gemerkt hat */
   async gone(wid, path) {
     try { if (!(await del(path)).done) toast('Ein anderes Programm hält noch Dateien fest. Sie werden gelöscht, sobald es geht.'); } catch (e) { toast(e.message, 'err'); return false; }
-    for (const id of Object.keys(localStorage)) if (/^wai-chat-(draft|unsent)-/.test(id) && id.includes(`-${wid}.`)) localStorage.removeItem(id);
-    if (CHAT.key?.startsWith(wid + '.')) { CHAT.key = null; CHAT.view = null; CHAT.msgs = []; localStorage.removeItem('wai-chat'); await CHAT.open(); } else { await CHAT.list(); CHAT.drawList(); }
+    await CHAT.forget(wid);  // auch die Testwelten, die mit ihr verschwunden sind
+    if (CHAT.key?.startsWith(wid + '.')) { CHAT.key = null; CHAT.view = null; CHAT.msgs = []; localStorage.removeItem('wai-chat'); await CHAT.open(); } else CHAT.drawList();
     return true;
   },
   /* Weitere Ziele im Menü „Zeit“ */
@@ -140,11 +141,12 @@ const LAB = {
   // -------------------------------------------- speichern und einlesen
   async zip(w) {
     if (!await ask('Diese Welt als ZIP in den Ordner „Downloads“ speichern? Die Datei ist nicht verschlüsselt: Wer sie hat, kann alle Nachrichten und Erinnerungen lesen, auch die Geheimnisse deiner Figuren.', { ok: 'Speichern' })) return;
-    try { const r = await post(`/api/chat/worlds/${w.id}/export`, {}); toast(`Gespeichert: ${r.name}`, 'ok'); } catch (e) { toast(e.message, 'err'); }
+    try { const r = await post(`/api/chat/worlds/${w.id}/export`, {}); this.saved(r); } catch (e) { toast(e.message, 'err'); }
   },
+  saved(r) { toast(`Gespeichert: ${r.name} in ${r.folder}`, 'ok'); },
   async text(k) {
     if (!await ask('Diesen Chat als Textdatei in den Ordner „Downloads“ speichern? Wer die Datei hat, kann alles lesen.', { ok: 'Speichern' })) return;
-    try { const r = await post(`/api/chat/c/${k}/export`, {}); toast(`Gespeichert: ${r.name}`, 'ok'); } catch (e) { toast(e.message, 'err'); }
+    try { const r = await post(`/api/chat/c/${k}/export`, {}); this.saved(r); } catch (e) { toast(e.message, 'err'); }
   },
   async take(file) {
     const known = !!CHAT.data?.me;

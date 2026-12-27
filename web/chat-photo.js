@@ -3,7 +3,7 @@ const PHOTO = {
   // -------------------------------------------- zeichnen
   /* Mit fester Größe, damit beim Laden nichts springt */
   img(p, wide, high) {
-    if (!p?.url) return '<span class="hint">Dieses Bild gibt es nicht mehr.</span>';
+    if (!p?.url) return `<span class="hint">${p?.check ? 'Dieses Bild wird noch geprüft.' : 'Dieses Bild gibt es nicht mehr.'}</span>`;  // eingelesen: erst prüfen, dann zeigen
     const k = Math.min(1, wide / (p.w || wide), high / (p.h || high));
     return `<button class="ph-open" data-a="pic" data-src="${esc(p.url)}" title="Groß ansehen"><img src="${esc(p.url)}" width="${Math.round((p.w || wide) * k)}" height="${Math.round((p.h || high) * k)}" alt="${esc(p.alt || 'Foto')}"></button>`;
   },

@@ -25,7 +25,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from ..engine import ENGINE, is_chat
-from . import clock, db, group, guard, jobs, llm, meet, mind, people, scene, world
+from . import clock, db, group, guard, jobs, llm, meet, mind, people, photo, scene, studio, world
 
 FORMAT = 1
 KINDS = {"alltag": "Alltag", "rollenspiel": "Rollenspiel"}
@@ -58,7 +58,7 @@ def workshop():
     folder = db.DIR / "neu" / secrets.token_hex(8)
     (folder / "media").mkdir(parents=True)
     try:
-        yield Draft("neu", folder)
+        yield Draft(db.new_id(), folder)  # so heißt sie auch nach adopt(): Adressen von Bildern enthalten die Kennung
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -77,9 +77,9 @@ def _room(need: int, where: Path):
 
 def _files(w: db.World, c) -> list[Path]:
     """Alle Dateien, die zu dieser Welt gehören: was in der Datenbank steht, samt kleinen Fassungen daneben (gleicher Anfang)."""
-    names = {Path(str(r[0])) for r in c.execute("SELECT file FROM media UNION SELECT picture FROM person WHERE picture IS NOT NULL").fetchall()}
+    names = {Path(r[0]) for r in c.execute("SELECT file FROM media UNION SELECT json_extract(info, '$.klein') FROM media UNION SELECT picture FROM person").fetchall() if r[0]}
     stems = {(p.parent.as_posix(), p.stem) for p in names}
-    return [p for p in sorted(w.media.rglob("*")) if p.is_file() and (rel := p.relative_to(w.media)) and any(q == rel.parent.as_posix() and rel.stem.startswith(s) for q, s in stems)]
+    return [p for p in sorted(w.media.rglob("*")) if p.is_file() and (rel := p.relative_to(w.media)) and (rel in names or any(q == rel.parent.as_posix() and rel.stem.startswith(s) for q, s in stems))]
 
 
 def duplicate(src: db.World, w: Draft):
@@ -99,6 +99,7 @@ def duplicate(src: db.World, w: Draft):
         c.execute("DELETE FROM meta WHERE key IN ('tick', 'backup')")
     w.purge(LAST)
     meet.sweep(w)
+    photo.copied(w)
 
 
 # ------------------------------------------------------------------ Welten zur Auswahl
@@ -140,8 +141,15 @@ def _date(t: float) -> str:
 
 
 def forget(wid: str):
-    """Was der Taktgeber sich zu dieser Welt gemerkt hat, stimmt nicht mehr."""
-    from . import chats
+    """Was der Taktgeber und die Fenster der Seite sich zu dieser Welt gemerkt haben, stimmt nicht mehr."""
+    from . import chats, insight, lab, maker, reflect
+    for m in (insight, lab, maker, reflect):  # Darin steht auch Text: Tagebuch, Prüfung, Entwurf einer Figur
+        for k in [k for k, d in list(m._work.items()) if _of(d)[0] == wid]:
+            m._work.pop(k, None)
+    for k in [k for k in list(photo._oops) if k[0] == wid]:
+        photo._oops.pop(k, None)
+    photo._seen.clear()  # nur ein Merkzettel, füllt sich von selbst
+    _good.pop(wid, None)
     for d in (chats._digests, chats._typing, meet._tries):
         for k in [k for k in list(d) if k[0] == wid]:
             d.pop(k, None)
@@ -149,6 +157,23 @@ def forget(wid: str):
         d.pop(wid, None)
     chats._shelved.discard(wid)
     chats._recovered.discard(wid)
+
+
+def _of(d: dict) -> tuple[str, int | None]:
+    """(Welt, Chat) zu einem Zettel aus insight, lab, maker oder reflect"""
+    if "key" in d and "world" not in d:
+        return d["key"][:2]
+    wid, dot, chat = str(d.get("chat")).partition(".")
+    return (wid, int(chat)) if dot else (d.get("world", ""), d.get("chat"))
+
+
+def _place(job: dict | None) -> tuple[str, int | None]:
+    """In welcher Welt und in welchem Chat ein Auftrag arbeitet. Manche nennen nur ihren Zettel, Bilder nur ihre Marke."""
+    from . import insight, maker, reflect
+    p = (job or {}).get("params") or {}
+    if "welt" in p:
+        return p["welt"], p.get("chat")
+    return next((_of(d) for m in (insight, maker, reflect) if (d := m._work.get(p.get("zettel")))), ("", None))
 
 
 def _halt(w: db.World):
@@ -160,7 +185,7 @@ def _halt(w: db.World):
         c.execute("UPDATE chat SET turn = NULL, rev = rev + 1")
     for t in ts:
         chats._stop_job(t)
-    mine = [j for j in list(ENGINE.jobs.values()) if is_chat(j) and j["params"].get("welt") == w.id]
+    mine = [j for j in list(ENGINE.jobs.values()) if is_chat(j) and _place(j)[0] == w.id]
     for j in mine:
         ENGINE.cancel(j["id"])
     end = time.monotonic() + 5  # Was gerade fertig wurde, schreibt noch zu Ende: Es gehört zum alten Stand
@@ -237,6 +262,7 @@ def restore(wid: str, name: str):
     after = _halt(w)  # auch in der Sicherung kann mitten in einer Antwort Schluss gewesen sein
     with w.write() as c:
         c.execute("UPDATE impulse SET state = 'verfallen' WHERE state = 'eingereiht'")
+    photo.mended(w)
     forget(wid)
     for i in {*before, *after}:
         chats.changed(wid, i)
@@ -314,19 +340,32 @@ def save(wid: str) -> dict:
             tmp.unlink(missing_ok=True)
 
 
+def _put(target: Path, data: bytes) -> dict:
+    tmp = target.with_name(f"{target.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        tmp.write_bytes(data)
+        return _finish(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def save_text(k: str) -> dict:
     """Einzelner Chat als lesbare Textdatei in den Downloads-Ordner."""
     from . import chats
     w, chat = chats.find(k)
     with w.read() as c:
         name, text = transcript(w, c, chat)
-    target = _target(f"{name} {datetime.now():%Y-%m-%d}", ".txt")
-    tmp = target.with_name(f"{target.name}.{secrets.token_hex(4)}.tmp")
-    try:
-        tmp.write_bytes(("\ufeff" + text).replace("\n", "\r\n").encode("utf-8"))
-        return _finish(tmp, target)
-    finally:
-        tmp.unlink(missing_ok=True)
+    return _put(_target(f"{name} {datetime.now():%Y-%m-%d}", ".txt"), ("\ufeff" + text).replace("\n", "\r\n").encode("utf-8"))
+
+
+def save_figure(kind: str, form: dict) -> dict:
+    """Eigene Figur zum Weitergeben in den Downloads-Ordner. Statt des Nutzers steht darin sein Platzhalter."""
+    from . import maker
+    form = maker.for_file(kind, form, True)
+    data, name = json.dumps({"wai_figur": 1, "form": form}, ensure_ascii=False, indent=1).encode("utf-8"), str(form.get("name") or "")
+    if len(data) >= 200_000:  # mehr liest die Seite nicht wieder ein
+        raise ValueError("Diese Figur ist zu lang für eine Datei.")
+    return _put(_target(name if re.search(r"\w", name) else "Figur", ".json"), data)
 
 
 def transcript(w: db.World, c, chat: int) -> tuple[str, str]:
@@ -452,16 +491,20 @@ def _bad(*texts) -> bool:
 
 
 TEXTS = {"knowledge": ("text", "quote"), "state": ("text", "cause"), "plan": ("title", "place", "after", "short"), "event": ("text", "place"), "perception": ("text",), "summary": ("text",),
-         "relation_log": ("cause",), "variant": ("text",), "media": ("about",)}  # Freitext; abgelehnt: Die Zeile fällt weg
-ORDER = ("person", "media", "chat", "chat_member", "message", "trait", "relation", "relation_log", "knowledge", "state", "plan", "event", "perception", "variant", "summary", "impulse", "source", "replaced")
+         "relation_log": ("cause",), "variant": ("text",)}  # Freitext; abgelehnt: Die Zeile fällt weg
+ORDER = ("person", "media", "chat", "chat_member", "message", "trait", "relation", "relation_log", "knowledge", "state", "plan", "event", "perception", "variant", "summary", "impulse", "source", "replaced", "log")
 _TIMES = ("at", "visible", "deleted", "created")
 
 
 class _Reader:
     """Überträgt eine fremde Datenbank in eine frische Welt. Jede Zeile wird geprüft, Unbekanntes fällt weg, Unpassendes bricht ab (ValueError)."""
 
-    def __init__(self, old, c, kind: str, media: set[str]):
-        self.old, self.c, self.kind, self.media, self.now, self.lost, self.rows = old, c, kind, media, clock.real(), 0, 0
+    def __init__(self, old, c, w: Draft):
+        self.old, self.c, self.w, self.kind, self.now, self.lost, self.rows = old, c, w, w.kind, clock.real(), 0, 0
+        self.media = {p.relative_to(w.media).as_posix(): p for p in w.media.rglob("*") if p.is_file()}
+        self.faces: dict[int, int] = {}  # Figur -> Nummer ihres Profilbilds
+        self.notes: set[int] = set()     # Nachrichten, an denen ein Eingriff aus dem Einblick hängt
+        self.hidden: set[int] = set()    # und die Chats dazu
         self.ids: dict[str, set] = {t: set() for t in ORDER}
         self.cols = {t: {r["name"]: (r["type"], bool(r["notnull"] or r["pk"])) for r in c.execute(f"PRAGMA table_xinfo({t})").fetchall()} for t in ORDER}
         self.today = clock.local(self.now).date()
@@ -526,11 +569,12 @@ class _Reader:
         from . import maker
         name = x["name"] = people.check_name(x["name"])
         card = _dict(x["card"])
-        x |= {"archived": int(bool(x["archived"])), "picture": x["picture"] if x["picture"] in self.media else None, "origin": {}}
+        self.faces[x["id"]] = photo._shown(x["picture"])
+        x |= {"archived": int(bool(x["archived"])), "picture": None, "origin": {}}  # Das Profilbild gilt erst, wenn es geprüft ist (photo.proof)
         if x["kind"] == "ich":
             return x | {"born": None, "archived": 0, "card": {"pron": card.get("pron") if card.get("pron") in ("er", "sie") else "", "volljährig": True}}
-        if x["archived"] and not card:  # gelöschte eigene Figur: Nur der Name blieb, für alte Nachrichten in Gruppen
-            return x | {"born": None, "card": {}}
+        if x["archived"] and not card.get("karte") and not card.get("vorlage"):  # gelöschte eigene Figur: Nur der Name blieb, für alte Nachrichten in Gruppen
+            return x | {"born": None, "card": {"eigene": 1, "kurz": "", "karte": ""} if card else {}}
         if why := guard.person_error(name, x["born"], _strings(card), self.today):
             raise ValueError(why)
         ref = card.get("vorlage")
@@ -549,9 +593,20 @@ class _Reader:
         return x
 
     def _media(self, x: dict) -> dict | None:
-        x["file"] = x["file"].replace("\\", "/")
-        info = _dict(x["info"])
-        return x | {"info": {} if _bad(*_strings(info)) else info} if x["file"] in self.media else None
+        """Kein Bild von woanders kommt so herein, wie es ist: Es wird neu gespeichert und bleibt verborgen, bis es geprüft ist. Taugt es nicht, bleibt seine Stelle im Chat."""
+        info, face, name = _dict(x["info"]), x["kind"] == "portrait", x["file"].replace("\\", "/")
+        mine, file = x["person"] in self.people, self.media.pop(name, None)
+        poor = _bad(x["about"]) or x["kind"] != "szene" and not studio.allowed(x["about"])  # so streng wie bei eigenen Bildern
+        got = photo.bring(self.w, file, self.media.pop(str(info.get("klein")), None) if face else None, face) if file and not poor else None
+        self.lost += got is None and bool(name or poor)
+        if face and not (got and mine) or name and file is None and not photo._NAME.fullmatch(name):
+            return None
+        new = got[1] if got else {}
+        if x["kind"] == "szene" and isinstance(info.get("text"), str) and re.fullmatch(r"[0-9a-f]{16}", info["text"]):
+            new["text"] = info["text"]
+        if face and self.faces.get(x["person"]) == x["id"]:
+            new["an"] = 1  # das gewählte
+        return x | {"file": got[0] if got else "", "info": new, "about": "" if poor else x["about"], "kind": x["kind"] if x["kind"] in ("portrait", "szene") else "foto", "person": x["person"] if mine else None}
 
     def date(self, m, *more: str) -> dict:
         """Angaben zu einem Treffen: nur bekannte Felder, nur Nummern, die es gibt."""
@@ -573,6 +628,11 @@ class _Reader:
         for k in ("szene", "rolle"):
             if isinstance(s.get(k), str) and len(s[k]) <= 4000:
                 keep[k] = "" if _bad(s[k]) else s[k]
+        if isinstance(s.get("fotos"), bool):
+            keep["fotos"] = s["fotos"]
+        if s.get("eingriffe") == 1 and x["archived"] == 1 and self.kind == "alltag":
+            keep["eingriffe"] = 1
+            self.hidden.add(x["id"])
         if x["archived"] == 2:
             keep["treffen"] = mt = self.date(s.get("treffen"), "chat", "plan", "ende")
             if self.kind != "alltag" or mt.get("chat") not in self.chats or type(mt.get("ende", 0)) is not int:
@@ -584,12 +644,13 @@ class _Reader:
         return x if x["chat"] in self.ids["chat"] and x["person"] in self.people else None
 
     def _message(self, x: dict) -> dict | None:
+        from . import insight
         old, who = _dict(x["extra"]), self.people.get(x["sender"])
         if x["chat"] not in self.ids["chat"] or x["sender"] is not None and who is None or who is None and x["kind"] not in ("zeit", "hinweis", "szene"):
             raise ValueError(BROKEN)
         v, new = guard.scan(x["text"]) if x["text"] else guard.OK, {}
         media = x["media"] if x["media"] in self.ids["media"] else None
-        if v.level == "nein" and (who != "ich" or v.kind == "minderjährig") or x["kind"] in ("bild", "video") and media is None:
+        if v.level == "nein" and (who != "ich" or v.kind == "minderjährig") or x["kind"] == "video" and media is None:
             self.lost += 1
             return None
         if who == "ich" and (mark := old.get("schutz") if old.get("schutz") in ("sexuell", "minderjährig") else "sexuell" if v.level == "nein" else "prüfen" if v.level == "prüfen" else None):
@@ -601,6 +662,11 @@ class _Reader:
             new["geändert"] = 1
         if type(old.get("fassung")) is int and 0 < old["fassung"] < 1000:
             new["fassung"] = old["fassung"]
+        if x["kind"] == "hinweis" and old.get("foto") == "weg":
+            new["foto"] = "weg"
+        if x["kind"] == "hinweis" and x["chat"] in self.hidden and old.get("eingriff") in insight.DID:
+            new["eingriff"] = old["eingriff"]
+            self.notes.add(x["id"])
         if x["kind"] == "hinweis" and "treffen" in old:
             new["treffen"] = mt = self.date(old["treffen"], "art", "szene")
             if mt.get("art") not in ("szene", "erzählt", "ausfall") or mt.get("szene") is not None and mt["szene"] not in self.chats:
@@ -632,7 +698,7 @@ class _Reader:
         return x if x["tbl"] in db.DERIVED and x["row"] in self.ids[x["tbl"]] and x["message"] in self.ids["message"] else None
 
     def _replaced(self, x: dict) -> dict | None:
-        if self._source(x) is None:
+        if self._source(x) is None or x["message"] in self.notes and x["tbl"] not in ("knowledge", "state", "plan"):
             return None
         for k in ("old", "new"):  # daraus baut settle() später ein UPDATE: nur Spalten, die es gibt
             d = _dict(x[k])
@@ -642,6 +708,17 @@ class _Reader:
             if _bad(*_strings(x[k])):
                 return None
         return x
+
+    def _log(self, x: dict) -> dict | None:
+        """Nur die Eingriffe aus dem Einblick, und davon nur Nummern und die Art."""
+        from . import insight
+        if x["what"] not in ("eingriff", "eingriff zurück"):
+            return None
+        d = _dict(x["detail"])
+        new = {k: d.get(k) for k in ("person", "note")}
+        if any(type(v) is not int for v in new.values()) or self.people.get(new["person"]) != "figur" or x["what"] == "eingriff" and (d.get("art") not in insight.DID or new["note"] in self.ids["message"] - self.notes):
+            return None
+        return x | {"detail": new | ({"art": d["art"]} if x["what"] == "eingriff" else {})}
 
     def window(self, chat: int) -> list[int]:
         """Das Ende des Chats liest der Prüfer vor dem ersten Gebrauch. Alles davor gilt als ungeprüft: Man kann es lesen, das Modell bekommt es nicht."""
@@ -711,7 +788,7 @@ def _fill(file: Path, w: Draft) -> tuple[str, int, list[str]]:
     try:
         with w.write() as c:
             c.execute("PRAGMA defer_foreign_keys=ON")
-            r = _Reader(old, c, kind, {p.relative_to(w.media).as_posix() for p in w.media.rglob("*") if p.is_file()})
+            r = _Reader(old, c, w)
             db.set_meta(c, "fremd", r.run())
             db.set_meta(c, "created", 0)  # noch nie benutzt, siehe use()
     finally:
@@ -743,7 +820,7 @@ def take(file: Path, adult: bool = False) -> dict:
     try:
         with workshop() as w:
             kind, lost, names = _fill(file, w)
-            wid = db.adopt(w.dir, kind, KINDS[kind], archived=True, imported=int(time.time()))
+            wid = db.adopt(w.dir, kind, KINDS[kind], w.id, archived=True, imported=int(time.time()))
         return {"id": wid, "kind": kind, "people": names, "lost": lost}
     except ValueError as e:  # json und unicode melden sich auch als ValueError, aber nicht auf Deutsch
         raise ValueError(BROKEN if isinstance(e, (json.JSONDecodeError, UnicodeError)) or not re.search(r"[.?!]$", str(e)) else str(e)) from e
@@ -774,11 +851,12 @@ def _items(w: db.World, c, todo: dict, chats_: list[str]) -> list[tuple[tuple, s
     if todo["welt"]:
         ours = {t for p in people.ASSETS.glob("*.json") for t in _strings(people.asset(p.stem))}
         for t, cols in TEXTS.items():
-            if t in ("variant", "media"):
+            if t == "variant":
                 continue
             key = ("event", "person") if t == "perception" else ("id",)
             for r in c.execute(f"SELECT {', '.join((*key, *cols))} FROM {t}").fetchall():
                 out.append(((t, *r[:len(key)]), ". ".join(x for x in r[len(key):] if x and x not in ours)))
+        out += [(("media", r["id"]), r["about"]) for r in c.execute("SELECT id, about FROM media WHERE kind != 'portrait'").fetchall()]
         out += [(("relation", r["a"], r["b"]), f"{r['label']}. {r['conflict'] or ''}") for r in c.execute("SELECT * FROM relation WHERE label != '' AND label NOT IN ('Mutter', 'Vater', 'Tochter', 'Schwester', 'Kollege') OR conflict IS NOT NULL").fetchall()]
     for k in chats_:
         i, (first, last) = int(k), todo["chats"][k]
@@ -840,6 +918,9 @@ def _drop(w: db.World, items: list, bad: dict):
                 s = json.loads(c.execute("SELECT settings FROM chat WHERE id = ?", (i,)).fetchone()[0])
                 s |= {k: "" for k in ("szene", "rolle") if k in s} | ({"treffen": s["treffen"] | {"titel": "Treffen", "kurz": "Treffen"}} if "treffen" in s else {})
                 c.execute("UPDATE chat SET title = '', settings = ? WHERE id = ?", (json.dumps(s, ensure_ascii=False), i))
+            elif t == "media":  # Was so beschrieben ist, will auch niemand sehen
+                photo.spoil(c, c.execute("SELECT * FROM media WHERE id = ?", (i,)).fetchone())
+                c.execute("UPDATE media SET about = '' WHERE id = ?", (i,))
             elif t == "relation":
                 c.execute("UPDATE relation SET label = '', conflict = NULL WHERE a = ? AND b = ?", ref[1:])
             elif t == "perception":
@@ -851,6 +932,7 @@ def _drop(w: db.World, items: list, bad: dict):
         c.executemany("UPDATE message SET extra = json_set(extra, '$.schutz', 'ok') WHERE id = ?", [(ref[1],) for ref, _ in items if ref[0] == "message" and ref[2] and ref not in bad])
         if gone:
             w._remove(c, gone)
+    photo.wipe(w)
     if gone:
         w._finish_purge()
 
@@ -865,9 +947,11 @@ def vet(srv, job: dict | None, cancelled=None):
     """Läuft, sobald das Modell für einen Auftrag bereit ist. Ist die Welt eingelesen und noch ungeprüft, liest zuerst der Prüfer. Danach
     beginnt der Auftrag von vorn (llm.Interrupted), denn er hatte seinen Text vielleicht schon vorher zusammengestellt."""
     from . import maker
-    p = (job or {}).get("params") or {}
+    if (job or {}).get("params", {}).get("kind") == "figur":  # Ein Entwurf liest nichts aus der Welt und hat seinen eigenen Prüfer
+        return
+    wid, chat = _place(job)
     try:
-        w = db.world(p["welt"])
+        w = db.world(wid)
     except KeyError:
         return
     todo = w.get("fremd")
@@ -875,7 +959,9 @@ def vet(srv, job: dict | None, cancelled=None):
         return
     tale, touched = w.kind == "rollenspiel", False
     with w.read() as c:
-        there = people.members(c, p["chat"]) if p.get("chat") else []
+        if o := photo._orders(c).get(job["params"].get("mark"), {}):  # Bild zur Szene, Profilbild: Der Auftrag kennt nur seine Marke
+            chat = o.get("chat")
+        there = people.members(c, chat) if chat else [o["who"]] if o else []
         for i in [int(i) for i, (_, old) in todo["nein"].items() if _stamp(c, int(i)) != old]:  # inzwischen geändert (oder gelöscht): noch einmal lesen
             del todo["nein"][str(i)]
             todo["figuren"].append(i)
@@ -892,7 +978,7 @@ def vet(srv, job: dict | None, cancelled=None):
         todo["figuren"].remove(i)
         w.set("fremd", todo)
         touched = True
-    mine = [k for k in todo["chats"] if not tale or k == str(p.get("chat"))]  # im Alltag greifen die Chats ineinander (Gruppen, Treffen)
+    mine = [k for k in todo["chats"] if not tale or k == str(chat)]  # im Alltag greifen die Chats ineinander (Gruppen, Treffen)
     if todo["welt"] or mine:
         with w.read() as c:
             items = _items(w, c, todo, mine)

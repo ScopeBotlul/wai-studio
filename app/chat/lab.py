@@ -39,7 +39,7 @@ def create() -> dict:
                     db.set_meta(c, k, v)
                 c.execute("UPDATE message SET pushed = 1")
                 first = c.execute("SELECT id FROM chat WHERE archived = 0 ORDER BY (SELECT MAX(id) FROM message WHERE chat = chat.id) DESC, id LIMIT 1").fetchone()
-            wid = db.adopt(w.dir, "test", title, von=src.id)
+            wid = db.adopt(w.dir, "test", title, w.id, von=src.id)
     chats._wake.set()
     return {"id": wid, "title": title, "key": chats.key(wid, first[0]) if first else None}
 

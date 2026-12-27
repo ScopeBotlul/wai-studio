@@ -435,6 +435,12 @@ def figure_file(kind: str, body: dict = Body(...)):
     return {"form": _call(maker.for_file, kind, body.get("form"), body.get("out") is True)}
 
 
+@pc.post("/figures/{kind}/export")
+def figure_export(kind: str, body: dict = Body(...)):
+    """Das Formular als Datei in den Downloads-Ordner."""
+    return _call(export.save_figure, kind, body.get("form"))
+
+
 @pc.get("/figures/work/{key}")
 def figure_work(key: str):
     return _call(maker.state, key)

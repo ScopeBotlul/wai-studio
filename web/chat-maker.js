@@ -119,9 +119,7 @@ const MAKER = {
   },
   /* In der Datei steht statt deines Namens ein Platzhalter. Wer sie einliest, setzt damit seinen eigenen ein */
   async file(form) {
-    try { form = (await post(`/api/chat/figures/${form.art}/file`, { form, out: true })).form; } catch (e) { return toast(e.message, 'err'); }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ wai_figur: 1, form }, null, 1)], { type: 'application/json' }));
-    a.download = `${(form.name || 'Figur').replace(/[^\p{L}\p{N} _-]/gu, '')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    try { LAB.saved(await post(`/api/chat/figures/${form.art}/export`, { form })); } catch (e) { toast(e.message, 'err'); }
   },
   async save(kind, form, id, idea) {
     let r; try { r = await post(`/api/chat/figures/${kind}`, { form, id }); } catch (e) { return toast(e.message, 'err'); }
