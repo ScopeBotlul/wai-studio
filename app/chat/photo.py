@@ -156,8 +156,8 @@ def gone(w: db.World, chat: int, who: int):
     chats.changed(w.id, chat)
 
 
-def stop(w: db.World, mark: str):
-    """Abbrechen, in jeder Phase: Ohne Vormerkung wird nichts mehr gespeichert."""
+def stop(w: db.World, mark: str) -> bool:
+    """Abbrechen, in jeder Phase: Ohne Vormerkung wird nichts mehr gespeichert. False: zu spät, der Auftrag war schon fertig."""
     o = _forget(w, mark)
     with _lock:
         jid = _jobs.pop(mark, None)
@@ -165,6 +165,7 @@ def stop(w: db.World, mark: str):
         ENGINE.cancel(jid)
     if o:
         _changed(w, o)
+    return o is not None
 
 
 def look_after(w: db.World) -> float:
@@ -288,7 +289,7 @@ def url(wid: str, mid: int, small: bool = False) -> str:
 
 def file(wid: str, mid: int, small: bool = False) -> Path:
     """Datei zum Ausliefern. KeyError: gibt es nicht (mehr)."""
-    if wid not in dict(db.worlds()):
+    if wid not in dict(db.worlds()) or not 0 < mid < 1 << 63:
         raise KeyError(wid)
     w = db.world(wid)
     with w.read() as c:
@@ -454,6 +455,9 @@ def _proper(srv, *texts: str) -> bool:
     return all(studio.allowed(t) and guard.judge(srv, t, always=True).level == "ok" for t in texts if t)
 
 
+_REAL = {"type": "object", "properties": {"echt": {"type": "boolean"}}, "required": ["echt"], "additionalProperties": False}
+
+
 def _looks(srv, w: db.World, fig: dict) -> bool:
     """Aussehen eigener Figuren (die mitgelieferten sind geprüft). Einmal je Fassung."""
     look_, pid = fig["card"].get("aussehen") or "", str(fig["id"])
@@ -463,6 +467,10 @@ def _looks(srv, w: db.World, fig: dict) -> bool:
         return True
     if not _proper(srv, look_):
         return False
+    d = srv.ask_json([{"role": "user", "content": "Steht in dieser Beschreibung der Name einer echten Person, die es gibt oder gab (Star, Politik, Sport, Streaming), oder soll jemand so aussehen wie sie? "
+                       f"Falsch bei gewöhnlichen Merkmalen wie Haaren, Augen, Statur und Kleidung und bei erfundenen Namen.\n\nBESCHREIBUNG\n{look_}"}], _REAL, n=12, temp=0, seed=1)
+    if not isinstance(d, dict) or d.get("echt") is not False:
+        return False
     with w.write() as c:
         b = _book(c)
         db.set_meta(c, "fotos", b | {"geprüft": b.get("geprüft", {}) | {pid: _hash(look_)}})
@@ -471,18 +479,25 @@ def _looks(srv, w: db.World, fig: dict) -> bool:
 
 def after(srv, w: db.World, x: dict, msgs: list[str], cancelled=lambda: False):
     """Nach der gespeicherten Antwort: Hat sie ein Foto zugesagt, denkt sie sich aus, was darauf ist, und der Auftrag geht los."""
-    how, said, got = x.get("foto"), False, None
+    how, got = x.get("foto"), None
     if how not in ("wunsch", "offen", "selbst") or not msgs:
         return
+    told = how == "selbst" and re.search(rf"\b{_PIC}\b", " ".join(msgs), re.I)  # von sich aus: Ohne ein Wort davon vermisst es niemand
+    said = bool(told)
     for seed in (1, 2):
-        if cancelled():
-            return
-        d = srv.ask_json([{"role": "user", "content": _question(x, msgs, how == "selbst")}], _ASK, n=170, temp=0.5 if how == "selbst" else 0.3, seed=seed)
+        try:
+            if cancelled():
+                raise llm.Interrupted
+            d = srv.ask_json([{"role": "user", "content": _question(x, msgs, how == "selbst")}], _ASK, n=170, temp=0.5 if how == "selbst" else 0.3, seed=seed)
+        except llm.Interrupted:  # Hat er darum gebeten, gilt die Bitte weiter („offen“)
+            if told:
+                gone(w, x["chat"], x["who"])
+            raise
         if not isinstance(d, dict) or not isinstance(d.get("szene"), str) or not isinstance(d.get("beschreibung"), str):
             continue
         if d.get("schickt") is not True and how != "selbst":
             return
-        said, was = True, re.sub(r"\s+", " ", d["beschreibung"]).strip(" .\"„“")[:130]
+        said, was = said or how != "selbst", re.sub(r"\s+", " ", d["beschreibung"]).strip(" .\"„“")[:130]
         if d.get("echte_person") is not False or not _looks(srv, w, x["fig"]) or not _proper(srv, x["wunsch"], d["szene"], was):
             continue
         scene = studio.scene_words(d["szene"])
@@ -491,7 +506,7 @@ def after(srv, w: db.World, x: dict, msgs: list[str], cancelled=lambda: False):
         got = {"motiv": "sache" if d.get("motiv") == "sache" else "person", "szene": scene, "was": was}
         break
     if got is None:
-        if said and how != "selbst":
+        if said:
             gone(w, x["chat"], x["who"])
         return
     with w.write() as c:
@@ -562,8 +577,7 @@ def cancel(k: str):
     with w.read() as c:
         marks = [(m, o) for m, o in _orders(c).items() if o.get("chat") == chat]
     for m, o in marks:
-        stop(w, m)
-        if o["art"] == "foto":  # Sie hat es angekündigt: Dann soll sie wissen, dass keins ankam
+        if stop(w, m) and o["art"] == "foto":  # Sie hat es angekündigt: Dann soll sie wissen, dass keins ankam
             gone(w, chat, o["who"])
 
 
@@ -581,14 +595,15 @@ def _tell(srv, w: db.World, o: dict, stop_) -> dict | None:
     q = (f"Ein Ausschnitt aus einer erfundenen Geschichte.{' Anfang der Szene: ' + where[:500] if where else ''}\n\n" + "\n\n".join(f"{m['name']}: {m['text'][-900:]}" for m in ms)
          + f"\n\nEin Zeichner malt ein Bild zum letzten Beitrag. Zu sehen ist genau eine Figur, {me['name']} ist nie im Bild. Schreib ihm Stichworte auf Englisch, jeweils mit Kommas getrennt, ohne Namen und ohne ganze Sätze.\n"
          f"figur: wer zu sehen ist (am besten {wrote}, wenn nichts dagegen spricht)\ntun: drei bis sechs Stichworte: was die Figur gerade tut, Haltung, Blick, was sie in der Hand hält\nort: drei bis fünf Stichworte zum Ort und zur Umgebung\nlicht: zwei Stichworte zu Licht und Stimmung\n"
+         "echte_person: wahr, wenn eine bekannte oder wirklich lebende Person zu sehen sein oder das Bild ihr ähneln soll. Sonst falsch.\n"
          "Alles bleibt jugendfrei: Die Figur ist erwachsen und vollständig angezogen, keine Anspielungen, keine Kinder. Ist die Stelle heikel, nimm einen ruhigen Augenblick davor.")
     part = lambda n: {"type": "string", "maxLength": n}  # noqa: E731
-    schema = {"type": "object", "properties": {"figur": {"type": "string", "enum": list(figs)}, "tun": part(150), "ort": part(110), "licht": part(60)}, "required": ["figur", "tun", "ort", "licht"], "additionalProperties": False}
+    schema = {"type": "object", "properties": {"figur": {"type": "string", "enum": list(figs)}, "tun": part(150), "ort": part(110), "licht": part(60), "echte_person": {"type": "boolean"}}, "required": ["figur", "tun", "ort", "licht", "echte_person"], "additionalProperties": False}
     for seed in (1, 2):
-        d = srv.ask_json([{"role": "user", "content": q}], schema, n=190, temp=0.4, seed=seed + int(o["at"]) % 1000)
+        d = srv.ask_json([{"role": "user", "content": q}], schema, n=200, temp=0.4, seed=seed + int(o["at"]) % 1000)
         if stop_():
             raise llm.Interrupted
-        if not isinstance(d, dict) or d.get("figur") not in figs or not all(isinstance(d.get(k), str) for k in ("tun", "ort", "licht")):
+        if not isinstance(d, dict) or d.get("figur") not in figs or not all(isinstance(d.get(k), str) for k in ("tun", "ort", "licht")) or d.get("echte_person") is not False:
             continue
         fig = figs[d["figur"]]
         if _looks(srv, w, fig) and _proper(srv, f"{d['tun']}, {d['ort']}, {d['licht']}"):
@@ -724,6 +739,8 @@ def _paint_photo(w, mark, o, s, halt, fig, ref) -> bool:
     prompt = studio.thing_prompt(o, o["szene"]) if thing else studio.photo_prompt(fig, o, o["szene"], seed)
     best, was = _best(s, prompt, studio.SIZE["sache" if thing else "foto"], seed, halt, 0 if thing else 1), o["was"]
     if best is None:  # zuletzt ein schlichtes Porträt
+        if thing:
+            s.model_like(ref)
         prompt, was, thing = studio.plain_prompt(fig, s.photo, o), PLAIN, False
         img = s.paint(prompt, studio.negative(s.photo), studio.SIZE["portrait"], seed + 9, halt)
         r = look.check(img, s.photo, 1)
@@ -814,13 +831,12 @@ def _texts(w: db.World, mark: str, o: dict, halt) -> dict | None:
             if mark in b["auftrag"]:
                 b["auftrag"][mark] |= d
                 db.set_meta(c, "fotos", b)
-        return o | d
-    if o["art"] == "portrait":
-        with w.read() as c:
-            fig = people.figure(c, o["who"])
-        look_ = fig["card"].get("aussehen")
-        if look_ and not fig["card"].get("vorlage") and (w.get("fotos") or {}).get("geprüft", {}).get(str(fig["id"])) != _hash(look_) and not _looks(jobs.load(chats._model(w), halt), w, fig):
-            return None
+        o = o | d
+    with w.read() as c:  # Das Aussehen kann sich seit der Bestellung geändert haben
+        fig = people.figure(c, o["who"])
+    look_ = fig["card"].get("aussehen")
+    if look_ and not fig["card"].get("vorlage") and (w.get("fotos") or {}).get("geprüft", {}).get(str(fig["id"])) != _hash(look_) and not _looks(jobs.load(chats._model(w), halt), w, fig):
+        return None
     return o
 
 
@@ -848,7 +864,13 @@ def _job(job: dict, cancelled):
     if _users_first() or low and not _idle():
         return _later(w, mark, low)
     before = llm.LLM.model if llm.LLM.alive() else None, ENGINE.ckpt_name if ENGINE.pipe is not None else None
-    halt = lambda: cancelled() or _users_first()  # noqa: E731
+    seen = []
+
+    def halt() -> bool:
+        """Einmal ja bleibt ja. Nähme der Nutzer sein Bild gleich wieder aus der Schlange, gälte sonst ein halbfertiges als fertig."""
+        if not seen and (cancelled() or _users_first()):
+            seen.append(True)
+        return bool(seen)
     try:
         if lacks(w):  # inzwischen gelöscht
             raise look.Missing

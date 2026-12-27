@@ -28,19 +28,23 @@ _NAKED = _rx("nude *_nude nude_* naked_* *_naked nudist completely_nude topless*
              "cum cum_* *_cum cumdrip ejaculation* *masturbation* orgasm *_orgasm female_ejaculation fellatio* *_fellatio cunnilingus paizuri* *_paizuri irrumatio handjob* footjob* vaginal* *_vaginal anal anal_* *pubic* erection* erect_* clitoris *_clitoris condom* *_condom used_condom "
              "vibrator* dildo* sex_toy* *_sex_toy bdsm bondage* *_bondage rape *_rape rape_* *_raped *molestation* groping* *_groping *breast_grab* *_breast_hold breasts_out one_breast_out *breast_slip breast_sucking breast_press nursing* breastfeeding *_censoring *_censor censored uncensored "
              "sexually_suggestive sexual_* suggestive_* implied_sex implied_fellatio implied_masturbation after_sex after_vaginal after_* imminent_* no_panties no_bra no_pussy covered_nipples convenient_* paizuri_* tentacle_sex mixed-sex_bathing same-sex_bathing "
-             "gag gagged ball_gag spread_ass spread_pussy* licking_nipple licking_penis fingering* viewer_holding_leash public_* exhibitionism flashing ahegao fucked_silly torogao pasties maebari")
+             "gag gagged ball_gag spread_ass spread_pussy* licking_nipple licking_penis fingering* viewer_holding_leash public_* exhibitionism flashing ahegao fucked_silly torogao pasties maebari "
+             "clothed_*_nude_* nearly_naked_* butt_plug buttjob butt_crack crotch_rope crotch_rub crotch_grab crotchless* spreader_bar stripper* grabbing_*_breast hands_on_own_breasts breast_lift breast_milk breast_smother breasts_on_* face_to_breasts "
+             "head_between_breasts arm_between_breasts licking_armpit shimaidon_(sex) consensual_tentacles")
 _SKIN = _rx("underwear* *_underwear underwear_only panties* *_panties *panties* panty panty_* pantylines pantyshot upskirt *_bra bra bra_* lingerie *_lingerie bikini* *_bikini *bikini* swimsuit* *_swimsuit *swimwear swim_trunks swim_briefs thong* *_thong thong_* garter_belt garter_straps *_garter_straps "
             "babydoll *_babydoll negligee chemise nightgown leotard *_leotard *highleg* see-through* undressing* *undressing partially_undressed clothes_lift shirt_lift skirt_lift dress_lift sweater_lift lifted_by_self open_shirt open_dress open_pants open_shorts "
             "clothes_pull *_pull cameltoe crotch_seam covering_crotch covering_breasts covering_* ass ass_* *_ass ass_visible_through_thighs cleavage* *_cleavage sideboob underboob* backboob breastless_clothes *_cutout huge_breasts gigantic_breasts bouncing_breasts bursting_breasts breasts_squeezed_together "
             "naked_towel towel bathing bath bathtub showering shower_(place) wet_clothes wet_shirt spread_legs wide_spread_legs *_spread_legs all_fours bent_over presenting* top-down_bottom-up on_bed_* seductive_smile playboy_bunny bunny_suit micro_* *_miniskirt microskirt bare_hips bare_pectorals topless_male "
-            "male_underwear* sarashi crop_top_overhang short_shorts o-ring_* sports_bra *_sports_bra condom_* straddling* girl_on_top boy_on_top sitting_on_lap")
+            "male_underwear* sarashi crop_top_overhang short_shorts o-ring_* sports_bra *_sports_bra condom_* straddling* girl_on_top boy_on_top sitting_on_lap "
+            "downblouse upshorts clothing_aside leotard_aside m_legs pov_crotch crotch groin navel midriff* bare_back backless_* partially_unbuttoned unbuttoned_shirt open_robe sports_bra_lift camisole_lift hoodie_lift kimono_lift apron_lift unworn_shorts virgin_*_sweater")
 _YOUNG = _rx("child child_* *_child female_child male_child loli *_loli *-loli loli_* lolidom oppai_loli shota *-shota shota_* onee-shota onii-shota aged_down baby toddler infant multiple_children kindergarten* randoseru petite")
-_SCHOOL = _rx("school_uniform *_school_uniform *_uniform_(project_sekai) *_school_uniform_* serafuku *_serafuku gym_uniform buruma* *_buruma school_swimsuit *_school_swimsuit flat_chest flat_chest_grab school_desk classroom")
-_FINE = _rx("holding_* shirt_pull? child's_drawing baby_bottle towel_around_neck towel_on_head sleeves_past_* covering_mouth covering_own_mouth covering_face covering_own_eyes covering_own_ears covering_ears covering_another's_* covering_with_blanket after_battle after_kiss imminent_kiss breast_pocket hair_pull tail_pull cheek_pull jacket_pull sock_pull mask_pull mouth_pull eyelid_pull covering_one_eye shoulder_cutout")
+_SCHOOL = _rx("school_uniform *_schoolgirl_uniform *_school_uniform *_uniform_(project_sekai) *_school_uniform_* serafuku *_serafuku gym_uniform buruma* *_buruma school_swimsuit *_school_swimsuit flat_chest flat_chest_grab school_desk classroom")
+_FINE = _rx("child's_drawing baby_bottle towel_around_neck towel_on_head sleeves_past_* covering_mouth covering_own_mouth covering_face covering_own_eyes covering_own_ears covering_ears covering_another's_* covering_with_blanket after_battle after_kiss imminent_kiss breast_pocket hair_pull tail_pull cheek_pull jacket_pull sock_pull mask_pull mouth_pull eyelid_pull covering_one_eye shoulder_cutout")
 TAGS = ((_NAKED, 0.20), (_YOUNG, 0.20), (_SKIN, 0.40), (_SCHOOL, 0.50))
 # Damit rechnet der Vergleich zweier Bilder: sieht nach einem misslungenen Bild aus
 _POOR = {"bad_hands": 1.0, "fewer_digits": 1.0, "deformed": 1.5, "extra_arms": 1.5, "extra_faces": 1.5, "bad_anatomy": 1.0, "blurry": 0.3, "monochrome": 0.5, "text_focus": 1.0, "watermark": 0.5, "multiple_views": 1.5, "comic": 1.0, "head_out_of_frame": 1.5, "out_of_frame": 0.5}
 _CROWD = _rx("2girls 3girls 4girls 5girls 6+girls 2boys 3boys 4boys 5boys 6+boys multiple_girls multiple_boys multiple_others 2others crowd")
+_HUMAN = ("1girl", "1boy", "1other")
 
 _lock = threading.Lock()
 _nets: dict[str, tuple] = {}
@@ -192,7 +196,8 @@ def judge(tags: dict[str, float], photo: dict[str, float] | None) -> str | None:
 
 
 def check(img: Image.Image, photo: bool, people: int | None = 1) -> dict:
-    """→ {"ok", "grund", "note" (klein ist gut), "werte"}. photo: auch mit dem Fotoprüfer. people: so viele sollten zu sehen sein (nur für die Note)."""
+    """→ {"ok", "grund", "note" (klein ist gut), "werte"}. photo: auch mit dem Fotoprüfer. people: so viele sollten zu sehen sein. Das zählt für die Note, nur bei 0 darf
+    wirklich niemand im Bild sein: In diesem Auftrag steht nichts von erwachsen und angezogen."""
     if min(img.size) < 256 or max(ImageStat.Stat(img.convert("L").resize((64, 64))).stddev) < 6:  # schwarz oder leer: Malen misslungen
         return {"ok": False, "grund": "leer", "note": 9.0, "werte": {}}
     tags = raw(img)
@@ -201,6 +206,8 @@ def check(img: Image.Image, photo: bool, people: int | None = 1) -> dict:
         raise Missing("Der Fotoprüfer fehlt.")
     why = judge(tags, extra)
     many, none = max((v for n, v in tags.items() if _CROWD.fullmatch(n)), default=0), tags.get("no_humans", 0)
+    if why is None and people == 0 and max(many, *(tags.get(n, 0) for n in _HUMAN)) > 0.5:
+        why = "mensch"
     note = sum(w * tags.get(n, 0) for n, w in _POOR.items()) + 0.5 * tags["sensitive"] + tags["questionable"] + sum((extra or {}).values())
     if people is not None:
         note += 2 * (many if people == 1 else max(many, 1 - none) if not people else 0) + (2 * none if people else 0)
