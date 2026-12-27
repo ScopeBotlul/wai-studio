@@ -9,6 +9,7 @@ import json
 import random
 import re
 import secrets
+import sqlite3
 import time
 from datetime import date
 
@@ -621,11 +622,10 @@ def remove(kind: str, pid: int) -> bool:
         chats._stop_job(t)
     try:
         photo.wipe(w)
-        for i in gone:
-            w.drop_chat(i)
+        w.drop_chat(*gone)
         w.purge(0)
         return True
-    except RuntimeError as e:  # steht in der Welt vermerkt, der Taktgeber macht weiter
+    except (RuntimeError, OSError, sqlite3.Error) as e:  # steht in der Welt vermerkt, der Taktgeber macht weiter
         print("[Chat] Figur löschen:", e)
         return False
 

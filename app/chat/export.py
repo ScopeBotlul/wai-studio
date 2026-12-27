@@ -256,9 +256,6 @@ def restore(wid: str, name: str):
         raise ValueError("Diese Sicherung gibt es nicht mehr.")
     before = _halt(w)
     w.restore(w.backups / name)
-    with w.write() as c:  # War dort gerade etwas gelöscht, ist es wieder da: Sonst räumte der Taktgeber es weg und mit ihm alle Sicherungen, auch die von eben
-        if c.execute("UPDATE message SET deleted = NULL WHERE deleted IS NOT NULL").rowcount:
-            db.settle(c)
     after = _halt(w)  # auch in der Sicherung kann mitten in einer Antwort Schluss gewesen sein
     with w.write() as c:
         c.execute("UPDATE impulse SET state = 'verfallen' WHERE state = 'eingereiht'")
@@ -494,6 +491,7 @@ TEXTS = {"knowledge": ("text", "quote"), "state": ("text", "cause"), "plan": ("t
          "relation_log": ("cause",), "variant": ("text",)}  # Freitext; abgelehnt: Die Zeile fällt weg
 ORDER = ("person", "media", "chat", "chat_member", "message", "trait", "relation", "relation_log", "knowledge", "state", "plan", "event", "perception", "variant", "summary", "impulse", "source", "replaced", "log")
 _TIMES = ("at", "visible", "deleted", "created")
+SWAPS = {"knowledge": {"status", "via", "w_until"}, "state": {"w_until"}, "plan": {"status"}}  # was db.replace je ändert
 
 
 class _Reader:
@@ -703,13 +701,13 @@ class _Reader:
     def _replaced(self, x: dict) -> dict | None:
         if self._source(x) is None or x["message"] in self.notes and x["tbl"] not in ("knowledge", "state", "plan"):
             return None
-        for k in ("old", "new"):  # daraus baut settle() später ein UPDATE: nur Spalten, die es gibt
+        for k in ("old", "new"):  # daraus macht settle() irgendwann ein UPDATE: nur, was db.replace auch schreibt. Ein Text darin käme am Prüfer vorbei
             d = _dict(x[k])
-            if not d or not d.keys() <= self.cols[x["tbl"]].keys() - {"id"}:
+            if not d or not d.keys() <= SWAPS.get(x["tbl"], set()):
                 raise ValueError(BROKEN)
             x[k] = {c: self.value(x["tbl"], c, v) for c, v in d.items()}
-            if _bad(*_strings(x[k])):
-                return None
+            if any(not re.fullmatch(r"[\w:]{1,40}", v) for v in _strings(x[k])) or x["tbl"] == "plan" and x[k]["status"] not in ("vorgeschlagen", "angenommen", "abgelehnt", "fällig", "erledigt"):
+                raise ValueError(BROKEN)
         return x
 
     def _log(self, x: dict) -> dict | None:

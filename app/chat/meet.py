@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import random
 import re
+import sqlite3
 
 from ..engine import ENGINE
 from . import chats, clock, db, digest, group, guard, jobs, llm, mind, packages, people, scene, turn, world
@@ -184,7 +185,7 @@ def cancel(k: str) -> str:
 def _drop(w: db.World, *chat: int):
     try:
         w.drop_chat(*chat)
-    except RuntimeError as e:  # steht in der Welt vermerkt, der Taktgeber macht weiter
+    except (RuntimeError, OSError, sqlite3.Error) as e:  # steht in der Welt vermerkt, der Taktgeber macht weiter
         print("[Chat] Szene löschen:", e)
 
 

@@ -135,6 +135,20 @@ const Chat = {
     this.keep(this.DRAFT, all, Object.keys(all).length);
   },
 
+  /* Angefangenes zu Chats, die am PC gelöscht wurden, verschwindet auch hier. Szenen stehen in keiner Liste, bei ihnen weiß nur der Server, ob es sie noch gibt */
+  async stale(d) {
+    const there = new Set(d.chats.map(c => c.key)), of = k => k.split(' ')[0];
+    for (const k of new Set(Object.keys(this.load(this.DRAFT, {})).map(of))) {
+      if (there.has(k) || this.asked[k] === d.chats.length) continue;
+      this.asked[k] = d.chats.length;  // einmal genügt, bis sich an der Liste etwas ändert
+      try { await api(`/api/chat/c/${k}`, undefined, this.WAIT); } catch (e) {
+        if (e.status !== 404) { if (e.offline) delete this.asked[k]; continue; }
+        Object.keys(this.load(this.DRAFT, {})).filter(x => of(x) === k).forEach(x => this.draft('', x));
+      }
+    }
+  },
+  asked: {},
+
   // ============================================================ Neues holen
   /* Im Hintergrund fragt nichts nach; beim Zurückkommen geht es hier weiter (resume in app.js) */
   wake() { if (this.live) this.poll(); },
@@ -159,7 +173,7 @@ const Chat = {
   },
   async list(me) {
     const d = await api('/api/chat', undefined, this.WAIT);
-    if (me === this.gen) { this.data = d; this.drawList(); }
+    if (me === this.gen) { this.data = d; this.drawList(); this.stale(d); }
     return tab === 'chat' ? this.OPEN : this.REST;
   },
   async look(me) {

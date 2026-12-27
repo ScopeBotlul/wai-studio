@@ -1,12 +1,11 @@
 {
-  "version": "1.10.0",
+  "version": "1.10.1",
   "name": "WAI Studio",
   "changes": [
-    "Neu: 💬 Chat mit Figuren. Im Alltag schreibt man mit ihnen wie in einem Messenger, allein oder in Gruppen, in denen sie auch miteinander reden. Sie haben einen Tagesablauf, erinnern sich und melden sich von selbst",
-    "Chat: Rollenspiel wie auf Character.AI mit fünf fertigen Figuren, dazu eigene Figuren aus einem einzigen Satz",
-    "Chat: Figuren schicken Fotos und bekommen ein Profilbild; im Rollenspiel gibt es auf Wunsch Bilder zur Szene",
-    "Chat: Verabredungen und Treffen, Zeit vorspulen, Einblick mit Tagebuch, „In Ruhe prüfen“ nach einem Streit, Testwelten, tägliche Sicherungen",
-    "Chat am Handy (Einstellungen → Handy, standardmäßig aus) mit eigenen Meldungen, die nur den Namen nennen",
-    "Alles läuft ohne Internet auf dem eigenen PC. Die Modelle (ab 14 GB) lädt man im Update-Center → Chat. Braucht Windows und eine NVIDIA-Grafikkarte"
+    "Chat, Sicherungen: Wer mehrere alte Stände durchprobiert, verliert dabei nicht mehr den heutigen. Er bleibt bis zu 14 Tage zusätzlich erhalten",
+    "Chat: Zurückgespulte Beiträge tauchen nach dem Wiederherstellen einer Sicherung nicht mehr doppelt auf",
+    "Chat: Gelöschte Gruppen, Geschichten und Figuren verschwinden auch dann ganz, wenn dabei etwas dazwischenkommt (Laufwerk voll, Programm beendet)",
+    "Chat: Gelöschtes verschwindet auch aus einer beiseitegelegten beschädigten Datei und aus angefangenen Texten am Handy",
+    "Chat: Eingelesene Welten werden an einer weiteren Stelle geprüft"
   ]
 }

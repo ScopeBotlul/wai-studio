@@ -21,7 +21,8 @@ from pathlib import Path
 from ..config import ROOT
 
 DIR = ROOT / "data" / "chat"
-KEEP = 7            # so viele tägliche Sicherungen bleiben
+KEEP = 7            # so viele Sicherungen bleiben
+BEFORE = "vor dem Zurückholen"  # diese zählen nicht mit, siehe World._spare
 VERSION = 1
 _OWN = re.compile(r"[0-9a-f]{24}(?:_k(?:[0-9a-f]{16})?)?\.jpg")  # so heißen die Bilder aus photo.py
 LOCKED = "Ein anderes Programm hält die Chat-Datei gerade fest. Bitte gleich noch einmal versuchen."
@@ -114,7 +115,9 @@ CREATE TRIGGER message_au AFTER UPDATE OF text ON message BEGIN
 DERIVED = ("knowledge", "state", "plan", "relation_log", "summary", "event")  # aus Nachrichten entstanden, Herkunft in „source“
 # SQLite vergibt freie Nummern neu: Mit der Zeile muss auch ihre Herkunft weg, sonst erbt sie die nächste
 SCHEMA += "".join(f"CREATE TRIGGER {t}_source AFTER DELETE ON {t} BEGIN DELETE FROM source WHERE tbl = '{t}' AND row = old.id; DELETE FROM replaced WHERE tbl = '{t}' AND row = old.id; END;\n" for t in DERIVED)
-MIGRATIONS: dict = {}  # Version -> Funktion(Verbindung), hebt von Version-1 auf Version
+# Version -> Funktion(Verbindung), hebt von Version-1 auf Version. Dabei sind Fremdschlüssel an: Wer eine Tabelle neu baut und die alte löscht, löscht sonst mit, was an ihr hängt.
+# Mit der ersten Fassung muss auch foreign() lernen, ältere ZIP-Dateien anzuheben, bisher lehnt es sie ab.
+MIGRATIONS: dict = {}
 
 
 # ------------------------------------------------------------------ Zugang
@@ -173,8 +176,8 @@ class World:
         self.file, self.media = folder / "world.db", folder / "media"
         self._gate, self._wlock, self._mine = _Gate(), threading.RLock(), threading.local()
 
-    def _connect(self) -> sqlite3.Connection:
-        c = sqlite3.connect(self.file, timeout=10, isolation_level=None)
+    def _connect(self, file: Path | None = None) -> sqlite3.Connection:
+        c = sqlite3.connect(file or self.file, timeout=10, isolation_level=None)
         c.row_factory = Row
         # gelten je Verbindung und sind bei jeder neuen aus: hier setzen, sonst nirgends
         for p in ("foreign_keys=ON", "secure_delete=ON", "synchronous=FULL", "temp_store=MEMORY", "trusted_schema=OFF"):
@@ -253,18 +256,30 @@ class World:
             src, tmp = self._connect(), target.with_suffix(f".{os.urandom(4).hex()}.tmp")
             dst = sqlite3.connect(tmp)
             try:
-                src.backup(dst)
-                dst.execute("PRAGMA journal_mode=DELETE")
-            finally:
-                dst.close()
-                src.close()
-            _swap(tmp, target)
-        for t in self.backups.glob("*.tmp"):  # Reste abgebrochener Sicherungen
+                try:
+                    src.backup(dst)
+                    dst.execute("PRAGMA journal_mode=DELETE")
+                finally:
+                    dst.close()
+                    src.close()
+                _swap(tmp, target)
+            except BaseException:  # Platte voll: Der Taktgeber versucht es immer wieder, und jedes Mal bliebe ein Rest liegen
+                tmp.unlink(missing_ok=True)
+                raise
+        for t in self.backups.glob("*.tmp*"):  # Reste abgebrochener Sicherungen
             if time.time() - t.stat().st_mtime > 3600:
                 t.unlink(missing_ok=True)
-        for old in self.list_backups()[KEEP:]:
+        for old in self._spare():
             old.unlink(missing_ok=True)
         return target
+
+    def _spare(self) -> list[Path]:
+        """Sicherungen, die weg können. Was vor einem Zurückholen entstand, zählt für sich: Wer mehrere Tage durchprobiert, verlöre
+        sonst dabei die alten Tage und am Ende den Stand, von dem er ausging. Von diesen bleiben 14 Tage lang die neun neuesten und die älteste."""
+        every = self.list_backups()
+        mine = [p for p in every if re.sub(r"\W+", "-", BEFORE) in p.stem]
+        fresh = [p for p in mine if time.time() - p.stat().st_mtime < 14 * 86400]
+        return [p for p in every if p not in mine][KEEP:] + [p for p in mine if p not in fresh[:9] + fresh[-1:]]
 
     def copy(self, target: Path):
         """Den jetzigen Stand als eigene Datei ablegen (Testwelt, Export). An den Sicherungen ändert sich nichts."""
@@ -289,7 +304,10 @@ class World:
             with self.exclusive():
                 if not keep.is_file():  # purge() war schneller und hat alle alten Sicherungen entfernt. connect() legte sonst eine leere Datei an
                     raise ValueError("Diese Sicherung gibt es nicht mehr.")
-                self.backup("vor dem Zurückholen")
+                if self.get("purge"):  # Damit verschwinden gleich alle Sicherungen, auch die, die hier erst entsteht
+                    raise ValueError("Hier wird gerade noch etwas endgültig gelöscht. Bitte gleich noch einmal versuchen.")
+                self._ready(keep)
+                self.backup(BEFORE)
                 src, dst = sqlite3.connect(keep), self._connect()
                 try:
                     src.backup(dst)
@@ -297,9 +315,31 @@ class World:
                 finally:
                     dst.close()
                     src.close()
-            self._migrate()
         finally:
             keep.unlink(missing_ok=True)
+
+    def _ready(self, file: Path, back: bool = True):
+        """Die Kopie einer Sicherung herrichten, bevor sie zur Welt wird. Stünde darin noch Gelöschtes, räumte der Taktgeber es
+        gleich weg und mit ihm alle Sicherungen. back: Was damals gerade gelöscht war, ist wieder da. Nicht aber, was beim
+        Zurückspulen wegfiel (es stünde doppelt da), und nicht die Bilder einer gelöschten Figur (deleted = 0)."""
+        c = self._connect(file)
+        try:
+            if _behind(c):
+                _lift(c)
+            c.execute("BEGIN IMMEDIATE")
+            gone = [r[0] for r in c.execute("SELECT id FROM message WHERE deleted IS NOT NULL" + " AND (deleted = 0 OR json_extract(extra, '$.verworfen') IS NOT NULL)" * back)]
+            if gone:
+                self._remove(c, gone)
+            if c.execute("UPDATE message SET deleted = NULL WHERE deleted IS NOT NULL").rowcount:
+                settle(c)
+            c.execute("DELETE FROM meta WHERE key = 'purge'")
+            set_meta(c, "backup", time.strftime("%Y-%m-%d"))  # sonst käme gleich eine tägliche dazu und verdrängte eine alte
+            c.execute("COMMIT")
+            if gone:
+                c.execute("INSERT INTO message_fts(message_fts) VALUES ('rebuild')")
+                c.execute("VACUUM")
+        finally:
+            c.close()
 
     # -------------------------------------------- öffnen
     def prepare(self, title: str = "", kind: str = "alltag"):
@@ -329,21 +369,9 @@ class World:
     def _migrate(self):
         c = self._connect()
         try:
-            have = c.execute("PRAGMA user_version").fetchone()[0]
-            if have > VERSION:
-                raise RuntimeError("Diese Chat-Daten stammen aus einer neueren Version von WAI Studio. Bitte zuerst das Programm aktualisieren.")
-            if have == VERSION:
-                return
-            self.backup(f"vor-Version-{VERSION}")
-            for v in range(have + 1, VERSION + 1):
-                c.execute("BEGIN IMMEDIATE")
-                try:
-                    MIGRATIONS[v](c)
-                    c.execute(f"PRAGMA user_version = {v}")
-                    c.execute("COMMIT")
-                except BaseException:
-                    c.execute("ROLLBACK")
-                    raise
+            if _behind(c):
+                self.backup(f"vor-Version-{VERSION}")
+                _lift(c)
         finally:
             c.close()
 
@@ -366,11 +394,15 @@ class World:
         if good:
             tmp = self.dir / "world.neu"
             shutil.copyfile(good, tmp)
+            try:
+                self._ready(tmp, False)
+            except (sqlite3.Error, RuntimeError, ValueError):  # lieber so, wie sie gesichert ist, als gar nicht
+                shutil.copyfile(good, tmp)
             _swap(tmp, self.file)
             text += f"Wiederhergestellt ist der Stand vom {datetime.fromtimestamp(good.stat().st_mtime):%d.%m.%Y, %H:%M}."
         else:
             text += "Eine Sicherung gab es nicht, deshalb beginnt der Chat neu."
-        (self.dir / "hinweis.txt").write_text(text + (f" Die alte Datei liegt in {bad}." if old else ""), encoding="utf-8")
+        (self.dir / "hinweis.txt").write_text(text + (f" Die alte Datei liegt in {bad}, bis du im Chat das nächste Mal etwas löschst." if old else ""), encoding="utf-8")
 
     # -------------------------------------------- endgültig löschen
     def purge(self, before: float | None = None) -> int:
@@ -412,13 +444,14 @@ class World:
         set_meta(c, "purge", {"files": sorted({*gone, *(meta(c, "purge") or {"files": []})["files"]})})
 
     def _finish_purge(self):
-        todo = self.get("purge")
-        if not todo:
+        if not self.get("purge"):
             return
-        old = [p for f in todo["files"] if self.media.resolve() in (p := (self.media / f).resolve()).parents]
         with self.exclusive():
             c = self._connect()
             try:
+                if not (todo := meta(c, "purge")):  # Während des Wartens war ein anderer damit fertig
+                    return
+                old = [p for f in todo["files"] if self.media.resolve() in (p := (self.media / f).resolve()).parents]
                 if not todo.get("clean"):
                     c.execute("INSERT INTO message_fts(message_fts) VALUES ('rebuild')")
                     c.execute("VACUUM")
@@ -427,11 +460,18 @@ class World:
                     set_meta(c, "purge", todo | {"clean": True})
                 stuck = 0
                 old += self._strays(c)  # auch Bilder, die nur noch in den alten Sicherungen vorkamen
+                bad = [d for d in self.dir.glob("defekt_*") if d.is_dir()]  # und was _rescue beiseitegelegt hat
+                old += [p for d in bad for p in d.iterdir()] + [self.dir / "world.neu"]
                 for p in old + (list(self.backups.iterdir()) if self.backups.is_dir() else []):  # ältere Sicherungen enthalten den Text noch
                     try:
                         p.unlink(missing_ok=True)
                     except OSError:
                         stuck += 1
+                for d in bad:
+                    try:
+                        d.rmdir()
+                    except OSError:  # Ein leerer Ordner verrät nichts
+                        pass
                 if stuck:
                     raise RuntimeError(f"{stuck} alte Dateien sind gerade gesperrt, das Löschen wird gleich wiederholt.")
                 c.execute("DELETE FROM meta WHERE key = 'purge'")  # erst jetzt: Vorher ginge der Rest vergessen
@@ -465,6 +505,26 @@ class World:
                 p.unlink(missing_ok=True)
             except OSError:  # gesperrt: beim nächsten Mal
                 pass
+
+
+def _behind(c) -> bool:
+    have = c.execute("PRAGMA user_version").fetchone()[0]
+    if have > VERSION:
+        raise RuntimeError("Diese Chat-Daten stammen aus einer neueren Version von WAI Studio. Bitte zuerst das Programm aktualisieren.")
+    return have < VERSION
+
+
+def _lift(c):
+    """Auf den neuesten Aufbau bringen."""
+    for v in range(c.execute("PRAGMA user_version").fetchone()[0] + 1, VERSION + 1):
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            MIGRATIONS[v](c)
+            c.execute(f"PRAGMA user_version = {v}")
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
 
 
 def _swap(src: Path, dst: Path):

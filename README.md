@@ -132,7 +132,7 @@ Eigener Bereich in der Seitenleiste. Es gibt zwei Arten von Chats:
 - **💭 Einblick:** zeigt, wie der Tag einer Figur aussieht, was sie weiß und woher, wie ihr zueinander steht, und ein Tagebuch. Falsch Gemerktes lässt sich berichtigen oder vergessen. Geheimnisse bleiben verdeckt, bis man sie aufdeckt.
 - **⚖ In Ruhe prüfen:** Nach einem Streit Nachrichten markieren und unparteiisch ansehen lassen, was sicher ist, was offen bleibt und was für wen spricht. Geht es jemandem wirklich schlecht, wird nichts bewertet, sondern auf Hilfe hingewiesen.
 - **🧪 Testwelt:** eine Kopie zum Ausprobieren. Nichts davon kommt im echten Chat an.
-- **Welten und Sicherungen:** Jeden Tag entsteht eine Sicherung, die letzten 7 bleiben. Eine Welt lässt sich als ZIP speichern und wieder einlesen, ein einzelner Chat als Textdatei. Beides ist **nicht verschlüsselt**.
+- **Welten und Sicherungen:** Jeden Tag entsteht eine Sicherung, die letzten 7 bleiben. Holst du eine zurück, bleibt der jetzige Stand bis zu 14 Tage zusätzlich erhalten. Eine Welt lässt sich als ZIP speichern und wieder einlesen, ein einzelner Chat als Textdatei. Beides ist **nicht verschlüsselt**.
 
 **Grenzen:** Der Chat ist für Erwachsene, und alle Figuren sind erwachsen. Sexuelle Inhalte gibt es nicht, auch nicht über einen Schalter. Texte und Bilder werden auf dem PC geprüft, bevor man sie sieht; ohne die Bildprüfung gibt es keine Bilder. Die Figuren sind erfunden, können sich irren und ersetzen keinen Rat von Fachleuten.
 

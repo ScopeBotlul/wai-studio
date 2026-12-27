@@ -685,24 +685,29 @@ def _tidy(wid: str, active: bool = True) -> float:
         first, latest = c.execute("SELECT MIN(deleted), MAX(deleted) FROM message WHERE deleted IS NOT NULL").fetchone()
         some = c.execute("SELECT 1 FROM message LIMIT 1").fetchone()
         done, today = db.meta(c, "backup"), time.strftime("%Y-%m-%d")
+        # Beim Löschen einer Gruppe, Geschichte oder Figur kam etwas dazwischen (Platte voll, Programm beendet)
+        left = [r[0] for r in c.execute("SELECT id FROM chat WHERE archived = 1 AND (json_extract(settings, '$.eingriffe') IS NULL OR "
+                                        "EXISTS (SELECT 1 FROM chat_member m JOIN person p ON p.id = m.person WHERE m.chat = chat.id AND p.archived = 1))")]
+    if left:
+        w.drop_chat(*left)
     if latest and latest > now + 60:  # damals ging die Windows-Uhr vor: Die Frist läuft ab jetzt
         with w.write() as c:
             c.execute("UPDATE message SET deleted = ? WHERE deleted > ?", (now, now))
-    if (first and first < now - UNDO) or w.get("purge"):
+    if first is not None and first < now - UNDO or w.get("purge"):  # 0 heißt: ohne Frist
         w.purge(now - UNDO)
         first = None
         for k in [k for k in _digests if k[0] == wid]:  # vielleicht ist jetzt eine Zusammenfassung neu zu schreiben
             _digests.pop(k)
         meet.sweep(w)
     if not active:
-        if not first:
+        if first is None:
             _shelved.add(wid)
     elif some and done != today and w.kind != "test":
         meet.sweep(w)  # falls beim letzten Löschen etwas dazwischenkam
         w.backup()
         w.set("backup", today)
         w.tidy_media()
-    return max(1.0, first + UNDO - now) if first else 60
+    return max(1.0, first + UNDO - now) if first is not None else 60
 
 
 # ------------------------------------------------------------------ lesen

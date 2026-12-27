@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import random
+import sqlite3
 
 from . import chats, clock, db, group, guard, meet, people, scene
 
@@ -146,13 +147,13 @@ def drop(k: str) -> bool:
         met = [r[0] for r in c.execute("SELECT id FROM chat WHERE archived = 2 AND json_extract(settings, '$.treffen.chat') = ?", (chat,))]  # gespielte Treffen gehen mit
         ts = [chats._turn(c, i) for i in (chat, *met)]
         c.executemany("UPDATE chat SET turn = NULL, rev = rev + 1 WHERE id = ?", [(i,) for i in (chat, *met)])
-        c.execute("UPDATE chat SET archived = 1 WHERE id = ?", (chat,))
+        c.executemany("UPDATE chat SET archived = 1 WHERE id = ?", [(i,) for i in (chat, *met)])
     for t in ts:
         chats._stop_job(t)
     try:
         w.drop_chat(chat, *met)
         return True
-    except RuntimeError as e:  # steht in der Welt vermerkt, der Taktgeber macht weiter
+    except (RuntimeError, OSError, sqlite3.Error) as e:  # steht in der Welt vermerkt, der Taktgeber macht weiter
         print("[Chat] Geschichte löschen:", e)
         return False
 
