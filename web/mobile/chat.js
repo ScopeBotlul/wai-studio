@@ -4,6 +4,7 @@
    angefangene Nachrichten – beides ist nach dem Abmelden weg. Neue Chats, Gruppen und Geschichten entstehen am PC. */
 const Chat = {
   FAST: 700, OPEN: 3000, REST: 30000,  // Abstand der Nachfragen: es läuft etwas / Chat oder Liste offen / nur die Zahl am Tab
+  WAIT: 10000,  // PC im Standby oder Funkloch: So lange darf eine Antwort ausbleiben, sonst hinge der Browser minutenlang daran
   TICK: '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M1 5.5 4.2 8.6 11 1.4"/></svg>',
   data: null, k: null, v: null, msgs: [], out: [], reply: null, want: null, push: {}, gen: 0, busyUntil: 0, typedAt: 0, lost: false, live: false, built: false,
 
@@ -30,11 +31,12 @@ const Chat = {
   /* Abgemeldet, hier oder vom PC aus: nichts bleibt zurück, auch nichts Ungesendetes */
   forget() {
     [this.OUT, this.DRAFT].forEach(x => { try { localStorage.removeItem(x); } catch { /* gesperrt */ } });
-    this.out = []; this.data = null; this.want = null; this.live = false; this.gen++;
+    this.out = []; this.data = null; this.live = false; this.gen++;
     clearTimeout(this.timer);
-    if (!this.built) return;
+    if (!this.built) return;  // noch gar nicht angemeldet: Die angetippte Meldung bleibt gemerkt
+    this.want = null;
     if (this.k) this.close();
-    [$('#tab-chat'), $('#c-who'), $('#c-bar'), $('#c-lead'), $('#c-hits')].forEach(e => { e.innerHTML = e._html = ''; });
+    [$('#tab-chat'), $('#c-who'), $('#c-bar'), $('#c-lead'), $('#c-hits'), $('#c-cast')].forEach(e => { e.innerHTML = e._html = ''; });
     $('#c-in').value = ''; $('#c-badge').hidden = true;
   },
 
@@ -86,7 +88,10 @@ const Chat = {
     ['#push-from', '#push-to'].forEach(s => { $(s).onchange = () => this.setPush({ quiet: [+$('#push-from').value, +$('#push-to').value] }); });
     ['resize', 'scroll'].forEach(x => visualViewport?.addEventListener(x, () => this.fit()));
     addEventListener('online', () => { if (this.live) this.poll(); });
-    addEventListener('popstate', () => { if (this.k && !history.state?.c) this.close(); });
+    addEventListener('popstate', () => {
+      if (!history.state?.c) { if (this.k) this.close(); }
+      else if (!this.k) history.replaceState(null, '');  // „Vorwärts“ öffnet nichts, sonst bräuchte es danach zweimal „Zurück“
+    });
   },
   /* So hoch wie der sichtbare Teil: Die Tastatur schiebt das Eingabefeld hoch und deckt nichts zu */
   fit() {
@@ -102,10 +107,10 @@ const Chat = {
   load(id, empty) { try { return JSON.parse(localStorage.getItem(id)) || empty; } catch { return empty; } },
   keep(id, x, some) { try { if (some) localStorage.setItem(id, JSON.stringify(x)); else localStorage.removeItem(id); } catch { /* voll oder gesperrt */ } },
   store() { const l = this.out.filter(p => !p.done); this.keep(this.OUT, l, l.length); },
-  draft(t) {
+  draft(t, k = this.k) {
     const all = this.load(this.DRAFT, {});
-    if (t === undefined) return all[this.k] || '';
-    if (t) all[this.k] = t; else delete all[this.k];
+    if (t === undefined) return all[k] || '';
+    if (t) all[k] = t; else delete all[k];
     this.keep(this.DRAFT, all, Object.keys(all).length);
   },
 
@@ -123,23 +128,23 @@ const Chat = {
       this.flush();
     } catch (e) {
       if (me !== this.gen || e.status === 401) return;
-      if (e.status === 403) return refresh();
-      if (e.status === 404 && this.k) { toast('Diesen Chat gibt es nicht mehr.'); return this.close(); }
-      if (!this.lost) { this.lost = true; this.bar(); this.draw(); }
+      if (e.status === 403) { await refresh(); if (me !== this.gen) return; }  // wirklich ausgeschaltet? Dann hat perms() hier schon alles beendet
+      else if (e.status === 404 && this.k) { toast('Diesen Chat gibt es nicht mehr.'); return this.close(); }
+      else if (!this.lost) { this.lost = true; this.bar(); this.draw(); }
       if (!this.k) Off.look();
       ms = this.OPEN;
     }
     if (me === this.gen && !document.hidden) this.timer = setTimeout(() => this.poll(), ms);
   },
   async list(me) {
-    const d = await api('/api/chat');
+    const d = await api('/api/chat', undefined, this.WAIT);
     if (me === this.gen) { this.data = d; this.drawList(); }
     return tab === 'chat' ? this.OPEN : this.REST;
   },
   async look(me) {
-    const k = this.k, old = this.v, all = this.fresh || !old, top = this.msgs[0]?.id;
+    const k = this.k, old = this.v, all = this.fresh || !old, top = this.msgs[0]?.id, sent = this.out.filter(p => p.done);  // was erst jetzt hinausgeht, fehlt in dieser Antwort vielleicht noch
     const since = !all && top && !(this.msgs.length > 200 && this.atEnd()) ? '&since=' + top : '';
-    const v = await api(`/api/chat/c/${k}?tag=${all ? '' : encodeURIComponent(old.tag || '')}${since}`);
+    const v = await api(`/api/chat/c/${k}?tag=${all ? '' : encodeURIComponent(old.tag || '')}${since}`, undefined, this.WAIT);
     if (me !== this.gen) return 0;
     if (!v.same && top !== this.msgs[0]?.id) return 0;  // inzwischen an eine andere Stelle gesprungen: diese Antwort passt nicht mehr
     const end = !old || this.goEnd || this.atEnd(), had = this.last()?.id || 0;
@@ -148,7 +153,7 @@ const Chat = {
     else {
       this.msgs = v.messages; this.v = v;
       const there = new Set(v.messages.map(m => m.uuid));  // angekommen, auch wenn die Bestätigung verloren ging
-      this.out = this.out.filter(p => !there.has(p.uuid) && !(p.done && p.k === k));
+      this.out = this.out.filter(p => !there.has(p.uuid) && !(p.k === k && sent.includes(p)));
       this.store();
       if (this.reply && this.reply.id >= (this.msgs[0]?.id ?? 0) && !this.msgs.some(m => m.id === this.reply.id)) this.setReply(null);  // gelöscht
     }
@@ -161,7 +166,7 @@ const Chat = {
     this.loading = true;
     const k = this.k, log = $('#c-log'), first = this.msgs[0].id;
     try {
-      const v = await api(`/api/chat/c/${k}?before=${first}`);
+      const v = await api(`/api/chat/c/${k}?before=${first}`, undefined, this.WAIT);
       if (k === this.k && this.msgs[0]?.id === first) {
         const rest = log.scrollHeight - log.scrollTop;
         this.msgs = [...v.messages, ...this.msgs]; this.v.more = v.more; this.draw(); log.scrollTop = log.scrollHeight - rest;
@@ -225,7 +230,8 @@ const Chat = {
   },
   back() { if (history.state?.c) history.back(); else this.close(); },
   close() {
-    this.k = this.v = this.reply = null; this.msgs = []; this.shut();
+    this.setReply(null); this.find(false); this.shut();
+    this.k = this.v = null; this.msgs = [];
     if (history.state?.c) history.replaceState(null, '');
     document.activeElement?.blur();
     $('#chat').hidden = true; $('#c-log').innerHTML = $('#c-log')._html = ''; document.body.style.overflow = this.flow || '';
@@ -358,12 +364,13 @@ const Chat = {
     let p, went = false;
     while (this.live && (p = this.out.find(x => !x.done && !x.error))) {
       try {
-        await api(`/api/chat/c/${p.k}/send`, { text: p.text, uuid: p.uuid, reply: p.reply });
+        if (!await api(`/api/chat/c/${p.k}/send`, { text: p.text, uuid: p.uuid, reply: p.reply }, this.WAIT)) throw { offline: true };  // das war nicht der PC (Anmeldeseite eines WLANs) oder die Antwort riss ab: noch einmal
         p.done = went = true; this.busyUntil = Date.now() + 15000;
       } catch (e) {
         if (e.offline) { this.lost = true; break; }  // bleibt liegen, die nächste Nachfrage versucht es wieder
         if (e.status === 401) break;
         if (e.status === 403) { refresh(); break; }
+        if (e.status === 404) { this.out = this.out.filter(x => x !== p); toast(e.message, true); }  // Den Chat gibt es nicht mehr: Hier käme man an den Text nie wieder heran
         p.error = e.message; p.refused = e.status === 400;
       }
       this.store();
@@ -418,7 +425,10 @@ const Chat = {
     document.activeElement?.blur();
     $('#c-menu').hidden = false;
   },
-  shut() { $('#c-menu').hidden = true; $('#c-menu > div').innerHTML = ''; },
+  shut() {
+    $('#c-menu').hidden = true; $('#c-menu > div').innerHTML = '';
+    if (!$('#ask').hidden) $('#ask-no').click();  // Eine offene Nachfrage gilt nur für den Chat, aus dem sie kommt
+  },
   more() {
     const v = this.v;
     if (v.meet) return this.menu(this.title(), [['‹ Zurück zum Chat', () => this.open(v.meet.home)], ['🗑 Treffen abbrechen', async () => {
@@ -451,9 +461,11 @@ const Chat = {
     box.innerHTML = `<h3>Wie war es?</h3><p class="hint">${esc(v.due.when)} · ${esc(v.due.title)}</p>
       <textarea id="c-tell" rows="5" maxlength="1500" lang="de" placeholder="Zum Beispiel: Sie kam zehn Minuten zu spät. Wir haben Kakao getrunken und uns über den Kellner lustig gemacht."></textarea>
       <p class="hint">${v.group ? 'Alle, die dabei waren, erinnern' : esc(v.person.name) + ' erinnert'} sich danach daran.</p><button class="btn primary big" id="c-told">So war es</button><button class="no">Abbrechen</button>`;
-    const go = $('#c-told'), t = $('#c-tell');
+    const go = $('#c-told'), t = $('#c-tell'), k = this.k + ' treffen', head = v.due.title + '\n', old = this.draft(undefined, k);
+    if (old.startsWith(head)) t.value = old.slice(head.length);  // daneben getippt, „Zurück“, App geschlossen: Das Geschriebene ist noch da
+    t.oninput = () => this.draft(t.value && head + t.value, k);
     $('.no', box).onclick = () => this.shut();
-    go.onclick = async () => { go.disabled = true; if (await this.meet({ how: 'erzählt', text: t.value.trim() })) this.shut(); else go.disabled = false; };
+    go.onclick = async () => { go.disabled = true; if (await this.meet({ how: 'erzählt', text: t.value.trim() })) { this.draft('', k); this.shut(); } else go.disabled = false; };
     $('#c-menu').hidden = false; t.focus();
   },
   async endMeet() { if (await ask('Das Treffen beenden? Danach geht es im Chat weiter, und ihr erinnert euch beide daran.', 'Treffen beenden', 'primary')) this.meet({}, 'meet/end'); },
@@ -476,8 +488,10 @@ const Chat = {
   async jumpTo(id) {
     if (!id) return;
     if (!this.msgs.some(m => m.id === id)) {
+      const k = this.k;
       let v;
-      try { v = await api(`/api/chat/c/${this.k}?around=${id}`); } catch (e) { return fail(e); }
+      try { v = await api(`/api/chat/c/${k}?around=${id}`); } catch (e) { return fail(e); }
+      if (k !== this.k || !this.v) return;
       this.msgs = v.messages; this.v.more = v.more; this.draw();
     }
     const el = $(`#c-log [data-id="${id}"]`);
@@ -490,6 +504,7 @@ const Chat = {
   pushRow(on = this.pushOn) {
     this.pushOn = on;
     const p = this.push, all = $$('.push-chat');
+    $('#push-more').hidden = on || !can('chat');
     all.forEach((e, i) => { e.hidden = !on || !can('chat') || !p.quiet || (i > 0 && !p.chat); });
     if (!p.quiet) return;
     const [from, to] = ['#push-from', '#push-to'].map(s => $(s));

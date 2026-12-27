@@ -22,14 +22,16 @@ function toast(msg, err = false) {
   setTimeout(() => t.remove(), err ? 6000 : 2500);
 }
 
-async function api(path, body) {
+async function api(path, body, limit) {  // limit: Kommt so lange (ms) gar keine Antwort, gilt der PC als nicht erreichbar
   let r;
-  const slow = setTimeout(() => Off.look(), 8000);
+  const stop = new AbortController(), slow = setTimeout(() => Off.look(), 8000), late = limit && setTimeout(() => stop.abort(), limit);
   try {
-    r = await fetch(path, body === undefined ? {} : body instanceof Blob ? { method: 'POST', body } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    r = await fetch(path, body === undefined ? { signal: stop.signal } : body instanceof Blob ? { method: 'POST', body } : { method: 'POST', signal: stop.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch { throw Object.assign(new Error('PC nicht erreichbar. Läuft WAI Studio, und ist Tailscale am Handy an?'), { offline: true }); }
-  finally { clearTimeout(slow); }
+  finally { clearTimeout(slow); clearTimeout(late); }
+  const end = limit && setTimeout(() => stop.abort(), 3 * limit);  // auch mittendrin bleibt sie nicht ewig stecken
   const d = await r.json().catch(() => null);
+  clearTimeout(end);
   if (!d && OFF.includes(r.status)) throw Object.assign(new Error('WAI Studio läuft am PC gerade nicht.'), { offline: true });
   Off.hid = false;
   if (r.ok) return d;
