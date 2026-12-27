@@ -92,6 +92,9 @@ def worn(msgs: list[str], recent: list[str], his: list[str]) -> list[str]:
     return [w for w in topics("\n".join(msgs)) if len(w) >= 6 and not near(w, _TOO_PLAIN) and not near(w, now) and sum(near(w, o) for o in old) >= 2]
 
 
+_SORRY = re.compile(r"\b(?:tut mir|bedau[e]?re)\b.{0,20}\bleid\b|\bmein beileid\b", re.I)
+
+
 def tidy(msgs: list[str], loose: bool = False) -> list[str]:
     """Kleinigkeiten ohne neuen Versuch bereinigen. loose: Die Figur schreibt klein und ohne Punkt am Ende. Was groß
     anfängt, bleibt aber, wie es ist: Mit ganzen, korrekten Sätzen zeigt sie, dass sie sauer ist."""
@@ -100,7 +103,7 @@ def tidy(msgs: list[str], loose: bool = False) -> list[str]:
         m = re.sub(r"\s+", " ", m).strip().rstrip(",;")
         if (k := sum(ch in _MARKS for ch in m)) == 1 or k == 2 and m[0] in _MARKS and m[-1] in _MARKS:  # ganz in Anführungszeichen oder ein einzelnes übrig
             m = "".join(ch for ch in m if ch not in _MARKS).strip().rstrip(",;")
-        if not m or _DOTS.match(m) or (out and m.lower() == out[-1].lower()):
+        if not m or _DOTS.match(m) or (out and m.lower() == out[-1].lower()) or _SORRY.search(m) and len(m) < 60 and any(_SORRY.search(o) for o in out):
             continue
         m = re.sub(r"\s*(?:\.\.\.|…)\s*$", "", m) or m
         if loose and m[:1].islower():
