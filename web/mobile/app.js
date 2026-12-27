@@ -1043,19 +1043,20 @@ $('#v-use').onclick = async () => {
     toast(missing.length ? 'Übernommen, nicht installiert: ' + missing.join(', ') : 'Einstellungen übernommen', !!missing.length);
   } catch (e) { fail(e); }
 };
-{ // Wischen: links/rechts blättern, nach unten schließen. Mit zwei Fingern oder im Zoom bleibt die Geste beim System.
+/* Wischen: links/rechts blättern, nach unten schließen. Mit zwei Fingern oder im Zoom bleibt die Geste beim System. */
+function swipe(box, go, close) {
   let x = 0, y = 0, on = false;
-  const box = $('#v-box');
   box.addEventListener('touchstart', e => { on = e.touches.length === 1 && (visualViewport?.scale ?? 1) < 1.05; x = e.touches[0].clientX; y = e.touches[0].clientY; }, { passive: true });
   box.addEventListener('touchmove', e => { if (e.touches.length > 1) on = false; }, { passive: true });
   box.addEventListener('touchend', e => {
     if (!on) return;
     on = false;
     const dx = e.changedTouches[0].clientX - x, dy = e.changedTouches[0].clientY - y;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) View.go(dx < 0 ? 1 : -1);
-    else if (dy > 90 && dy > Math.abs(dx) * 1.5) View.close();
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+    else if (dy > 90 && dy > Math.abs(dx) * 1.5) close();
   }, { passive: true });
 }
+swipe($('#v-box'), d => View.go(d), () => View.close());
 
 // ============================================================ LoRAs: Civitai durchsuchen, herunterladen, löschen
 const Browser = {
@@ -1356,7 +1357,7 @@ $$('#nav button').forEach(b => { b.onclick = () => show(b.dataset.tab); });
 const UA = navigator.userAgent, IOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
 const IS_APP = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const Push = {
-  key: '',
+  key: '', want: {},  // want: was dieses Handy wissen will (images, pc, chat, quiet). Angemeldet ist es, solange images oder chat an ist
   /* Warum es hier (noch) nicht geht – oder null */
   blocked() {
     if (!isSecureContext) return INFO.https && !INFO.https.startsWith(location.origin)
@@ -1366,54 +1367,54 @@ const Push = {
     if (Notification.permission === 'denied') return 'Am Handy gesperrt. In den Einstellungen des Handys Mitteilungen für WAI Studio erlauben.';
     return null;
   },
-  draw(on, pc) {
-    const why = this.blocked();
-    $('#push').disabled = !!why; $('#push').checked = on && !why;
+  draw() {
+    const why = this.blocked(), w = this.want;
+    $('#push').disabled = $('#push-chat').disabled = !!why; $('#push').checked = !!w.images;
     $('#push-hint').innerHTML = why || 'Kommt, wenn die App zu oder im Hintergrund ist.';
-    $$('.push-on').forEach(e => { e.hidden = !on || !!why; });
-    $('#push-pc').checked = pc;
-    Chat.pushRow(on && !why);
+    $('.push-pc').hidden = !w.images; $('#push-pc').checked = !!w.pc;
+    $('.push-on').hidden = !w.images && !(w.chat && can('chat'));
+    Chat.pushRow();
   },
   async init() {
-    this.draw(false, false);
+    this.want = {}; this.draw();
     if (this.blocked()) return;
     try {
-      const r = await api('/api/push');
-      this.key = r.key; Chat.push = { chat: r.chat, quiet: r.quiet };
-      const sub = await (await this.worker()).pushManager.getSubscription();
+      const r = await api('/api/push'), sub = await (await this.worker()).pushManager.getSubscription();
       const on = r.on && !!sub && Notification.permission === 'granted';
-      this.draw(on, r.pc);
-      if (on) await this.send(sub, r.pc);  // Kennung kann sich geändert haben
+      this.key = r.key; this.want = { images: on && r.images !== false, pc: on && r.pc, chat: on && r.chat, quiet: r.quiet };
+      this.draw();
+      if (on) await this.send(sub);  // Kennung kann sich geändert haben
     } catch (e) { fail(e); }
   },
+  /* Schalter umgelegt */
+  async set(change) {
+    const old = this.want, w = this.want = { ...old, ...change };
+    if (!w.images) w.pc = false;  // gehört zu den Bildern
+    ['#push', '#push-pc', '#push-chat'].forEach(s => { $(s).disabled = true; });  // eins nach dem anderen
+    try {
+      const sub = (old.images || old.chat) && await (await this.worker()).pushManager.getSubscription();
+      if (!w.images && !w.chat) await this.disable(); else if (sub) await this.send(sub); else await this.enable();
+    } catch (e) { this.want = old; if (e.status || e.offline) fail(e); else toast('Nicht geändert: ' + e.message, true); }
+    $('#push-pc').disabled = false; this.draw();
+  },
   async worker() { await navigator.serviceWorker.register('/sw.js'); return navigator.serviceWorker.ready; },
-  send: (sub, pc) => api('/api/push', { sub: sub.toJSON(), pc, ...Chat.push }),
+  send: sub => api('/api/push', { sub: sub.toJSON(), ...Push.want }),
   async enable() {
-    if (await Notification.requestPermission() !== 'granted') return this.draw(false, false);  // zuerst: iOS verlangt das direkt nach dem Antippen
+    if (await Notification.requestPermission() !== 'granted') { this.want = { quiet: this.want.quiet }; return; }  // zuerst: iOS verlangt das direkt nach dem Antippen
     const pm = (await this.worker()).pushManager;
     if (!this.key) this.key = (await api('/api/push')).key;
     const raw = Uint8Array.from(atob(this.key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
     const old = await pm.getSubscription();
     if (old) await old.unsubscribe();  // evtl. noch mit dem Schlüssel eines früheren PCs
-    await this.send(await pm.subscribe({ userVisibleOnly: true, applicationServerKey: raw }), $('#push-pc').checked);
-    this.draw(true, $('#push-pc').checked);
+    await this.send(await pm.subscribe({ userVisibleOnly: true, applicationServerKey: raw }));
   },
   async disable() {
     await api('/api/push/off', {});
     await (await (await this.worker()).pushManager.getSubscription())?.unsubscribe();
-    this.draw(false, false);
   },
 };
-$('#push').onchange = async e => {
-  const on = e.target.checked;
-  e.target.disabled = true;
-  try { await (on ? Push.enable() : Push.disable()); }
-  catch (x) { toast('Nicht geändert: ' + x.message, true); Push.draw(!on, $('#push-pc').checked); }
-};
-$('#push-pc').onchange = async e => {
-  try { await Push.send(await (await Push.worker()).pushManager.getSubscription(), e.target.checked); }
-  catch (x) { e.target.checked = !e.target.checked; fail(x); }
-};
+$('#push').onchange = e => Push.set({ images: e.target.checked });
+$('#push-pc').onchange = e => Push.set({ pc: e.target.checked });
 $('#push-test').onclick = async e => {
   const b = e.currentTarget;
   b.disabled = true;

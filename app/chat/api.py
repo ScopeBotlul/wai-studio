@@ -17,6 +17,8 @@ def _call(f, *a):
         return f(*a)
     except KeyError as e:
         raise HTTPException(404, "Diesen Chat gibt es nicht mehr.") from e
+    except OverflowError as e:  # größer, als die Datenbank zählen kann
+        raise HTTPException(400, "Diese Nummer gibt es nicht.") from e
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     except RuntimeError as e:
