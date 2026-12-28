@@ -99,33 +99,30 @@ const LOOKS = {
   // -------------------------------------------- Reihen mit Karten
   row(ed, g) {
     const tile = x => `<button type="button" class="lk-tile" data-g="${g.id}" data-o="${x[0]}" aria-pressed="false" tabindex="-1">${this.picture(ed, g, x)}<span>${x[1]}</span><i class="lk-mark" aria-hidden="true">✓</i></button>`;
-    return `<section class="lk-pick" data-row="${g.id}"><h3 id="lk-${g.id}">${g.name} <small></small></h3><div class="lk-strip"><button type="button" class="lk-go" data-by="-1" tabindex="-1" aria-hidden="true">‹</button>
-      <div class="lk-deck" role="group" aria-labelledby="lk-${g.id}">${tile(['', g.id === 'extras' ? 'nichts davon' : 'egal'])}${g.options.map(tile).join('')}</div><button type="button" class="lk-go" data-by="1" tabindex="-1" aria-hidden="true">›</button></div></section>`;
+    return `<section class="lk-pick" data-row="${g.id}"><h3 id="lk-${g.id}">${g.name} <small></small></h3>
+      <div class="lk-deck" role="group" aria-labelledby="lk-${g.id}">${tile(['', g.id === 'extras' ? 'nichts davon' : 'egal'])}${g.options.map(tile).join('')}</div></section>`;
   },
   /* Reihen neu aufbauen: am Anfang und wenn Geschlecht oder Bildstil wechseln */
   rows(ed) {
-    ed.seen?.disconnect(); ed.seen = new ResizeObserver(l => l.forEach(x => this.edges(x.target)));
     for (const [id, , groups] of this.data.tabs) {
       const box = $(`[data-rows=${id}]`, ed.el); box.innerHTML = groups.map(g => this.group(g)).filter(g => this.fits(g, ed)).map(g => this.row(ed, g)).join('');
-      $$('.lk-deck', box).forEach(d => { d.onscroll = () => this.edges(d); d.onkeydown = e => this.keys(d, e); ed.seen.observe(d); });
+      $$('.lk-deck', box).forEach(d => { d.onkeydown = e => this.keys(d, e); });
       $$('.lk-tile', box).forEach(t => { t.onclick = () => this.choose(ed, t); });
       $$('.lk-tile img', box).forEach(i => { i.onerror = () => { const t = i.parentElement, x = this.group(t.dataset.g).options.find(o => o[0] === t.dataset.o); i.outerHTML = DOLL.card(t.dataset.g, t.dataset.o, x[2], ed.sex()); }; });
-      $$('.lk-go', box).forEach(b => { b.onclick = () => { const d = b.parentElement.children[1]; d.scrollBy({ left: b.dataset.by * d.clientWidth * .75, behavior: 'smooth' }); }; });
     }
-    this.mark(ed); this.center(ed, false);
+    this.mark(ed);
   },
-  edges(d) { const p = d.parentElement; p.classList.toggle('lk-left', d.scrollLeft > 4); p.classList.toggle('lk-right', d.scrollLeft + d.clientWidth < d.scrollWidth - 4); },
+  /* Pfeiltasten: auch in die Zeile darüber und darunter */
   keys(d, e) {
-    const all = $$('.lk-tile', d), i = all.indexOf(document.activeElement), n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
+    const all = $$('.lk-tile', d), i = all.indexOf(document.activeElement), wide = all.filter(t => t.offsetTop === all[0].offsetTop).length;
+    const n = { ArrowRight: i + 1, ArrowLeft: i - 1, ArrowDown: i + wide, ArrowUp: i - wide, Home: 0, End: all.length - 1 }[e.key];
     if (n == null || i < 0) return;
-    e.preventDefault(); const t = all[Math.max(0, Math.min(all.length - 1, n))]; all.forEach(x => { x.tabIndex = x === t ? 0 : -1; }); t.focus({ preventScroll: true }); this.middle(t);
+    e.preventDefault(); const t = all[Math.max(0, Math.min(all.length - 1, n))]; all.forEach(x => { x.tabIndex = x === t ? 0 : -1; }); t.focus({ preventScroll: true }); t.scrollIntoView({ block: 'nearest' });
   },
-  middle(t, smooth = true) { const d = t.parentElement; if (d.scrollWidth > d.clientWidth) d.scrollTo({ left: t.offsetLeft - (d.clientWidth - t.offsetWidth) / 2, behavior: smooth ? 'smooth' : 'auto' }); },
-  center(ed, smooth) { $$('.lk-deck', ed.el).forEach(d => { const t = $('[aria-pressed=true]', d); if (t && d.clientWidth) this.middle(t, smooth); this.edges(d); }); },
   choose(ed, t) {
     const { g, o } = t.dataset, b = ed.look.bau;
-    if (g === 'extras' && o) { const s = new Set(b.extras || []); if (!s.delete(o)) s.add(o); if (s.size) b.extras = [...s]; else delete b.extras; } else if (this.has(ed, g, o)) return this.middle(t); else if (o) b[g] = o; else delete b[g];
-    ed.touched(); this.mark(ed); this.middle(t); $$('.lk-tile', t.parentElement).forEach(x => { x.tabIndex = x === t ? 0 : -1; });
+    if (g === 'extras' && o) { const s = new Set(b.extras || []); if (!s.delete(o)) s.add(o); if (s.size) b.extras = [...s]; else delete b.extras; } else if (this.has(ed, g, o)) return; else if (o) b[g] = o; else delete b[g];
+    ed.touched(); this.mark(ed); $$('.lk-tile', t.parentElement).forEach(x => { x.tabIndex = x === t ? 0 : -1; });
   },
   /* Haken, Überschriften und Vorschau auf den Stand der Auswahl bringen, ohne etwas neu aufzubauen */
   mark(ed) {
@@ -146,7 +143,7 @@ const LOOKS = {
   // -------------------------------------------- Fenster: Reiter und Vorschau
   /* ed: { kind, el, look: { stil, bau }, sex(), touched(), form() } */
   mount(ed) {
-    const el = ed.el, change = () => { ed.touched(); this.mark(ed); this.center(ed, true); };
+    const el = ed.el, change = () => { ed.touched(); this.mark(ed); };
     const styles = () => { $('.mk-style', el).innerHTML = MAKER.styles(ed.look.stil); $$('.mk-style [data-stil]', el).forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.stil === ed.look.stil)); b.onclick = () => { if (b.dataset.stil === ed.look.stil) return; ed.look.stil = b.dataset.stil; ed.touched(); styles(); this.rows(ed); $('.mk-style .active', el).focus(); }; }); };
     $('[data-k=geschlecht]', el).addEventListener('change', () => this.rows(ed));
     for (const k of ['alter', 'aussehen']) $(`[data-k=${k}]`, el).addEventListener('input', () => this.frame(ed));
@@ -155,13 +152,16 @@ const LOOKS = {
     $('[data-paint]', el).onclick = () => this.paint(ed);
     const tabs = $$('.mk-tabs button', el);
     tabs.forEach((b, i) => { b.onclick = () => this.tab(ed, b.dataset.tab); b.onkeydown = e => { const n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key]; if (n == null) return; e.preventDefault(); const t = tabs[(n + tabs.length) % tabs.length]; this.tab(ed, t.dataset.tab); t.focus(); }; });
-    styles(); ed.tab = 'gesicht'; this.rows(ed);
+    $('#mk-next').onclick = () => { const i = tabs.findIndex(b => b.dataset.tab === ed.tab); this.tab(ed, tabs[i + 1].dataset.tab); $('.mk-pane:not(.hidden)', el).scrollTop = 0; tabs[i + 1].focus({ preventScroll: true }); };
+    styles(); this.rows(ed); this.tab(ed, 'gesicht');
   },
   tab(ed, id) {
     ed.tab = id;
     $$('.mk-tabs button', ed.el).forEach(b => { const on = b.dataset.tab === id; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
     $$('.mk-pane', ed.el).forEach(p => p.classList.toggle('hidden', p.dataset.pane !== id));
-    this.center(ed, false); this.frame(ed);
+    const all = $$('.mk-tabs button', ed.el), next = all[all.findIndex(b => b.dataset.tab === id) + 1], b = $('#mk-next');
+    b.classList.toggle('hidden', !next); if (next) b.textContent = `Weiter zu ${next.textContent} →`;
+    this.frame(ed);
   },
   state: ed => JSON.stringify([ed.look.stil, Object.entries(ed.look.bau).sort(), ed.sex(), $('[data-k=alter]', ed.el).value.trim(), $('[data-k=aussehen]', ed.el).value.trim()]),
   /* Bild links: gemalt, sonst eine Skizze aus der Auswahl */
