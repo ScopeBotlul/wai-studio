@@ -37,17 +37,18 @@ os.environ.setdefault("DIFFUSERS_VERBOSITY", "error")
 
 
 ICON = ROOT / "web" / "icon.ico"
+EXE = ROOT / "WAI Studio.exe"
 
 
 def _app_id():
     """Eigene App-Kennung für Windows: Die Taskleiste zeigt dann das WAI-Icon statt des Python-Icons
-    und gruppiert das Fenster nicht mit anderen Python-Programmen."""
+    und legt das Fenster auf das angeheftete WAI Studio (statt zu anderen Python-Programmen)."""
     if sys.platform == "win32":
         try:
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("WAIStudio.App")
-        except Exception:  # noqa: BLE001
-            pass
+            from app import taskbar
+            taskbar.set_process(EXE)
+        except Exception as e:  # noqa: BLE001
+            print("Kennung für die Taskleiste nicht gesetzt:", e)
 
 
 TITLE = "WAI Studio"
@@ -473,7 +474,13 @@ def _window(args, url: str, webview):
             return False
         return True
     tray = None
-    if sys.platform == "win32":  # Schließen kann das Fenster auch neben die Uhr legen
+    if sys.platform == "win32":
+        try:
+            from app import taskbar
+            win.events.shown += lambda: taskbar.attach(win, EXE, ICON, TITLE)
+        except Exception as e:  # noqa: BLE001
+            print("Taskleisten-Angaben nicht gesetzt:", e)
+        # Schließen kann das Fenster auch neben die Uhr legen
         # Versteckte Seiten bremst Edge nach 5 Minuten auf einen Takt pro Minute – „Endlos“ und Warteschlangen stünden fast still
         k = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
         os.environ[k] = f"{os.environ.get(k, '')} --disable-background-timer-throttling".strip()
