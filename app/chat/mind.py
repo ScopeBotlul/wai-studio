@@ -417,7 +417,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     said = "\n".join(t for w, t in turns if w == "ich")
     hers = [t for w, t in turns if w == "sie"]
     return {"chat": chat, "who": who, "rev": ch["rev"], "me": me, "fig": fig, "stage": rel["stage"], "rel": rel, "turns": turns, "new": new, "last_id": last_id,
-            "system": system(fig, rel["stage"], me, facts_text), "state": state, "calm": calm, "doing": doing, "extra": extra, "knows": knows, "said": said, "now": n, "thread": own.get("thread") if own else th and th["id"], "lived": lived,
+            "system": system(fig, rel["stage"], me, facts_text), "state": state, "calm": calm, "doing": doing, "gefühl": (f := feeling(c, who, n)) and f["text"], "extra": extra, "knows": knows, "said": said, "now": n, "thread": own.get("thread") if own else th and th["id"], "lived": lived,
             "own": people.fill(own["text"], me["tok"] | fig["tok"]) if own else None,
             "told": "\n".join([facts_text, *(f["text"] for f in facts), *(t for w, t in turns[:len(turns) - len(new)] if w == "ich")]),
             "may_be_silent": bool(own) and own["key"] == "nachtrag" or bool(new) and not serious and not check.is_question(query) and len(hers) >= 3 and [] not in hers[-SILENT:],

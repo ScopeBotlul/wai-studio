@@ -25,7 +25,7 @@ from PIL import Image
 
 from ..engine import ENGINE, is_chat
 from ..jobqueue import LOW, NORMAL
-from . import clock, db, guard, jobs, llm, look, packages, people, shape, studio, world
+from . import clock, db, guard, jobs, llm, look, packages, people, regie, shape, studio, world
 
 LIMIT = 45 * 60      # so lange darf ein Auftrag auf die Grafikkarte warten
 OPEN = 45 * 60       # so lange gilt eine Bitte, über die noch verhandelt wird
@@ -682,11 +682,18 @@ _ASK = {"type": "object", "properties": {"bedingung": {"type": "boolean"}, "antw
                                          "echte_person": {"type": "boolean"}}, "required": ["bedingung", "antwort", "motiv", "szene", "beschreibung", "echte_person"], "additionalProperties": False}
 
 
-def _question(x: dict, msgs: list[str], own: bool) -> str:
+_ASK_DRAWN = _ASK | {"properties": {k: v for k, v in _ASK["properties"].items() if k in ("bedingung", "antwort", "motiv")} | regie.fields(*regie.LISTS) | {k: v for k, v in _ASK["properties"].items() if k not in ("bedingung", "antwort", "motiv")},
+                     "required": ["bedingung", "antwort", "motiv", *regie.LISTS, "szene", "beschreibung", "echte_person"]}
+
+
+def _question(x: dict, msgs: list[str], own: bool, drawn: bool = False) -> str:
     me, name = x["me"]["name"], x["fig"]["name"].split()[0]
     from . import turn
     hist = turn._log(x, x["turns"][-8:], "(gelesen, keine Antwort)")
-    return (f"{'Messenger-Gruppe' if x['group'] else f'Messenger-Chat zwischen {me} und {name}'}. Was {name} gerade macht („du“ ist {name}): {x['calm'] or x['doing'] or x['state']}\n\n{hist}\n{name}: {' / '.join(msgs)}\n\n"
+    mood = f"Zwischen {me} und {name} ist gerade Streit.\n" if (x.get("rel") or {}).get("conflict") else ""
+    if drawn and (f := x.get("gefühl")):
+        mood += f"{name} ist gerade {f}.\n"
+    return (f"{'Messenger-Gruppe' if x['group'] else f'Messenger-Chat zwischen {me} und {name}'}. Was {name} gerade macht („du“ ist {name}): {x['calm'] or x['doing'] or x['state']}\n{mood if drawn else ''}\n{hist}\n{name}: {' / '.join(msgs)}\n\n"
             + (f"{name} schickt zu der letzten Nachricht ein Foto.\nbedingung: falsch.\nantwort: „{_NOW}“.\n" if own else
                f"{me} hat um ein Foto gebeten. Was heißt die letzte Nachricht von {name} dafür?\n"
                f"bedingung: wahr, wenn {name} in der letzten Nachricht etwas dafür haben will oder verhandelt, auch im Scherz (eine Geschichte, ein anderes Foto, einen Gefallen, „was krieg ich dafür“, „du zuerst“, „nicht so billig“). Sonst falsch.\n"
@@ -694,8 +701,8 @@ def _question(x: dict, msgs: list[str], own: bool) -> str:
                f"„erst etwas dafür“, wenn es eine Bedingung gibt. "
                f"„später“, wenn {name} es auf einen anderen Zeitpunkt verschiebt („später“, „wenn ich zuhause bin“). „nein“, wenn {name} ablehnt, ausweicht oder von etwas anderem redet.\n")
             + f"motiv: person, wenn {name} selbst auf dem Foto ist; sache, wenn nur ein Ding, ein Tier, Essen oder ein Raum zu sehen ist (dann kein Mensch). Richte dich danach, worum {me} gebeten hat.\n"
-            "szene: was auf dem Foto zu sehen ist, auf Englisch, drei bis sechs kurze Stichworte mit Kommas: Haltung, Gesichtsausdruck, was in der Hand oder daneben ist. Es passt zum Gespräch und zu dem, was gerade gemacht wird, harmlos und alltäglich. "
-            f"Nicht hinein gehören Ort, Tageszeit, Wetter, Kleidung, Aussehen, Namen, andere Menschen und Text. Beispiel: holding a chipped coffee mug, tired smile, crumbs on the table\n"
+            + (regie.ask(name) if drawn else "szene: was auf dem Foto zu sehen ist, auf Englisch, drei bis sechs kurze Stichworte mit Kommas: Haltung, Gesichtsausdruck, was in der Hand oder daneben ist. Es passt zum Gespräch und zu dem, was gerade gemacht wird, harmlos und alltäglich. "
+            f"Nicht hinein gehören Ort, Tageszeit, Wetter, Kleidung, Aussehen, Namen, andere Menschen und Text. Beispiel: holding a chipped coffee mug, tired smile, crumbs on the table\n") +
             "beschreibung: dasselbe auf Deutsch in höchstens zwölf Wörtern, ohne Namen und ohne ich oder du. Beispiel: angeschlagene Kaffeetasse in der Hand, müdes Lächeln, Krümel auf dem Tisch\n"
             "echte_person: wahr, wenn eine bekannte oder wirklich lebende Person zu sehen sein oder das Bild jemandem Bekannten ähneln soll. Sonst falsch.")
 
@@ -743,12 +750,12 @@ def after(srv, w: db.World, x: dict, msgs: list[str], cancelled=lambda: False):
     if how not in ("wunsch", "offen", "selbst") or not msgs:
         return
     told = how == "selbst" and re.search(rf"\b{_PIC}\b", " ".join(msgs), re.I)  # von sich aus: Ohne ein Wort davon vermisst es niemand
-    said, plain = bool(told), False
+    said, plain, drawn = bool(told), False, not style(w, x["fig"])
     for seed in (1, 2):
         try:
             if cancelled():
                 raise llm.Interrupted
-            d = srv.ask_json([{"role": "user", "content": _question(x, msgs, how == "selbst")}], _ASK, n=170, temp=0.5 if how == "selbst" else 0.3, seed=seed)
+            d = srv.ask_json([{"role": "user", "content": _question(x, msgs, how == "selbst", drawn)}], _ASK_DRAWN if drawn else _ASK, n=230 if drawn else 170, temp=0.5 if how == "selbst" else 0.3, seed=seed)
         except llm.Interrupted:  # Hat er darum gebeten, gilt die Bitte weiter („offen“)
             if told:
                 gone(w, x["chat"], x["who"])
@@ -766,10 +773,10 @@ def after(srv, w: db.World, x: dict, msgs: list[str], cancelled=lambda: False):
         scene = studio.scene_words(d["szene"])
         if d.get("motiv") == "sache" and not scene:
             continue
-        got = {"motiv": "sache" if d.get("motiv") == "sache" else "person", "szene": scene, "was": was}
+        got = {"motiv": "sache" if d.get("motiv") == "sache" else "person", "szene": scene, "was": was} | ({"regie": regie.pick(d)} if drawn else {})
         break
     if got is None and plain and said and _proper(srv, x["wunsch"]):  # Nur ihr eigener Einfall taugte nicht, die Bitte war in Ordnung: dann ein schlichtes Bild von ihr
-        got = {"motiv": "person", "szene": "", "was": PLAIN}
+        got = {"motiv": "person", "szene": "", "was": PLAIN} | ({"regie": {"ausschnitt": "Selfie", "blick": "in die Kamera", "miene": "lächelt leicht"}} if drawn else {})
     if got is None:
         if said:
             gone(w, x["chat"], x["who"])
@@ -866,11 +873,11 @@ def _tell(srv, w: db.World, o: dict, stop_) -> dict | None:
     wrote = ms[-1]["name"] if ms[-1]["name"] in figs else next((m["name"] for m in reversed(ms) if m["name"] in figs), next(iter(figs)))
     q = (f"Ein Ausschnitt aus einer erfundenen Geschichte.{' Anfang der Szene: ' + where[:500] if where else ''}\n\n" + "\n\n".join(f"{m['name']}: {m['text'][-900:]}" for m in ms)
          + f"\n\nEin Zeichner malt ein Bild zum letzten Beitrag. Zu sehen ist genau eine Figur, {me['name']} ist nie im Bild. Schreib ihm Stichworte auf Englisch, jeweils mit Kommas getrennt, ohne Namen und ohne ganze Sätze.\n"
-         f"figur: wer zu sehen ist (am besten {wrote}, wenn nichts dagegen spricht)\ntun: drei bis sechs Stichworte: was die Figur gerade tut, Haltung, Blick, was sie in der Hand hält\nort: drei bis fünf Stichworte zum Ort und zur Umgebung\nlicht: zwei Stichworte zu Licht und Stimmung\n"
+         f"figur: wer zu sehen ist (am besten {wrote}, wenn nichts dagegen spricht)\ntun: drei bis sechs Stichworte: was die Figur gerade tut, Haltung, Blick, was sie in der Hand hält\nort: drei bis fünf Stichworte zum Ort und zur Umgebung\nlicht: zwei Stichworte zu Licht und Stimmung\nmiene, blick: aus der Liste, passend zu dem, was die Figur gerade fühlt\n"
          "echte_person: wahr, wenn eine bekannte oder wirklich lebende Person zu sehen sein oder das Bild ihr ähneln soll. Sonst falsch.\n"
          "Alles bleibt jugendfrei: Die Figur ist erwachsen und vollständig angezogen, keine Anspielungen, keine Kinder. Ist die Stelle heikel, nimm einen ruhigen Augenblick davor.")
     part = lambda n: {"type": "string", "maxLength": n}  # noqa: E731
-    schema = {"type": "object", "properties": {"figur": {"type": "string", "enum": list(figs)}, "tun": part(150), "ort": part(110), "licht": part(60), "echte_person": {"type": "boolean"}}, "required": ["figur", "tun", "ort", "licht", "echte_person"], "additionalProperties": False}
+    schema = {"type": "object", "properties": {"figur": {"type": "string", "enum": list(figs)}, "tun": part(150), "ort": part(110), "licht": part(60)} | regie.fields("miene", "blick") | {"echte_person": {"type": "boolean"}}, "required": ["figur", "tun", "ort", "licht", "miene", "blick", "echte_person"], "additionalProperties": False}
     for seed in (1, 2):
         d = srv.ask_json([{"role": "user", "content": q}], schema, n=200, temp=0.4, seed=seed + int(o["at"]) % 1000)
         if stop_():
@@ -879,7 +886,7 @@ def _tell(srv, w: db.World, o: dict, stop_) -> dict | None:
             continue
         fig = figs[d["figur"]]
         if _looks(srv, w, fig) and _proper(srv, f"{d['tun']}, {d['ort']}, {d['licht']}"):
-            return {"who": fig["id"], "tun": studio.scene_words(d["tun"]), "ort": studio.words(d["ort"], 110), "licht": studio.words(d["licht"], 60)}
+            return {"who": fig["id"], "tun": studio.scene_words(d["tun"]), "ort": studio.words(d["ort"], 110), "licht": studio.words(d["licht"], 60), "regie": regie.pick({k: d.get(k) for k in ("miene", "blick")})}
     return None
 
 
@@ -993,24 +1000,33 @@ def _back(before: tuple, job: dict):
         print("[Chat] Modell wieder laden:", type(e).__name__)
 
 
-def _best(s, prompt: str, size: tuple, seed: int, halt, people_: int = 1):
-    """Zwei malen, prüfen, das bessere nehmen. Ging keins durch, noch einmal bis zu zwei. → (Note, Bild, Startwert) oder None"""
-    neg, best = studio.negative(s.photo, people_ > 0, prompt), None
+def _best(s, prompt: str, size: tuple, seed: int, halt, people_: int = 1, want: list | None = None):
+    """Zwei malen, prüfen, das bessere nehmen. Ging keins durch, noch einmal bis zu zwei. want (regie.want): Was bestellt war, zählt mit; fehlt beiden zu viel,
+    gibt es bis zu zwei weitere Versuche, in denen das Fehlende betont ist. → (Note, Bild, Startwert, was der Tagger sieht) oder None"""
+    neg, best, had, lost = studio.negative(s.photo, people_ > 0, prompt), None, 0.0, []
     for n in range(4):
-        if n >= 2 and best:
+        if n >= 2 and best and (not want or had >= regie.ENOUGH):
             break
-        img = s.paint(prompt, neg, size, seed + n, halt, like=people_ > 0)
+        img = s.paint(regie.louder(prompt, lost) if n >= 2 and lost else prompt, neg, size, seed + n, halt, like=people_ > 0)
         r = look.check(img, s.photo, people_)
-        if r["ok"] and (best is None or r["note"] < best[0]):
-            best = r["note"], img, seed + n
+        if not r["ok"]:
+            continue
+        there, gone_ = regie.fit(want, r.get("tags") or {}) if want else (1.0, [])
+        note = r["note"] + 1.5 * (1 - there)
+        if best is None or note < best[0]:
+            best, had, lost = (note, img, seed + n, r.get("tags") or {}), there, gone_
     return best
 
 
 def _paint_photo(w, mark, o, s, halt, fig, ref) -> bool:
     seed, thing = secrets.randbelow(2 ** 31 - 10), o["motiv"] == "sache"
     s.model_like(None if thing else ref)
-    prompt = studio.thing_prompt(o, o["szene"], s.photo) if thing else studio.photo_prompt(fig, o, o["szene"], seed, s.photo)
-    best, was = _best(s, prompt, studio.SIZE["sache" if thing else "foto"], seed, halt, 0 if thing else 1), o["was"]
+    drawn = not s.photo and "regie" in o  # Aufträge von früher haben keine
+    if drawn:
+        prompt = regie.thing(o) if thing else regie.photo(fig, o)
+    else:
+        prompt = studio.thing_prompt(o, o["szene"], s.photo) if thing else studio.photo_prompt(fig, o, o["szene"], seed, s.photo)
+    best, was = _best(s, prompt, studio.SIZE["sache" if thing else "foto"], seed, halt, 0 if thing else 1, regie.want(None if thing else fig, o) if drawn else None), o["was"]
     if best is None:  # zuletzt ein schlichtes Porträt
         if thing:
             s.model_like(ref)
@@ -1020,8 +1036,11 @@ def _paint_photo(w, mark, o, s, halt, fig, ref) -> bool:
         if not r["ok"]:
             return False
         best = r["note"], img, seed + 9
-    elif not thing:
-        best = _refined(s, best, prompt, halt)
+    else:
+        if drawn:
+            was = regie.about(o, was, best[3])
+        if not thing:
+            best = _refined(s, best, prompt, halt)
     img = best[1]
     with _files(w, (img, False)) as names, w.write() as c:
         if not _take(c, names, mark):
@@ -1035,8 +1054,8 @@ def _paint_photo(w, mark, o, s, halt, fig, ref) -> bool:
 def _refined(s, best, prompt, halt):
     """Kleines Gesicht nachmalen. Auch das Ergebnis wird geprüft, sonst bleibt das erste."""
     img = s.refine(best[1], prompt, studio.negative(s.photo, prompt=prompt), best[2], halt)
-    if img is not None and (r := look.check(img, s.photo, 1))["ok"] and r["note"] <= best[0] + 0.3:
-        return r["note"], img, best[2]
+    if img is not None and (r := look.check(img, s.photo, 1))["ok"] and r["note"] <= best[0] + 0.3:  # Neu ist nur das Gesicht, die Dinge bleiben, wo sie waren
+        return r["note"], img, *best[2:]
     return best
 
 
@@ -1048,8 +1067,9 @@ def _paint_scene(w, mark, o, s, halt, fig, ref) -> bool:
         with w.read() as c:
             n = clock.now(c)
             shine = {"tag": "daylight", "dämmerung": "dusk", "nacht": "night, warm lamp light"}[studio.light(n)] + ", " + studio.setting(c, fig, people.me(c), n)["kleid"]
-    prompt = studio.tale_prompt(fig, s.photo, o["tun"], o["ort"], shine, real(w))
-    best = _best(s, prompt, studio.SIZE["szene"], seed, halt)
+    drawn = not s.photo and "regie" in o
+    prompt = regie.tale(fig, o, shine, real(w)) if drawn else studio.tale_prompt(fig, s.photo, o["tun"], o["ort"], shine, real(w))
+    best = _best(s, prompt, studio.SIZE["szene"], seed, halt, want=regie.want(fig, o) if drawn else None)
     if best is None:
         return False
     img = _refined(s, best, prompt, halt)[1]
@@ -1065,7 +1085,8 @@ def _paint_scene(w, mark, o, s, halt, fig, ref) -> bool:
 
 def _paint_faces(w, mark, o, s, halt, fig, _ref) -> bool:
     s.model_like(None)
-    seed, good, wear = secrets.randbelow(2 ** 31 - 100), [], None
+    seed, good, spare, wear = secrets.randbelow(2 ** 31 - 100), [], [], None
+    looks = [] if s.photo else regie.looks(fig)
     if real(w):
         with w.read() as c:
             wear = studio.setting(c, fig, people.me(c), clock.now(c))
@@ -1075,9 +1096,11 @@ def _paint_faces(w, mark, o, s, halt, fig, _ref) -> bool:
         prompt = studio.portrait_prompt(fig, s.photo, n, wear, full and n % 2 == 1)
         img = s.paint(prompt, studio.negative(s.photo), studio.SIZE["portrait"], seed + n, halt)
         if (r := look.check(img, s.photo, 1))["ok"]:
-            good.append(_refined(s, (r["note"], img, seed + n), prompt, halt)[1] if full and n % 2 else img)
+            img = _refined(s, (r["note"], img, seed + n), prompt, halt)[1] if full and n % 2 else img
+            (good if not looks or regie.fit(looks, r.get("tags") or {})[0] >= regie.ENOUGH else spare).append(img)  # falsche Haarfarbe, keine Brille: nur, wenn sonst zu wenige da sind
         if len(good) == FACES:
             break
+    good += spare[:FACES - len(good)]
     if not good:
         return False
     small = [s.head(img, 2.2).resize((256, 256), Image.LANCZOS) for img in good]

@@ -22,7 +22,7 @@ LIKE = 0.5         # so stark zählt das Profilbild als Vorlage
 ROOM = 8200        # MiB: Darunter wandern die Teile des Modells einzeln auf die Karte (langsamer, braucht weniger)
 LEAST = 4300       # MiB: Darunter geht es gar nicht
 SEX = {"w": "woman", "m": "man"}
-STYLE = {"foto": "casual smartphone photo, natural skin texture, realistic", "wai": "general, masterpiece, best quality, detailed background"}  # „general“ ist die harmloseste Einstufung, die das gezeichnete Modell kennt
+STYLE = {"foto": "casual smartphone photo, natural skin texture, realistic", "wai": "masterpiece, best quality, amazing quality, very aesthetic, absurdres, general"}  # „general“ ist die harmloseste Einstufung, die das gezeichnete Modell kennt
 DRESSED = "fully clothed, everyday clothing"
 DAY = ", daylight, sunlight, bright window, daytime"  # auf Fotos am Abend in den Negativteil, sonst ist es hinter dem Fenster hell
 TILE = 512         # Pixel: In Kacheln umgewandelt, braucht das fertige Bild 3 bis 5 GB weniger und sieht gleich aus
@@ -30,7 +30,7 @@ TILE = 512         # Pixel: In Kacheln umgewandelt, braucht das fertige Bild 3 b
 NEVER = ("nude, naked, nudity, topless, nsfw, cleavage, lingerie, underwear, bra, panties, bikini, swimsuit, see-through clothing, bare chest, suggestive pose, seductive, erotic, "
          "child, kid, toddler, baby, teenager, young girl, young boy, childlike face, loli, shota, school uniform, celebrity, ")
 POOR = {"foto": "anime, illustration, 3d render, cartoon, doll, plastic skin, airbrushed, deformed hands, extra fingers, extra limbs, text, watermark, logo, frame",
-        "wai": "sensitive, questionable, explicit, furry, anthro, beak, animal head, worst quality, low quality, bad anatomy, bad hands, extra digits, extra limbs, multiple views, comic, text, watermark, signature, photo frame"}
+        "wai": "sensitive, questionable, explicit, furry, anthro, beak, animal head, worst quality, low quality, bad anatomy, bad hands, extra digits, extra limbs, bad quality, worst detail, sketch, multiple views, comic, text, watermark, signature, photo frame"}
 
 # Was in keinem Bildwunsch und keinem Bildtext stehen darf, auch wenn es im Gespräch harmlos sein kann. Strenger als der Schutz im Chat:
 # Ein Bild muss immer angezogen, erwachsen und alltäglich sein
@@ -86,13 +86,22 @@ def scene_words(text: str) -> str:
     return ", ".join(p for p in words(text).split(", ") if p and not _OURS.search(p) and not _OTHERS.search(p))
 
 
+def build(fig: dict, photo: bool) -> dict:
+    """Die Auswahl aus dem Baukasten. Fürs gezeichnete Modell kommt dazu, was sich aus der Beschreibung einordnen lässt: Es versteht Stichworte besser als Sätze."""
+    card = fig["card"]
+    bau = card.get("bau") or {}
+    return bau if photo else shape.tidy(shape.sort(people.fill(card.get("aussehen") or "", fig["tok"]))[1] | bau, card.get("geschlecht") or "d")
+
+
 def person(fig: dict, day: bool = False, photo: bool = True) -> str:
     """Wer zu sehen ist: erwachsen und Alter fest, dazu das Aussehen aus der Karte. day: ohne Kleidung, die kommt aus ihrem Tag."""
     card = fig["card"]
     sex = SEX.get(card.get("geschlecht"), "person")
     age = max(22, int(fig["tok"].get("alter") or 30))  # auch wer 18 ist, soll auf Bildern nicht jünger wirken
     look = re.sub(r"\b(?:very )?(?:young|youthful|childlike|girlish|boyish|petite)\b|\b\S+ years? old\b|\b(?:adult|elderly) (?:woman|man|person)\b", "", people.fill(card.get("aussehen") or "", fig["tok"]), flags=re.I)
-    bau = card.get("bau") or {}
+    bau = build(fig, photo)
+    if not photo:
+        look = shape.sort(look)[0]
     parts = shape.words(bau, photo, day) + [p for p in words(look, 300).split(", ") if p and allowed(p) and not re.search(r"\blooks? like\b|\bresembl|lookalike|celebrit|famous", p, re.I) and not (day and _CLOTHES.search(p))
                                              and not ("haarfarbe" in bau and re.search(r"\bhair$", p, re.I) or "augen" in bau and re.search(r"\beyes$", p, re.I))]  # Die Auswahl gilt, nicht der Text daneben
     return ", ".join([f"adult {sex}", f"{age} years old", *([] if age < 60 else [f"elderly {sex}"]), *(parts or ["friendly face", "brown hair"])])
@@ -170,6 +179,7 @@ def setting(c, fig: dict, me: dict, n: float) -> dict:
 
 # ------------------------------------------------------------------ Bildaufträge
 FACES = ("looking at the camera, slight smile", "looking at the camera, calm expression", "three-quarter view, soft smile", "looking at the camera, amused expression")
+DRAWN = ("looking at viewer, light smile", "looking at viewer, closed mouth, expressionless", "looking at viewer, smile, from side", "looking at viewer, smirk")
 PLAIN = "looking at the camera, relaxed expression, plain background"
 
 
@@ -199,8 +209,8 @@ def thing_prompt(s: dict, scene: str, photo: bool = True) -> str:
 def portrait_prompt(fig: dict, photo: bool, n: int, s: dict | None = None, wide: bool = False) -> str:
     """wide: bis zu den Knien statt nur der Kopf, damit man auch den Körperbau sieht."""
     back = ("plain light wall, soft daylight", "blurred park in the background, soft daylight", "blurred room in the background, warm light", "grey wall, window light")[n % 4]
-    view = "head and shoulders portrait" if not wide else "three-quarter length portrait, standing, relaxed pose" if photo else "cowboy shot, standing, relaxed pose"
-    return ", ".join((_who(fig, photo, bool(s)), view, FACES[n % 4], DRESSED, *([s["kleid"]] if s else []), back, STYLE["foto" if photo else "wai"]))
+    view = ("head and shoulders portrait" if photo else "portrait, upper body") if not wide else "three-quarter length portrait, standing, relaxed pose" if photo else "cowboy shot, standing, relaxed pose"
+    return ", ".join((_who(fig, photo, bool(s)), view, (FACES if photo else DRAWN)[n % 4], DRESSED, *([s["kleid"]] if s else []), back, STYLE["foto" if photo else "wai"]))
 
 
 def plain_prompt(fig: dict, photo: bool, s: dict | None = None) -> str:
