@@ -139,11 +139,13 @@ def story(k: str, text=None, length=None, role=None, title=None):
 
 
 def drop(k: str) -> bool:
-    """Geschichte oder Gruppe endgültig löschen. False: Der Rest (Sicherungen) verschwindet, sobald es geht."""
+    """Einen Chat endgültig löschen: Einzelchat, Gruppe oder Geschichte. False: Der Rest (Sicherungen) verschwindet, sobald es geht."""
     w, chat = chats.find(k)
     with w.write() as c:
-        if w.kind != "rollenspiel" and (not group.is_group(c, chat) or scene.is_tale(w, c, chat)):
-            raise ValueError("Das geht nur bei Geschichten und Gruppen.")
+        if c.execute("SELECT archived FROM chat WHERE id = ?", (chat,)).fetchone()[0]:
+            raise ValueError("Dieser Chat lässt sich nicht einzeln löschen.")
+        if w.kind != "rollenspiel" and not group.is_group(c, chat):
+            _strangers(c, chat)
         met = [r[0] for r in c.execute("SELECT id FROM chat WHERE archived = 2 AND json_extract(settings, '$.treffen.chat') = ?", (chat,))]  # gespielte Treffen gehen mit
         ts = [chats._turn(c, i) for i in (chat, *met)]
         c.executemany("UPDATE chat SET turn = NULL, rev = rev + 1 WHERE id = ?", [(i,) for i in (chat, *met)])
@@ -156,6 +158,21 @@ def drop(k: str) -> bool:
     except (RuntimeError, OSError, sqlite3.Error) as e:  # steht in der Welt vermerkt, der Taktgeber macht weiter
         print("[Chat] Geschichte löschen:", e)
         return False
+
+
+def _strangers(c, chat: int):
+    """Vor dem Löschen eines Einzelchats: Was sie darin erfahren hat, geht mit den Nachrichten. Wie nah ihr euch seid, steht aber für
+    sich und fängt ebenfalls von vorn an, außer ihr kennt euch noch aus einer Gruppe."""
+    from . import maker
+    me = people.me(c)["id"]
+    for pid in people.members(c, chat):
+        if c.execute("SELECT 1 FROM chat ch JOIN chat_member m ON m.chat = ch.id WHERE m.person = ? AND ch.kind = 'gruppe' AND "
+                     "(ch.archived = 0 OR ch.archived = 2 AND json_extract(ch.settings, '$.treffen.ende') IS NULL)", (pid,)).fetchone():
+            continue
+        stage = people.figure(c, pid)["card"].get("stufe")  # eigene Figuren kennen dich vielleicht von Anfang an
+        stage = stage if stage in maker.STAGES else "fremd"
+        c.execute("DELETE FROM relation_log WHERE a = ? AND b = ?", (pid, me))
+        c.execute("UPDATE relation SET stage = ?, trust = ?, romance = 0, conflict = NULL, w_changed = ? WHERE a = ? AND b = ?", (stage, maker.STAGES[stage][1], clock.now(c), pid, me))
 
 
 # ------------------------------------------------------------------ in der Geschichte

@@ -10,6 +10,8 @@
     "Chat: Ein Fotowunsch in einer Gruppe führt nicht mehr zu einer Fehlermeldung, und ein versprochenes Foto geht nicht mehr verloren, wenn man gleich weiterschreibt",
     "Chat, Verabredungen: Eine Absage trifft nur noch das gemeinte Treffen, gilt auch kurz nach Beginn und wird durch „klappt doch“ wieder aufgehoben. Nach dem Treffen ist auch erledigt, was dafür versprochen war",
     "Chat: Wer sich gleich nach einem Streit entschuldigt, dem wird das auch angerechnet",
-    "Chat: Mara fragt nicht mehr nach Dingen, die sie selbst erfunden hat, und schreibt keinen Namen mehr vor ihre Nachrichten"
+    "Chat: Mara fragt nicht mehr nach Dingen, die sie selbst erfunden hat, und schreibt keinen Namen mehr vor ihre Nachrichten",
+    "Chat: Jeder Chat lässt sich löschen, auch der mit einer einzelnen Figur: Rechtsklick auf den Chat in der Liste → „Chat löschen“. Mit derselben Figur kann man danach über „✚ Neu“ von vorn anfangen",
+    "Taskleiste: Ist WAI Studio angeheftet, liegt das Fenster jetzt auf diesem Symbol und belegt keinen zweiten Platz mehr. Es heißt dort auch „WAI Studio“ statt „Python“"
   ]
 }

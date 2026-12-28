@@ -94,9 +94,6 @@ const GROUP = {
   menu() {
     const v = CHAT.view, k = CHAT.key;
     return ['Gruppe', { label: '⚙ Einstellungen …', act: () => this.settings() }, ...PHOTO.menu(v), INSIGHT.item(), REFLECT.item(),
-      { label: '🗑 Gruppe löschen …', danger: true, act: async () => {
-        if (!await ask(`Die Gruppe „${CHAT.title(v)}“ endgültig löschen, auch aus den Sicherungen? Die Einzelchats bleiben. Das lässt sich nicht zurücknehmen.`, { ok: 'Endgültig löschen', danger: true })) return;
-        CHAT.dropChat(k, 'Die Gruppe ist gelöscht. Ihre Sicherungen verschwinden, sobald sie niemand mehr festhält.');
-      } }];
+      { label: '🗑 Gruppe löschen …', danger: true, act: () => CHAT.wipe(k) }];
   },
 };
