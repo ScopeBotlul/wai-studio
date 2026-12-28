@@ -74,23 +74,39 @@ def _percent(v, default: int = 50) -> int:
     return max(0, min(100, int(v))) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) < 1e9 else default
 
 
+def _born(form: dict) -> dict:
+    """Alter und Geschlecht."""
+    try:
+        age = int(form.get("alter"))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Bitte ein Alter angeben.") from None
+    if not guard.ADULT <= age <= 120:
+        raise ValueError(f"Alle Figuren müssen mindestens {guard.ADULT} sein." if age < guard.ADULT else "So alt kann die Figur nicht sein.")
+    return {"alter": age, "geschlecht": form.get("geschlecht") if form.get("geschlecht") in ("w", "m", "d") else "d"}
+
+
+def _seen(kind: str, form: dict, sex: str, text: str) -> dict:
+    """Bildstil, Auswahl und was dazu noch als Text dasteht. Was es in der Auswahl gibt, steht nur dort: Sonst sagten Text und Auswahl Verschiedenes."""
+    rest, known = shape.sort(text)
+    return {"stil": shape.style(form.get("stil")) or STYLE[kind], "aussehen": rest, "bau": shape.tidy(known | (form["bau"] if isinstance(form.get("bau"), dict) else {}), sex)}
+
+
+def looks(kind: str, form: dict) -> dict:
+    """Nur, was man auf einem Bild sieht: Alter, Geschlecht, Bildstil, Auswahl und Text dazu. Der Rest des Formulars darf noch leer sein (Vorschau)."""
+    if kind not in KINDS or not isinstance(form, dict):
+        raise ValueError("Das ist keine Figur aus WAI Studio.")
+    out = _born(form)
+    return out | _seen(kind, form, out["geschlecht"], _line(form, "aussehen", *FORM[kind]["aussehen"], True))
+
+
 def tidy(kind: str, form: dict) -> dict:
     """Das Formular auf bekannte Felder und erlaubte Werte bringen. Fehlt etwas Nötiges, gibt es eine lesbare Meldung."""
     if kind not in KINDS or not isinstance(form, dict):
         raise ValueError("Das ist keine Figur aus WAI Studio.")
-    out = {"art": kind, "name": people.check_name(form.get("name", ""))}
-    try:
-        out["alter"] = int(form.get("alter"))
-    except (TypeError, ValueError, OverflowError):
-        raise ValueError("Bitte ein Alter angeben.") from None
-    if not guard.ADULT <= out["alter"] <= 120:
-        raise ValueError(f"Alle Figuren müssen mindestens {guard.ADULT} sein." if out["alter"] < guard.ADULT else "So alt kann die Figur nicht sein.")
-    out["geschlecht"] = form.get("geschlecht") if form.get("geschlecht") in ("w", "m", "d") else "d"
+    out = {"art": kind, "name": people.check_name(form.get("name", ""))} | _born(form)
     for key, (what, most, need) in FORM[kind].items():
         out[key] = _line(form, key, what, most, need, key in ("kurz", "beruf", "wohnort", "genre", "aussehen"))
-    out["stil"] = shape.style(form.get("stil")) or STYLE[kind]
-    out["aussehen"], known = shape.sort(out["aussehen"])  # Was es in der Auswahl gibt, steht nur dort: Sonst sagten Text und Auswahl Verschiedenes
-    out["bau"] = shape.tidy(known | (form["bau"] if isinstance(form.get("bau"), dict) else {}), out["geschlecht"])
+    out |= _seen(kind, form, out["geschlecht"], out["aussehen"])
     if kind == "rollenspiel":
         return out | {"redselig": _percent(form.get("redselig"))}
     m = form.get("merkmale") if isinstance(form.get("merkmale"), dict) else {}

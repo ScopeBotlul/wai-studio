@@ -13,29 +13,6 @@ const MAKER = {
   // -------------------------------------------- Aussehen
   /* Zwei Knöpfe für den Bildstil. Klicken übernimmt set() */
   styles: now => `<div class="mk-styles">${[['anime', '🎨 Anime', 'gezeichnet, wie die Bilder von WAI'], ['foto', '📷 Realistisch', 'wie ein echtes Foto']].map(([k, t, s]) => `<button type="button" class="${k === now ? 'active' : ''}" data-stil="${k}"><b>${t}</b><small>${s}</small></button>`).join('')}</div>`,
-  /* Auswahl aus shape.py: Farben als Punkte, der Rest als Listen. look: { stil, bau } */
-  look(box, look, sex, touched) {
-    const L = this.LOOKS, b = look.bau, fits = g => g.sex.includes(sex) && (!g.drawn || look.stil === 'anime');
-    const dots = g => `<div class="mk-dots"><span>${g.name} <small>${esc(g.options.find(o => o[0] === b[g.id])?.[1] || 'egal')}</small></span><div><button type="button" class="mk-any ${b[g.id] ? '' : 'active'}" data-g="${g.id}" data-o="" title="egal"></button>${g.options.map(([o, t, c]) => `<button type="button" class="${b[g.id] === o ? 'active' : ''}" style="background:${c}" data-g="${g.id}" data-o="${o}" title="${t}" aria-label="${g.name}: ${t}"></button>`).join('')}</div></div>`;
-    const list = g => `<label>${g.name}<select data-g="${g.id}"><option value="">egal</option>${g.options.map(([o, t]) => `<option value="${o}" ${b[g.id] === o ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
-    const all = L.groups.filter(fits), color = g => g.options.some(o => o[2]);
-    box.innerHTML = `${this.styles(look.stil)}${all.filter(color).map(dots).join('')}<div class="mk-two">${all.filter(g => !color(g)).map(list).join('')}</div>
-      <div class="mk-extras">${L.extras.map(([k, t]) => `<button type="button" class="${b.extras?.includes(k) ? 'on' : ''}" data-e="${k}">${t}</button>`).join('')}</div>
-      <div class="mk-acts"><button type="button" class="btn tiny" data-dice>🎲 Zufällig</button><button type="button" class="btn tiny" data-none>Alles auf egal</button></div>`;
-    const again = () => { touched(); this.look(box, look, sex, touched); }, put = (g, o) => { if (o) b[g] = o; else delete b[g]; again(); };
-    $$('[data-stil]', box).forEach(x => x.onclick = () => { look.stil = x.dataset.stil; again(); });
-    $$('button[data-g]', box).forEach(x => x.onclick = () => put(x.dataset.g, x.dataset.o));
-    $$('select[data-g]', box).forEach(x => x.onchange = () => { put(x.dataset.g, x.value); $(`select[data-g=${x.dataset.g}]`, box)?.focus(); });
-    $$('[data-e]', box).forEach(x => x.onclick = () => { const s = new Set(b.extras || []); if (!s.delete(x.dataset.e)) s.add(x.dataset.e); if (s.size) b.extras = [...s]; else delete b.extras; again(); });
-    $('[data-none]', box).onclick = () => { look.bau = {}; again(); };
-    $('[data-dice]', box).onclick = () => {
-      const any = l => l[Math.floor(Math.random() * l.length)], real = look.stil === 'foto', odd = { haarfarbe: ['blau', 'türkis', 'grün', 'lila', 'rosa', 'silber', 'weiß'], augen: ['rot', 'lila', 'gold', 'rosa'], haarlaenge: ['glatze'] };
-      look.bau = Object.fromEntries(all.filter(g => !['ohren', 'kleidung'].includes(g.id) || !real && Math.random() < 0.4).map(g => [g.id, any(g.options.filter(o => !real || !odd[g.id]?.includes(o[0])))[0]]));
-      const some = L.extras.filter(() => Math.random() < 0.12).map(x => x[0]); if (some.length) look.bau.extras = some;
-      again();
-    };
-  },
-
   // -------------------------------------------- Einstieg in den Auswahl-Fenstern
   plus: () => '<button class="st-fig mk-plus" data-mk="new"><span class="ch-av">＋</span><span><b>Eigene Figur</b><small>Ein Satz genügt, den Rest erfindet WAI Studio</small></span></button>',
   pen: f => f.own ? `<span class="mk-pen" role="button" tabindex="0" data-mk="${esc(f.id)}" title="${esc(f.name)} bearbeiten">✎</span>` : '',
@@ -102,30 +79,36 @@ const MAKER = {
       : `<div class="mk-line" data-l="${list}"><input maxlength="40" data-noac value="${esc(x.thema)}" placeholder="Thema"><textarea rows="2" maxlength="300" data-noac spellcheck="true" lang="de" placeholder="Du …">${esc(x.text)}</textarea><button class="btn tiny" data-x title="Weg damit">✕</button></div>`;
   },
   async form(kind, f, id = null, { fresh = false, idea = '' } = {}) {
-    try { this.LOOKS ??= await api('/api/chat/figures/looks'); } catch (e) { return toast(e.message, 'err'); }
+    let L; try { L = await LOOKS.load(); } catch (e) { return toast(e.message, 'err'); }
     const look = { stil: f.stil || (kind === 'alltag' ? 'foto' : 'anime'), bau: { ...f.bau } }, before = JSON.stringify([look, f.aussehen || '']);
     const life = kind === 'alltag', T = this.text, m = f.merkmale || {}, rows = v => Array.isArray(v) ? v : [], ex = f.beispiele || {}, num = (v, d) => Number.isFinite(+v) && v !== '' && v != null ? Math.max(0, Math.min(100, Math.round(+v))) : d;
     const samples = s => rows(ex[s]).map(x => this.line('ex', { stage: s, er: x?.er ?? '', du: x?.du ?? '' })).join('');
     const facts = (l, topics) => (rows(f[l]).length ? rows(f[l]) : topics.map(thema => ({ thema, text: '' }))).map(x => this.line(l, { thema: x?.thema ?? '', text: x?.text ?? '' })).join('');
-    const el = modal(`<h2>${id ? esc(f.name) : fresh ? 'Dein Entwurf' : 'Eigene Figur'}</h2>${fresh ? '<p class="hint">Ändere, was dir nicht gefällt. Gespeichert wird erst mit dem Knopf unten.</p>' : ''}
-      <div class="mk-form" data-guard><input class="hidden" id="mk-new">
-      <div class="mk-two">${T('name', 'Name', f.name, 30)}${T('alter', 'Alter', f.alter, 3, 1, 'inputmode="numeric"')}${this.pick('geschlecht', 'Geschlecht', f.geschlecht, this.SEX)}${life ? T('beruf', 'Beruf', f.beruf, 60) + T('wohnort', 'Wohnort', f.wohnort, 40) : T('genre', 'Genre', f.genre, 24)}</div>
-      <details class="mk-look" open><summary>Aussehen</summary><div id="mk-look"></div>${T('aussehen', 'Weitere Einzelheiten <span class="hint">(englische Stichworte, wenn oben etwas fehlt)</span>', f.aussehen, 400, 2)}
-        <p class="hint">Danach richten sich Profilbild und Fotos. Die Figur ist auf Bildern immer erwachsen und angezogen.</p></details>
-      ${T('kurz', 'In wenigen Worten <span class="hint">(steht unter dem Namen)</span>', f.kurz, life ? 60 : 80)}
-      ${T('karte', `Wer ist das? <span class="hint">${life ? '(an die Figur gerichtet: „Du bist …“)' : '(Aussehen, Eigenheiten, Widersprüche)'}</span>`, f.karte, 1400, 7)}
-      ${life ? T('kennen', 'Woher kennt ihr euch? <span class="hint">(„Ihr habt euch …“)</span>', f.kennen, 400, 2) + (id ? '' : this.pick('stufe', 'Wie gut?', f.stufe, this.STAGE))
-        : T('redet', 'So redet die Figur', f.redet, 400, 2) + T('will', 'Was sie will und was sie verschweigt', f.will, 500, 3) + T('szene', 'Ihre Szene <span class="hint">(wo beginnt es, und was ist gerade los?)</span>', f.szene, 1500, 4) + T('anfang', 'Der erste Beitrag <span class="hint">(leer: wird jedes Mal neu geschrieben)</span>', f.anfang, 1500, 5)}
+    const tabs = [...L.tabs.map(([k, t]) => [k, t]), ['art', 'Persönlichkeit']], need = 'data-need';
+    const el = modal(`<h2>${id ? esc(f.name) : fresh ? 'Dein Entwurf' : 'Eigene Figur'}${fresh ? ' <span class="hint">Ändere, was dir nicht gefällt. Gespeichert wird erst mit dem Knopf unten.</span>' : ''}</h2>
+      <div class="mk-form mk-studio" data-guard><input class="hidden" id="mk-new">
+      <div class="mk-top">${T('name', 'Name', f.name, 30, 1, need)}${T('alter', 'Alter', f.alter, 3, 1, 'inputmode="numeric" data-need')}${this.pick('geschlecht', 'Geschlecht', f.geschlecht, this.SEX)}<div class="mk-style" role="group" aria-label="Bildstil"></div></div>
+      <aside class="mk-side" aria-label="Vorschau"><div class="mk-pic"><div class="mk-art"></div><div class="mk-busy"><span class="ch-dots"><i></i><i></i><i></i></span><span class="mk-step" role="status"></span></div></div>
+        <div class="mk-about"><p class="mk-note"></p><div class="mk-acts"><button type="button" class="btn" data-paint title="Malt ein Bild aus deiner Auswahl. Gespeichert wird es nicht.">🎨 Vorschau malen</button><button type="button" class="btn tiny" data-dice>🎲 Zufällig</button><button type="button" class="btn tiny" data-none>Alles auf egal</button></div><div class="mk-words"></div>
+        <p class="hint">Die Figur ist auf Bildern immer erwachsen und angezogen.</p></div></aside>
+      <div class="mk-tabs" role="tablist" aria-label="Bereich">${tabs.map(([k, t], i) => `<button type="button" role="tab" id="mk-tab-${k}" data-tab="${k}" aria-controls="mk-pane-${k}" aria-selected="${!i}" tabindex="${i ? -1 : 0}">${t}</button>`).join('')}</div>
+      ${L.tabs.map(([k], i) => `<div class="mk-pane ${i ? 'hidden' : ''}" role="tabpanel" id="mk-pane-${k}" aria-labelledby="mk-tab-${k}" data-pane="${k}"><div data-rows="${k}"></div>${k === 'kleidung' ? T('aussehen', 'Weitere Einzelheiten <span class="hint">(englische Stichworte, wenn oben etwas fehlt)</span>', f.aussehen, 400, 2) : ''}</div>`).join('')}
+      <div class="mk-pane mk-life hidden" role="tabpanel" id="mk-pane-art" aria-labelledby="mk-tab-art" data-pane="art">
+      <div class="mk-two">${life ? T('beruf', 'Beruf', f.beruf, 60, 1, need) + T('wohnort', 'Wohnort', f.wohnort, 40, 1, need) : T('genre', 'Genre', f.genre, 24)}</div>
+      ${T('kurz', 'In wenigen Worten <span class="hint">(steht unter dem Namen)</span>', f.kurz, life ? 60 : 80, 1, need)}
+      ${T('karte', `Wer ist das? <span class="hint">${life ? '(an die Figur gerichtet: „Du bist …“)' : '(Aussehen, Eigenheiten, Widersprüche)'}</span>`, f.karte, 1400, 7, need)}
+      ${life ? T('kennen', 'Woher kennt ihr euch? <span class="hint">(„Ihr habt euch …“)</span>', f.kennen, 400, 2, need) + (id ? '' : this.pick('stufe', 'Wie gut?', f.stufe, this.STAGE))
+        : T('redet', 'So redet die Figur', f.redet, 400, 2) + T('will', 'Was sie will und was sie verschweigt', f.will, 500, 3) + T('szene', 'Ihre Szene <span class="hint">(wo beginnt es, und was ist gerade los?)</span>', f.szene, 1500, 4, need) + T('anfang', 'Der erste Beitrag <span class="hint">(leer: wird jedes Mal neu geschrieben)</span>', f.anfang, 1500, 5)}
       ${life ? `<details><summary>Charakter</summary>${Object.entries(this.TRAITS).map(([k, [t]]) => `<div class="mk-slide"><span>${t}</span><input type="range" min="0" max="100" data-t="${k}" value="${num(m[k], 50)}"><b></b><small></small></div>`).join('')}</details>
       <details><summary>So klingt die Figur</summary>${this.pick('stimme', 'Tonfall', f.stimme, this.VOICE)}<p class="hint">Beispiele wirken am stärksten: links schreibst du, rechts antwortet die Figur. Eine neue Zeile ist eine neue Nachricht.</p>
         <b>Ihr kennt euch kaum</b><div data-list="fremd">${samples('fremd')}</div><button class="btn tiny" data-add="fremd">＋ Beispiel</button><br><b>Ihr seid gut befreundet</b><div data-list="vertraut">${samples('vertraut')}</div><button class="btn tiny" data-add="vertraut">＋ Beispiel</button></details>
       <details><summary>Aus dem Leben</summary><p class="hint">Das weiß die Figur über sich und erzählt davon, wenn es passt.</p><div data-list="wissen">${facts('wissen', this.TOPICS)}</div><button class="btn tiny" data-add="wissen">＋ Eintrag</button></details>
       <details><summary>Geheimnisse</summary><p class="hint">Damit rückt die Figur erst heraus, wenn ihr euch gut kennt. Unscharf, damit du dir die Überraschung nicht verdirbst: Hineinklicken zeigt sie.</p><div class="mk-secret" data-list="geheimnisse">${facts('geheimnisse', this.SECRETS)}</div><button class="btn tiny" data-add="geheimnisse">＋ Geheimnis</button></details>` : ''}
-      <details><summary>Weiteres</summary>${life ? this.pick('rhythmus', 'Tagesablauf', f.rhythmus, this.DAY) : `<div class="mk-slide"><span>Redselig</span><input type="range" min="0" max="100" data-k="redselig" value="${num(f.redselig, 50)}"><b></b><small>Wie oft sie in Runden mit mehreren drankommt</small></div>`}</details></div>
+      <details><summary>Weiteres</summary>${life ? this.pick('rhythmus', 'Tagesablauf', f.rhythmus, this.DAY) : `<div class="mk-slide"><span>Redselig</span><input type="range" min="0" max="100" data-k="redselig" value="${num(f.redselig, 50)}"><b></b><small>Wie oft sie in Runden mit mehreren drankommt</small></div>`}</details></div></div>
       <div class="mk-acts"><button class="btn primary" id="mk-save">${id ? 'Speichern' : life ? 'Speichern und schreiben' : 'Speichern'}</button>${fresh && idea != null && !id ? '<button class="btn" id="mk-again">✨ Noch einmal entwerfen</button>' : ''}<button class="btn" id="mk-out" title="Als Datei speichern, zum Weitergeben oder Aufheben">Als Datei</button>${id ? '<button class="btn" id="mk-face">🖼 Profilbild …</button>' : ''}${id ? '<button class="btn danger" id="mk-del">Löschen</button>' : ''}</div>`);
     if (fresh) $('#mk-new', el).value = '1';  // Schließen fragt nach
-    const sex = $('[data-k=geschlecht]', el), paint = () => this.look($('#mk-look', el), look, sex.value, () => { $('#mk-new', el).value = '1'; });
-    sex.addEventListener('change', paint); paint(); el._look = look;
+    const sex = $('[data-k=geschlecht]', el); el._look = look;
+    const ed = el._ed = { kind, el: $('.mk-studio', el), look, sex: () => sex.value, touched: () => { $('#mk-new', el).value = '1'; }, form: () => this.read(el, kind) }; LOOKS.mount(ed);
     const slide = i => { i.nextElementSibling.textContent = i.value; const t = this.TRAITS[i.dataset.t]; if (t) i.parentElement.lastElementChild.textContent = t[1].filter(([n]) => +i.value >= n).at(-1)[1]; };
     $$('input[type=range]', el).forEach(i => { slide(i); i.oninput = () => slide(i); });
     el.onclick = e => {
@@ -158,7 +141,10 @@ const MAKER = {
     try { LAB.saved(await post(`/api/chat/figures/${form.art}/export`, { form })); } catch (e) { toast(e.message, 'err'); }
   },
   async save(kind, form, id, idea, before) {
-    let r; try { r = await post(`/api/chat/figures/${kind}`, { form, id }); } catch (e) { return toast(e.message, 'err'); }
+    let r; try { r = await post(`/api/chat/figures/${kind}`, { form, id }); } catch (e) {
+      const el = $('#modal-body'), miss = $$('[data-need]', el).find(i => !i.value.trim()), pane = miss?.closest('.mk-pane');  // Das leere Feld kann auf einem anderen Reiter stehen
+      if (pane) LOOKS.tab(el._ed, pane.dataset.pane); miss?.focus(); return toast(e.message, 'err');
+    }
     const d = await this.wait(r.id, id ? 'Änderungen speichern' : 'Figur speichern');
     if (!d || d.error) {  // Das Ausgefüllte geht nicht verloren
       if (d) toast(d.error, 'err'); else if (modalOpen()) return;

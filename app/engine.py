@@ -451,7 +451,7 @@ def is_chat(job: dict) -> bool:
 
 # Was in der Leiste oben steht, während ein Auftrag des Chats läuft: nur die Art der Arbeit, nie etwas aus dem Chat
 CHAT_STATE = {"zug": "Chat antwortet", "szene": "Chat antwortet", "probe": "Chat antwortet", "impuls": "Chat schreibt", "foto": "Chat malt ein Bild",
-              "figur": "Chat arbeitet an einer Figur", "ruhe": "Chat prüft in Ruhe", "notiz": "Chat merkt sich etwas", "treffen": "Chat merkt sich etwas"}
+              "figur": "Chat arbeitet an einer Figur", "vorschau": "Chat malt eine Vorschau", "ruhe": "Chat prüft in Ruhe", "notiz": "Chat merkt sich etwas", "treffen": "Chat merkt sich etwas"}
 
 
 def _state(job: dict) -> str:
