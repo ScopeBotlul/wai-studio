@@ -370,6 +370,14 @@ def list_checkpoints() -> list[dict]:
     return out
 
 
+def chosen_checkpoint(cfg: dict) -> str | None:
+    """Womit gemalt wird: das aktivierte Modell, ohne Wahl das neueste WAI. None: Es ist keins da."""
+    if cfg.get("checkpoint"):
+        return cfg["checkpoint"]
+    names = [c["name"] for c in list_checkpoints() if c["arch"] == "SDXL"]
+    return ([n for n in names if "wai" in n.lower()] or names or [None])[-1]
+
+
 def list_loras() -> list[dict]:
     out = []
     for name, (p, ext) in sorted(_scan(lora_dirs()).items(), key=lambda x: x[0].lower()):

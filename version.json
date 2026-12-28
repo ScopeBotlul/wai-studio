@@ -1,11 +1,8 @@
 {
-  "version": "1.10.1",
+  "version": "1.10.2",
   "name": "WAI Studio",
   "changes": [
-    "Chat, Sicherungen: Wer mehrere alte Stände durchprobiert, verliert dabei nicht mehr den heutigen. Er bleibt bis zu 14 Tage zusätzlich erhalten",
-    "Chat: Zurückgespulte Beiträge tauchen nach dem Wiederherstellen einer Sicherung nicht mehr doppelt auf",
-    "Chat: Gelöschte Gruppen, Geschichten und Figuren verschwinden auch dann ganz, wenn dabei etwas dazwischenkommt (Laufwerk voll, Programm beendet)",
-    "Chat: Gelöschtes verschwindet auch aus einer beiseitegelegten beschädigten Datei und aus angefangenen Texten am Handy",
-    "Chat: Eingelesene Welten werden an einer weiteren Stelle geprüft"
+    "Leiste oben: Dort steht jetzt immer das zuletzt benutzte Modell, auch das Sprachmodell vom Chat, und es ist grün, solange es geladen ist. Rechtsklick lädt oder entlädt es wie bisher",
+    "Ein anderes Bild-Modell aktiviert man jetzt unter Update-Center → Modelle statt oben in der Leiste"
   ]
 }

@@ -9,7 +9,7 @@ Lokales Bildgenerierungs-Programm für **WAI-illustrious-SDXL** (aktuell v17.0) 
 3. Modell bereitstellen – eine der beiden Varianten:
    - **Vorhandenes Modell nutzen:** Einstellungen → „Vorhandene Modell-Ordner einbinden“ → „Laufwerke durchsuchen“ (findet ComfyUI/Forge/A1111) oder Pfad eingeben. Es werden nur WAI/SDXL-kompatible Checkpoints und LoRAs angezeigt.
    - **Herunterladen:** Update-Center → neueste WAI-Version (~6,6 GB). Abgebrochene Downloads werden automatisch fortgesetzt.
-4. Oben links in der Leiste das aktive Modell wählen.
+4. Sind mehrere Modelle da: unter Update-Center → „Modelle“ das gewünschte aktivieren. Ohne Wahl nimmt WAI Studio das neueste WAI. Oben in der Leiste steht das zuletzt benutzte Modell, grün, solange es geladen ist; ein Rechtsklick darauf lädt oder entlädt es.
 
 Voraussetzung (Windows): NVIDIA-GPU mit ≥ 8 GB VRAM (mit Einstellung „Wenig VRAM“ ab ~6 GB), Python 3.11 oder 3.12 (3.10 geht für Bilder, Bild → Video braucht 3.11+). Die Startdatei wählt automatisch 3.12/3.11, wenn installiert. Läuft WAI Studio schon mit Python 3.10: Update-Center → „Python & Pakete“ → **„🐍 Python 3.12 automatisch einrichten“** installiert Python 3.12 (nur für den Benutzer, ohne Admin), baut daneben eine neue Umgebung (`.venv-new`, ca. 10 GB) und tauscht sie per „Umstellen & neu starten“ aus. Modelle, Bilder und Einstellungen bleiben erhalten.
 

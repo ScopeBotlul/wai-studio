@@ -22,9 +22,9 @@ from pathlib import Path
 
 from PIL import Image, ImageFilter, ImageOps, PngImagePlugin
 
-from .config import OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, load_config
+from .config import OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, load_config, save_config
 from .jobqueue import LOW, NORMAL, JobQueue
-from .models import find_checkpoint, find_lora, list_checkpoints
+from .models import chosen_checkpoint, find_checkpoint, find_lora
 
 MAX_SEED = 2**32 - 1
 MAX_PIXELS = 4_200_000        # Basis-Durchgang (Oberfläche: bis 2048×2048)
@@ -495,13 +495,28 @@ class Engine:
         d = {"loaded": self.pipe is not None, "checkpoint": self.ckpt_name, "state": self.state,
              "vpred": self.vpred, "family": self.family,
              "device": self.device, "loras_in_memory": list(dict(self.loaded_loras).values()),
-             "ip_adapter": self.ip_variant, "queue": self._queued(), "gpu": None, "mac_save": self.mac_save}
+             "ip_adapter": self.ip_variant, "queue": self._queued(), "gpu": None, "mac_save": self.mac_save,
+             "llm": self._llm_info()}
         if importlib.util.find_spec("torch"):
             from . import gpu
             d["gpu"] = gpu.info()
         from .sysinfo import memory
         d["ram"] = memory()
         return d
+
+    def _llm_info(self) -> dict | None:
+        """Sprachmodell des Chats für die Anzeige oben: geladen, oder zuletzt benutzt. None: Dort gehört das Bild-Modell hin."""
+        m = sys.modules.get(__package__ + ".chat.llm")
+        mid = m.LLM.model if m is not None and m.LLM.alive() else None
+        on = bool(mid)
+        if not on and self.pipe is None:
+            mid = load_config().get("last_llm")
+        if not mid:
+            return None
+        from .chat import packages
+        if mid not in packages.PACKAGES or not on and not packages.installed(mid):
+            return None
+        return {"name": packages.PACKAGES[mid].get("short") or packages.PACKAGES[mid]["name"], "loaded": on}
 
     # ---------------------------------------------------- Jobs
     def submit(self, params: dict, prio: int = NORMAL) -> str:
@@ -722,14 +737,10 @@ class Engine:
     def _ensure_model(self, job: dict, wanted: str | None):
         _safetensors_pread()
         cfg = load_config()
-        name = wanted or cfg.get("checkpoint")
+        name = wanted or chosen_checkpoint(cfg)
         if not name:
-            installed = [c for c in list_checkpoints() if c["arch"] == "SDXL"]
-            wai = [c for c in installed if "wai" in c["name"].lower()]
-            if not installed:
-                raise RuntimeError("Kein Modell gefunden. Im Update-Center WAI herunterladen oder unter "
-                                   "Einstellungen einen vorhandenen Modell-Ordner einbinden.")
-            name = (wai or installed)[-1]["name"]
+            raise RuntimeError("Kein Modell gefunden. Im Update-Center WAI herunterladen oder unter "
+                               "Einstellungen einen vorhandenen Modell-Ordner einbinden.")
         path = find_checkpoint(name)
         if path is None:
             raise RuntimeError(f"Modell '{name}' nicht gefunden.")
@@ -788,6 +799,8 @@ class Engine:
         pipe.set_progress_bar_config(disable=True)
         self.pipe = pipe
         self.ckpt_name = name
+        if cfg.get("last_llm"):
+            save_config({"last_llm": ""})
         self.base_sched_config = dict(pipe.scheduler.config)
         if self.vpred:
             # v-prediction-Modelle (NoobAI V-Pred): Zero-Terminal-SNR, "trailing"-Zeitschritte
@@ -1187,6 +1200,13 @@ class Engine:
         if is_chat(job):
             from .chat import jobs
             return jobs.run(self, job)
+        if p.get("mode") == "load" and p.get("llm"):  # Rechtsklick auf die Anzeige oben, zuletzt lief das Sprachmodell
+            from .chat import jobs
+            job["message"] = "Lade das Sprachmodell …"
+            self.state = "lädt Modell"
+            jobs._load(p["llm"], lambda: bool(job["cancel"]))
+            job["message"] = "Modell geladen"
+            return
         self._chat_llm("stop")  # das Sprachmodell des Chats macht Platz
         import torch
         from diffusers import (StableDiffusionXLControlNetPipeline, StableDiffusionXLImg2ImgPipeline,
