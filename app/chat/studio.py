@@ -13,8 +13,8 @@ import unicodedata
 from datetime import timedelta
 from pathlib import Path
 
-from ..config import MODELS_DIR, load_config
-from ..engine import IP_ADAPTERS, Engine, _safetensors_pread
+from ..config import MODELS_DIR, load_config, remember_model
+from ..engine import ENGINE, IP_ADAPTERS, Engine, _safetensors_pread
 from . import clock, db, guard, llm, packages, people, world
 
 SIZE = {"foto": (832, 1152), "portrait": (832, 1152), "sache": (1024, 1024), "szene": (1152, 896)}
@@ -250,6 +250,9 @@ class Studio(Engine):
             self._photo_model(room)
         else:
             self._ensure_model({"message": ""}, None)
+        ENGINE.guest = packages.PHOTO["name"] if self.photo else str(self.ckpt_name or "").split("/")[-1].removesuffix(".safetensors")  # für die Anzeige oben
+        if self.photo:
+            remember_model("foto")
         if self.compel is None:  # Sonst würden lange Aufträge gekürzt: Die festen Teile fehlten, und der Rest stünde als Warnung im Protokoll
             raise RuntimeError("Compel fehlt")
         vae = self.pipe.vae
@@ -363,6 +366,7 @@ class Studio(Engine):
 
     def close(self):
         self._faces = []
+        ENGINE.guest = None
         self._free()
 
 

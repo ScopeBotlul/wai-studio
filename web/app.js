@@ -4035,17 +4035,17 @@ const STATUS = {
   /* Rechtsklick auf die Modell-Anzeige oben: Modell laden bzw. entladen */
   modelMenu(ev) {
     const e = this.eng || {}, now = this.shown(), busy = e.state && e.state !== 'bereit';
-    const load = (name, llm) => ({ label: `⬆ ${esc(name)} laden`, act: () => this.loadModel(llm) });
+    const load = (name, last) => ({ label: `⬆ ${esc(name)} laden`, act: () => this.loadModel(last) });
     CtxMenu.open(ev.clientX, ev.clientY, [
-      ...(now.on ? [{ label: `✓ ${esc(now.name)} ist geladen`, off: true, act: () => {} }] : now.name ? [load(now.name, now.llm)] : []),
-      ...(MODELS.current && MODELS.current !== now.name ? [load(MODELS.current, false)] : []),  // oben steht das Sprachmodell, oder im Update-Center ist inzwischen ein anderes aktiv
+      ...(now.on ? [{ label: `✓ ${esc(now.name)} ist geladen`, off: true, act: () => {} }] : now.name && now.load ? [load(now.name, now.other)] : []),
+      ...(MODELS.current && MODELS.current !== now.name ? [load(MODELS.current, false)] : []),  // oben steht ein Sprach- oder Video-Modell, oder im Update-Center ist inzwischen ein anderes aktiv
       { label: '⬇ Entladen (Grafikspeicher freigeben)', act: () => this.unloadModel() },
       ...(busy ? [{ label: `<span class="hint">Läuft gerade: ${esc(e.state)} – wird danach ausgeführt</span>`, off: true, act: () => {} }] : []),
     ]);
   },
-  async loadModel(llm = false) {
+  async loadModel(last = false) {
     let jobId;
-    try { jobId = (await post('/api/model/load', llm ? { llm: true } : {})).job_id; } catch (e) { return toast(e.message, 'err'); }
+    try { jobId = (await post('/api/model/load', last ? { last: true } : {})).job_id; } catch (e) { return toast(e.message, 'err'); }
     toast('Modell wird geladen …');
     const j = await pollJob(jobId);
     if (j.status === 'fehler') toast(j.error, 'err'); else if (j.status === 'fertig') toast('Modell geladen', 'ok');
@@ -4056,15 +4056,15 @@ const STATUS = {
     toast('Modell wird entladen – Grafikspeicher wird frei');
     setTimeout(() => this.poll(), 1200);
   },
-  /* Was oben steht: das geladene Modell, sonst das zuletzt benutzte (Bild-Modell oder Sprachmodell des Chats) */
+  /* Was oben steht: das geladene Modell, sonst das zuletzt benutzte (Bild, Video, Sprachmodell oder Fotomodell des Chats) */
   shown() {
     const e = this.eng || {};
-    if (e.loaded) return { name: String(e.checkpoint || '').split(/[\\/]/).pop().replace('.safetensors', ''), on: true, llm: false };
-    return e.llm ? { name: e.llm.name, on: e.llm.loaded, llm: true } : { name: MODELS.current, on: false, llm: false };
+    if (e.loaded) return { name: String(e.checkpoint || '').split(/[\\/]/).pop().replace('.safetensors', ''), on: true, load: true };
+    return e.other ? { name: e.other.name, on: e.other.loaded, load: e.other.load, other: true } : { name: MODELS.current, on: false, load: true };
   },
   box() {
     const e = this.eng; if (!e) return;
-    const now = this.shown(), busy = e.state !== 'bereit', next = !now.llm && now.on && MODELS.current && now.name !== MODELS.current;
+    const now = this.shown(), busy = e.state !== 'bereit', next = !now.other && now.on && MODELS.current && now.name !== MODELS.current;
     $('#st-name').textContent = now.name || 'Kein Modell';
     $('#st-model').textContent = busy ? '⏳ ' + e.state : now.on ? '● geladen' : '○ nicht geladen';
     $('#model-box').className = 'model-box ' + (busy ? 'busy' : now.on ? 'ok' : '') + (now.on ? ' on' : '');

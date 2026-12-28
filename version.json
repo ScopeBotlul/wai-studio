@@ -1,8 +1,8 @@
 {
-  "version": "1.10.2",
+  "version": "1.10.3",
   "name": "WAI Studio",
   "changes": [
-    "Leiste oben: Dort steht jetzt immer das zuletzt benutzte Modell, auch das Sprachmodell vom Chat, und es ist grün, solange es geladen ist. Rechtsklick lädt oder entlädt es wie bisher",
-    "Ein anderes Bild-Modell aktiviert man jetzt unter Update-Center → Modelle statt oben in der Leiste"
+    "Leiste oben: Auch das Video-Modell und das Fotomodell vom Chat werden jetzt angezeigt, und das Video-Modell lässt sich dort per Rechtsklick laden",
+    "Leiste oben: Dort steht immer das zuletzt benutzte Modell, grün, solange es geladen ist. Ein anderes Bild-Modell aktiviert man unter Update-Center → Modelle"
   ]
 }
