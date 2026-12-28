@@ -47,6 +47,7 @@ DEFAULTS = {
     "blur_nsfw": True,
     "include_noobai": False,
     "checkpoint": "",
+    "last_llm": "",    # Sprachmodell des Chats, falls es zuletzt lief (für die Anzeige oben). "" = zuletzt das Bild-Modell
     "extra_checkpoint_dirs": [],
     "extra_lora_dirs": [],
     "fav_creators": [],  # Lieblings-Ersteller auf Civitai

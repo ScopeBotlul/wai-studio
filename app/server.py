@@ -1201,7 +1201,7 @@ def delete_lora(name: str):
 
 @app.get("/api/checkpoints")
 def checkpoints():
-    cur = load_config().get("checkpoint")
+    cur = models.chosen_checkpoint(load_config())
     out = []
     for c in models.list_checkpoints():
         info = models.checkpoint_info(Path(c["path"])) if c["arch"] == "SDXL" else {"family": "andere", "vpred": False}
@@ -1226,7 +1226,7 @@ def select_checkpoint(body: dict):
     name = body.get("name")
     if not name or not models.find_checkpoint(name):
         raise HTTPException(404, "Checkpoint nicht gefunden")
-    save_config({"checkpoint": name})
+    save_config({"checkpoint": name, "last_llm": ""})
     return {"ok": True}
 
 
@@ -1419,9 +1419,17 @@ def cancel_all():
 
 
 @app.post("/api/model/load")
-def model_load():
-    """Aktives Modell schon jetzt in den Grafikspeicher laden (über die Warteschlange – nie parallel zu einem Auftrag)."""
-    return {"job_id": ENGINE.submit({"mode": "load", "batch": 1})}
+def model_load(body: dict | None = None):
+    """Modell schon jetzt in den Grafikspeicher laden (über die Warteschlange – nie parallel zu einem Auftrag): das aktive Bild-Modell,
+    mit {"llm": true} das zuletzt benutzte Sprachmodell des Chats."""
+    p = {"mode": "load", "batch": 1}
+    if body and body.get("llm"):
+        from .chat import packages
+        mid = load_config().get("last_llm")
+        if mid not in packages.PACKAGES or not packages.installed("runtime") or not packages.installed(mid):
+            raise HTTPException(400, "Das Sprachmodell ist nicht installiert (Update-Center → Chat).")
+        p["llm"] = mid
+    return {"job_id": ENGINE.submit(p)}
 
 
 @app.post("/api/model/unload")

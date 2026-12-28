@@ -41,7 +41,7 @@ PACKAGES = {
         ],
     },
     "gemma26": {
-        "name": "Sprachmodell", "need": True, "part": "chat", "license": "Apache 2.0", "by": "Google / Unsloth",
+        "name": "Sprachmodell", "short": "Gemma 4 26B", "need": True, "part": "chat", "license": "Apache 2.0", "by": "Google / Unsloth",
         "desc": "Damit denken und schreiben alle Figuren (Gemma 4 26B). Was nicht auf die Grafikkarte passt, rechnet der Prozessor mit.",
         "files": [
             (_HF.format("unsloth/gemma-4-26B-A4B-it-GGUF", "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf"),
@@ -50,7 +50,7 @@ PACKAGES = {
         ],
     },
     "painted": {
-        "name": "Sprachmodell für Geschichten", "need": False, "part": "rollenspiel", "license": "MIT", "by": "zerofata",
+        "name": "Sprachmodell für Geschichten", "short": "PaintedFantasy 24B", "need": False, "part": "rollenspiel", "license": "MIT", "by": "zerofata",
         "desc": "Schreibt im Rollenspiel lebendiger (PaintedFantasy 24B). Braucht rund 12 GB freien Grafikspeicher. Ohne dieses Paket übernimmt das Sprachmodell von oben auch die Geschichten.",
         "files": [
             (_HF.format("zerofata/MS3.2-PaintedFantasy-v4.1-24B-GGUF", "MS3.2-PaintedFantasy-v4.1-24B-IQ3_M.gguf"),

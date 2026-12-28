@@ -231,7 +231,7 @@ const ModelDrop = {
       toast(r.existed ? `Video-LoRA „${r.name}“ war schon installiert` : `Video-LoRA „${r.name}“ installiert – unter „Bild → Video“ wählbar`, 'ok');
       if (typeof VID !== 'undefined') VID.refresh?.();
     } else if (r.kind === 'checkpoint') {
-      toast(r.existed ? `Modell „${r.name}“ war schon installiert` : `Modell „${r.name}“ installiert – oben in der Modell-Auswahl aktivieren`, 'ok');
+      toast(r.existed ? `Modell „${r.name}“ war schon installiert` : `Modell „${r.name}“ installiert – aktivieren unter Update-Center → Modelle`, 'ok');
       await MODELS.refresh?.();
     }
   },

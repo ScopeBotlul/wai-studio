@@ -3666,7 +3666,9 @@ const UPD = {
         ${c.external ? '<span class="chip">eingebunden</span>' : ''}${c.arch !== 'SDXL' ? `<span class="chip">${esc(c.arch)}</span>` : ''}${c.family === 'wai' ? '<span class="chip">WAI</span>' : c.family === 'noobai' ? `<span class="chip">NoobAI${c.vpred ? ' V-Pred' : ''}</span>` : ''}${c.active ? '<span class="chip act">Aktiv</span>' : ''}</span>
       ${c.active ? '' : `<button class="btn small" data-a="${esc(c.name)}">Aktivieren</button>`}${c.active || c.external ? '' : `<button class="btn small danger" data-d="${esc(c.name)}">Löschen</button>`}</div>`).join('')
       : '<span class="hint">Noch kein Checkpoint vorhanden – lade oben die neueste WAI-Version herunter oder binde unter <b>Einstellungen</b> einen vorhandenen Modell-Ordner (z. B. ComfyUI) ein.</span>';
-    $$('[data-a]', el).forEach(b => b.onclick = async () => { await post('/api/checkpoints/select', { name: b.dataset.a }); this.refresh(); MODELS.refresh().then(() => MODELS.changed()); });
+    $$('[data-a]', el).forEach(b => b.onclick = async () => {
+      try { await post('/api/checkpoints/select', { name: b.dataset.a }); } catch (e) { return toast(e.message, 'err'); }
+      toast('Aktiviert – wird beim nächsten Generieren geladen', 'ok'); this.refresh(); MODELS.refresh().then(() => MODELS.changed()); });
     $$('[data-d]', el).forEach(b => b.onclick = async () => {
       if (!await ask(`${b.dataset.d} löschen?`, { ok: 'Löschen', danger: true })) return;
       try { await del('/api/checkpoints/' + encodeURIComponent(b.dataset.d)); this.refresh(); } catch (e) { toast(e.message, 'err'); }
@@ -4010,25 +4012,15 @@ const SET = {
   dim() { $('#set-blur-row')?.classList.toggle('off', !$('#set-nsfw').checked); },
 };
 
-// ============================================================ Modell-Auswahl (oben)
+// ============================================================ Aktives Bild-Modell (gewählt wird im Update-Center unter „Modelle“)
 const MODELS = {
   async refresh() {
     const list = await api('/api/checkpoints').catch(() => []);
-    const sel = $('#ckpt-select');
     const usable = list.filter(c => c.arch === 'SDXL' || c.arch === 'unbekannt');
     const active = usable.find(c => c.active);
     this.fam = active?.family || null; this.vpred = !!active?.vpred;
     this.current = active ? active.name.split('/').pop().replace('.safetensors', '') : '';
-    const famTag = c => c.family === 'noobai' ? (c.vpred ? ' · NoobAI V-Pred' : ' · NoobAI') : c.family === 'wai' ? ' · WAI' : '';
-    sel.innerHTML = (active ? '' : '<option value="">Automatisch (neuestes WAI)</option>')
-      + usable.map(c => `<option value="${esc(c.name)}" ${c.active ? 'selected' : ''}>${esc(c.name.split('/').pop().replace('.safetensors', ''))}${famTag(c)}${c.external ? ' ↗' : ''}</option>`).join('');
-    sel.onchange = async () => {
-      if (!sel.value) return;
-      try { await post('/api/checkpoints/select', { name: sel.value }); }
-      catch (e) { toast(e.message, 'err'); return this.refresh(); }  // Auswahl zurück auf das aktive Modell
-      toast('Modell gewechselt – wird beim nächsten Generieren geladen', 'ok');
-      UPD.local(); await this.refresh(); this.changed();
-    };
+    STATUS.box();
     return usable;
   },
   changed() {  // Kompatibilitäts-Badges neu zeichnen
@@ -4042,19 +4034,18 @@ const STATUS = {
   eng: null,
   /* Rechtsklick auf die Modell-Anzeige oben: Modell laden bzw. entladen */
   modelMenu(ev) {
-    const e = this.eng || {}, name = MODELS.current || 'Modell';
-    const loadedName = e.loaded ? String(e.checkpoint || '').split(/[\\/]/).pop().replace('.safetensors', '') : '';
-    const busy = e.state && e.state !== 'bereit';
+    const e = this.eng || {}, now = this.shown(), busy = e.state && e.state !== 'bereit';
+    const load = (name, llm) => ({ label: `⬆ ${esc(name)} laden`, act: () => this.loadModel(llm) });
     CtxMenu.open(ev.clientX, ev.clientY, [
-      { label: e.loaded && loadedName === MODELS.current ? `✓ ${esc(name)} ist geladen` : `⬆ ${esc(name)} laden`,
-        off: e.loaded && loadedName === MODELS.current, act: () => this.loadModel() },
+      ...(now.on ? [{ label: `✓ ${esc(now.name)} ist geladen`, off: true, act: () => {} }] : now.name ? [load(now.name, now.llm)] : []),
+      ...(MODELS.current && MODELS.current !== now.name ? [load(MODELS.current, false)] : []),  // oben steht das Sprachmodell, oder im Update-Center ist inzwischen ein anderes aktiv
       { label: '⬇ Entladen (Grafikspeicher freigeben)', act: () => this.unloadModel() },
       ...(busy ? [{ label: `<span class="hint">Läuft gerade: ${esc(e.state)} – wird danach ausgeführt</span>`, off: true, act: () => {} }] : []),
     ]);
   },
-  async loadModel() {
+  async loadModel(llm = false) {
     let jobId;
-    try { jobId = (await post('/api/model/load', {})).job_id; } catch (e) { return toast(e.message, 'err'); }
+    try { jobId = (await post('/api/model/load', llm ? { llm: true } : {})).job_id; } catch (e) { return toast(e.message, 'err'); }
     toast('Modell wird geladen …');
     const j = await pollJob(jobId);
     if (j.status === 'fehler') toast(j.error, 'err'); else if (j.status === 'fertig') toast('Modell geladen', 'ok');
@@ -4065,18 +4056,25 @@ const STATUS = {
     toast('Modell wird entladen – Grafikspeicher wird frei');
     setTimeout(() => this.poll(), 1200);
   },
+  /* Was oben steht: das geladene Modell, sonst das zuletzt benutzte (Bild-Modell oder Sprachmodell des Chats) */
+  shown() {
+    const e = this.eng || {};
+    if (e.loaded) return { name: String(e.checkpoint || '').split(/[\\/]/).pop().replace('.safetensors', ''), on: true, llm: false };
+    return e.llm ? { name: e.llm.name, on: e.llm.loaded, llm: true } : { name: MODELS.current, on: false, llm: false };
+  },
+  box() {
+    const e = this.eng; if (!e) return;
+    const now = this.shown(), busy = e.state !== 'bereit', next = !now.llm && now.on && MODELS.current && now.name !== MODELS.current;
+    $('#st-name').textContent = now.name || 'Kein Modell';
+    $('#st-model').textContent = busy ? '⏳ ' + e.state : now.on ? '● geladen' : '○ nicht geladen';
+    $('#model-box').className = 'model-box ' + (busy ? 'busy' : now.on ? 'ok' : '') + (now.on ? ' on' : '');
+    $('#model-box').title = `${now.name || 'Kein Modell'}${next ? `\nBeim nächsten Generieren wird zu ${MODELS.current} gewechselt` : ''}\nRechtsklick: laden oder entladen\nAnderes Bild-Modell: Update-Center → Modelle`;
+  },
   async poll() {
     try {
       const s = await api('/api/status');
       const e = this.eng = s.engine;
-      // Ein Element statt Auswahl + Chip: Punkt zeigt, ob das gewählte Modell geladen ist
-      const m = $('#st-model'), box = $('#model-box');
-      const loadedName = e.loaded ? e.checkpoint.split(/[\\/]/).pop().replace('.safetensors', '') : '';
-      const same = e.loaded && (!MODELS.current || loadedName === MODELS.current);
-      const st = e.state !== 'bereit' ? 'busy' : same ? 'ok' : '';
-      m.textContent = e.state !== 'bereit' ? '⏳ ' + e.state : same ? '● geladen' : e.loaded ? '○ wird beim Generieren gewechselt' : '○ nicht geladen';
-      m.title = e.loaded ? `Im Grafikspeicher: ${loadedName}` : 'Wird beim ersten Generieren geladen (~30–60 s)';
-      box.className = 'model-box ' + st;
+      this.box();
       $('#st-gpu').textContent = e.gpu ? `${e.gpu.name.replace('NVIDIA GeForce ', '')} · ${e.gpu.vram_used_gb}/${e.gpu.vram_total_gb} GB` : 'GPU: ' + (e.device || '–');
       $('#st-gpu').title = e.gpu?.shared ? 'Apple-Chip: Grafik und Programm teilen sich den Arbeitsspeicher (Wert = vom Modell belegt / höchstens nutzbar)' : '';
       const r = e.ram, rp = $('#st-ram');
@@ -4095,7 +4093,7 @@ const STATUS = {
       c.textContent = s.civitai.logged_in ? 'Civitai: ' + s.civitai.username : 'Civitai: nicht angemeldet';
       c.className = 'pill ' + (s.civitai.logged_in ? 'ok' : '');
       $('#version').textContent = 'WAI Studio v' + s.version;
-    } catch { $('#st-model').textContent = 'Server nicht erreichbar'; }
+    } catch { $('#st-model').textContent = 'Server nicht erreichbar'; $('#model-box').className = 'model-box'; }
   },
   async memDialog() {
     const body = modal('<h3 style="margin-top:0">Arbeitsspeicher</h3><div class="hint">Ermittle Programme …</div>');

@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from .. import nvml
-from ..config import ROOT
+from ..config import ROOT, load_config, save_config
 from . import packages
 
 CTX = 12288
@@ -202,6 +202,8 @@ class Server:
                 finally:
                     self.loading = False
             self.used = time.monotonic()
+            if load_config().get("last_llm") != mid:  # Die Anzeige oben nennt das zuletzt benutzte Modell
+                save_config({"last_llm": mid})
             if not self._watching:
                 self._watching = True
                 threading.Thread(target=self._watch, daemon=True).start()
