@@ -14,7 +14,7 @@ FINISHED: dict = {}   # Art -> Funktion(job), sobald der Auftrag endgültig zu E
 
 
 WORK = {"video": "das Video", "train": "das Training", "load": "das Laden des Bild-Modells"}  # Arbeit außerhalb des Chats, sonst „das Bild“
-OWN = {"foto": "das Bild", "einblick": "der Einblick", "figur": "die neue Figur", "ruhe": "die Prüfung in Ruhe", "probe": "der Versuch in der Testwelt", "treffen": "die Erinnerung an das Treffen"}
+OWN = {"foto": "das Bild", "einblick": "der Einblick", "figur": "die neue Figur", "vorschau": "die Vorschau", "ruhe": "die Prüfung in Ruhe", "probe": "der Versuch in der Testwelt", "treffen": "die Erinnerung an das Treffen"}
 
 
 def ahead(jid: str | None) -> str | None:

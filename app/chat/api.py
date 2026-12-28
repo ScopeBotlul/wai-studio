@@ -6,7 +6,7 @@ import sqlite3
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from . import chats, export, group, insight, lab, maker, meet, packages, people, photo, reflect, roles, shape
+from . import chats, export, group, insight, lab, maker, meet, packages, people, photo, preview, reflect, roles, shape
 
 shared = APIRouter(prefix="/api/chat")
 pc = APIRouter(prefix="/api/chat")
@@ -470,6 +470,23 @@ def figure_work(key: str):
 @pc.delete("/figures/work/{key}")
 def figure_stop(key: str):
     _call(maker.cancel, key)
+    return {"ok": True}
+
+
+@pc.post("/figures/{kind}/preview")
+def figure_preview(kind: str, body: dict = Body(...)):
+    """Ein Bild aus dem noch nicht gespeicherten Formular malen. Fertig ist es unter /figures/preview/{id}, und nur dort: Gespeichert wird es nicht."""
+    return {"id": _call(preview.start, kind, body.get("form"))}
+
+
+@pc.get("/figures/preview/{key}")
+def figure_preview_state(key: str):
+    return _call(preview.state, key)
+
+
+@pc.delete("/figures/preview/{key}")
+def figure_preview_stop(key: str):
+    _call(preview.cancel, key)
     return {"ok": True}
 
 

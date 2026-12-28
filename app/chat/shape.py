@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from ..config import WEB_DIR
+
 STYLES = {"foto": "Realistisch", "anime": "Anime"}
 # Gruppe → (Name, für wen, nur gezeichnet?, Kennung → (Name, Worte fürs Foto, Worte für Anime (None: dieselben), Farbfeld, woran man es in einer englischen Beschreibung erkennt))
 GROUPS = {
@@ -17,6 +19,8 @@ GROUPS = {
     "groesse": ("Größe", "wmd", False, {"klein": ("klein", "", "", "", ""), "mittel": ("mittel", "", "", "", ""), "groß": ("groß", "tall", "tall", "", r"tall")}),
     "brust": ("Brust", "wd", False, {"klein": ("klein", "small bust", "small breasts", "", r"small bust"), "mittel": ("mittel", "medium bust", "medium breasts", "", r"medium bust"), "groß": ("groß", "large bust", "large breasts", "", r"large bust")}),
     "hintern": ("Hintern", "wmd", False, {"klein": ("klein", "narrow hips", "narrow hips", "", r"narrow hips"), "mittel": ("mittel", "", "", "", ""), "groß": ("groß", "wide full hips", "wide hips", "", r"wide hips|wide full hips")}),
+    "gesicht": ("Gesichtsform", "wmd", False, {"oval": ("oval", "oval face", None, "", r"oval face"), "rund": ("rund", "round face", None, "", r"round face"), "herz": ("herzförmig", "heart-shaped face", None, "", r"heart-shaped face"),
+                                               "kantig": ("kantig", "square jaw", None, "", r"(?:strong )?square jaw|angular face")}),
     "haut": ("Hautton", "wmd", False, {
         "blass": ("sehr hell", "very pale skin", "pale skin", "#f6e3d8", r"(?:very )?pale skin"), "hell": ("hell", "fair skin", "", "#efcdb5", r"fair skin|light skin"), "gebräunt": ("gebräunt", "tanned skin", "tan", "#d3a077", r"tan(?:ned)?(?: skin)?"),
         "oliv": ("oliv", "olive skin", "olive skin", "#b98d62", r"olive skin"), "braun": ("braun", "brown skin", "dark skin", "#8d5b3a", r"brown skin"), "dunkel": ("dunkel", "dark skin", "very dark skin", "#4f3021", r"dark skin")}),
@@ -51,6 +55,10 @@ GROUPS = {
 EXTRAS = {"brille": ("Brille", "glasses", None, r"glasses"), "sommersprossen": ("Sommersprossen", "freckles", None, r"(?:light )?freckles"), "grübchen": ("Grübchen", "dimples", None, r"dimples"), "leberfleck": ("Leberfleck", "small mole on the cheek", "mole under eye", r"mole"),
           "narbe": ("Narbe im Gesicht", "small facial scar", "scar on face", r"facial scar"), "ohrringe": ("Ohrringe", "earrings", None, r"earrings"), "piercing": ("Nasenpiercing", "nose piercing", None, r"nose (?:piercing|ring|stud)"), "tattoo": ("Tattoo am Arm", "arm tattoo", None, r"arm tattoos?"),
           "strähnen": ("bunte Strähnen", "colored streaks in the hair", "streaked hair", ""), "augenringe": ("Augenringe", "dark circles under the eyes", "bags under eyes", r"dark circles")}
+# Aufbau des Editors: Reiter → (Name, seine Reihen von oben nach unten)
+TABS = {"gesicht": ("Gesicht", ("gesicht", "haarfarbe", "haarlaenge", "haarart", "frisur", "pony", "augen", "haut", "schminke", "bart", "ohren")), "koerper": ("Körper", ("statur", "groesse", "brust", "hintern")),
+        "kleidung": ("Kleidung & Extras", ("kleidung", "extras"))}
+CARDS = WEB_DIR / "karten"  # <anime|foto>/<w|m>/<card()>.webp, gemalt von karten_malen.py
 _HAIR, _BODY = ("haarfarbe", "haarlaenge", "haarart", "frisur"), ("statur", "brust", "hintern", "groesse")
 _FILL = {"hair", "eyes", "in", "a", "an", "the", "with", "and", "tied", "tight", "worn", "build", "natural", "her", "his"}
 
@@ -135,6 +143,8 @@ def said(bau: dict) -> str:
         out.append("Frisur " + name("frisur"))
     if "augen" in bau:
         out.append("Augen " + name("augen"))
+    if "gesicht" in bau:
+        out.append("Gesicht " + name("gesicht"))
     if "statur" in bau:
         out.append("Körperbau " + name("statur"))
     if bau.get("groesse") in ("klein", "groß"):
@@ -146,7 +156,18 @@ def said(bau: dict) -> str:
     return "; ".join(out + [EXTRAS[k][0] for k in bau.get("extras", [])])
 
 
+def card(group: str, option: str) -> str:
+    """Name der Bildkarte: Gruppe und Platz der Option in ihrer Liste, ab 1 („haarfarbe-3“). Neues kommt darum immer nur hinten an eine Liste, sonst zeigen die Karten etwas anderes."""
+    return f"{group}-{list(EXTRAS if group == 'extras' else GROUPS[group][3]).index(option) + 1}"
+
+
+def cards() -> dict:
+    """Welche Bildkarten es gibt: Stil → w oder m → Name → Zeitstempel, damit nach einem Tausch nicht die alte aus dem Zwischenspeicher kommt."""
+    known = {card(k, o) for k, g in GROUPS.items() for o in g[3]} | {card("extras", o) for o in EXTRAS}
+    return {s: {x: {f.stem: int(f.stat().st_mtime) for f in sorted((CARDS / s / x).glob("*.webp")) if f.stem in known} for x in ("w", "m")} for s in STYLES}
+
+
 def options() -> dict:
     """Für das Formular auf der Seite."""
-    return {"styles": STYLES, "groups": [{"id": k, "name": n, "sex": who, "drawn": drawn, "options": [[o, x[0], x[3]] for o, x in opts.items()]} for k, (n, who, drawn, opts) in GROUPS.items()],
-            "extras": [[k, x[0]] for k, x in EXTRAS.items()]}
+    return {"styles": STYLES, "groups": [{"id": k, "name": n, "sex": who, "drawn": drawn, "options": [[o, x[0], x[3], card(k, o)] for o, x in opts.items()]} for k, (n, who, drawn, opts) in GROUPS.items()],
+            "extras": [[k, x[0], card("extras", k)] for k, x in EXTRAS.items()], "tabs": [[k, n, list(rows)] for k, (n, rows) in TABS.items()], "cards": cards()}
