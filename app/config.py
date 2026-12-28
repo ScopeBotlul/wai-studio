@@ -47,7 +47,7 @@ DEFAULTS = {
     "blur_nsfw": True,
     "include_noobai": False,
     "checkpoint": "",
-    "last_llm": "",    # Sprachmodell des Chats, falls es zuletzt lief (für die Anzeige oben). "" = zuletzt das Bild-Modell
+    "last_model": "",  # für die Anzeige oben, was zuletzt lief: "" = das Bild-Modell, sonst "llm:<Paket>", "video:<Modell>" oder "foto"
     "extra_checkpoint_dirs": [],
     "extra_lora_dirs": [],
     "fav_creators": [],  # Lieblings-Ersteller auf Civitai
@@ -145,6 +145,12 @@ def update(fn) -> dict:
         fn(cfg)
         write_json(CONFIG_FILE, cfg, indent=2)
         return cfg
+
+
+def remember_model(key: str):
+    """Welches Modell zuletzt benutzt wurde (siehe last_model)."""
+    if load_config().get("last_model") != key:
+        save_config({"last_model": key})
 
 
 def app_version() -> str:

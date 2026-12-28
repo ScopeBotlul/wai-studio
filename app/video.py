@@ -19,7 +19,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from .config import MODELS_DIR, OUTPUT_DIR, UNSAVED_DIR, load_config
+from .config import MODELS_DIR, OUTPUT_DIR, UNSAVED_DIR, load_config, remember_model
 
 VIDEO_DIR = MODELS_DIR / "video"
 VIDEO_LORA_DIR = MODELS_DIR / "video_loras"
@@ -808,6 +808,26 @@ def _size_for(img: Image.Image, spec: dict) -> tuple[int, int]:
     return max(m, w), max(m, h)
 
 
+def preload(engine, job: dict, mid: str):
+    """Nur laden (Rechtsklick auf die Modell-Anzeige oben)."""
+    from . import gpu
+    if not gpu.cuda_ok() or deps() or not installed(mid):
+        raise RuntimeError("Das Video-Modell lässt sich gerade nicht laden. Unter „Bild → Video“ steht, was fehlt.")
+    if engine.pipe is not None:
+        engine._free()
+    _busy["job"] = job.get("id") or "?"
+    try:
+        _load(mid, job)
+    except Exception as e:
+        ram, vram = _out_of_memory(e), _cuda_oom(e)
+        _cleanup(full=True)
+        if ram or vram:
+            raise (_vram_error() if vram else _memory_error()) from e
+        raise
+    finally:
+        _busy["job"] = None
+
+
 def run(engine, job: dict, p: dict):
     """Video-Job (aus dem Engine-Worker): Bild-Modell entladen, Video erzeugen, als MP4 (+ optional GIF) speichern."""
     import sys
@@ -836,6 +856,7 @@ def run(engine, job: dict, p: dict):
     if engine.pipe is not None:
         job["message"] = "Entlade Bild-Modell (Platz für das Video-Modell) …"
         engine._free()
+    remember_model("video:" + mid)
     fast = bool(p.get("fast", True)) or spec.get("turbo")
     steps = int(p.get("steps") or (spec["fast_steps"] if fast else spec["steps"]))
     cfg_scale = 1.0 if fast else float(p.get("cfg") or spec["cfg"])

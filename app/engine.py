@@ -22,7 +22,7 @@ from pathlib import Path
 
 from PIL import Image, ImageFilter, ImageOps, PngImagePlugin
 
-from .config import OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, load_config, save_config
+from .config import OUTPUT_DIR, PANEL_DIR, UNSAVED_DIR, load_config, remember_model
 from .jobqueue import LOW, NORMAL, JobQueue
 from .models import chosen_checkpoint, find_checkpoint, find_lora
 
@@ -463,6 +463,7 @@ class Engine:
         self.pipe = None
         self.worked = 0.0  # wann zuletzt ein Auftrag fertig wurde, der nicht zum Chat gehört
         self.ckpt_name: str | None = None
+        self.guest: str | None = None  # Name des Modells, mit dem gerade der Chat malt (chat/studio.py)
         self.device = "cpu"
         self.dtype = None
         self.compel = None
@@ -496,7 +497,7 @@ class Engine:
              "vpred": self.vpred, "family": self.family,
              "device": self.device, "loras_in_memory": list(dict(self.loaded_loras).values()),
              "ip_adapter": self.ip_variant, "queue": self._queued(), "gpu": None, "mac_save": self.mac_save,
-             "llm": self._llm_info()}
+             "other": self._other_info()}
         if importlib.util.find_spec("torch"):
             from . import gpu
             d["gpu"] = gpu.info()
@@ -504,19 +505,24 @@ class Engine:
         d["ram"] = memory()
         return d
 
-    def _llm_info(self) -> dict | None:
-        """Sprachmodell des Chats für die Anzeige oben: geladen, oder zuletzt benutzt. None: Dort gehört das Bild-Modell hin."""
-        m = sys.modules.get(__package__ + ".chat.llm")
-        mid = m.LLM.model if m is not None and m.LLM.alive() else None
-        on = bool(mid)
-        if not on and self.pipe is None:
-            mid = load_config().get("last_llm")
-        if not mid:
-            return None
+    def _other_info(self) -> dict | None:
+        """Für die Anzeige oben: ein anderes Modell als das der Bildseite, geladen oder zuletzt benutzt (Sprachmodell, Video, Fotomodell des Chats).
+        None: Dort gehört das Bild-Modell hin. load: Lässt es sich von dort aus laden?"""
         from .chat import packages
-        if mid not in packages.PACKAGES or not on and not packages.installed(mid):
+        if self.guest:
+            return {"name": self.guest, "loaded": True, "load": False}
+        if self.pipe is not None:
             return None
-        return {"name": packages.PACKAGES[mid].get("short") or packages.PACKAGES[mid]["name"], "loaded": on}
+        m, v = sys.modules.get(__package__ + ".chat.llm"), sys.modules.get(__package__ + ".video")
+        now = "llm:" + str(m.LLM.model) if m is not None and m.LLM.alive() and m.LLM.model else "video:" + str(v._pipe_id) if v is not None and v._pipe is not None else ""
+        kind, _, mid = (now or str(load_config().get("last_model") or "")).partition(":")
+        if kind == "foto":
+            return {"name": packages.PHOTO["name"], "loaded": False, "load": False}
+        if kind == "llm" and mid in packages.PACKAGES and (now or packages.installed(mid)):
+            return {"name": packages.PACKAGES[mid].get("short") or packages.PACKAGES[mid]["name"], "loaded": bool(now), "load": True}
+        if kind == "video" and v is not None and mid in v.MODELS and (now or v.installed(mid)):
+            return {"name": v.MODELS[mid]["name"], "loaded": bool(now), "load": True}
+        return None
 
     # ---------------------------------------------------- Jobs
     def submit(self, params: dict, prio: int = NORMAL) -> str:
@@ -799,8 +805,7 @@ class Engine:
         pipe.set_progress_bar_config(disable=True)
         self.pipe = pipe
         self.ckpt_name = name
-        if cfg.get("last_llm"):
-            save_config({"last_llm": ""})
+        remember_model("")
         self.base_sched_config = dict(pipe.scheduler.config)
         if self.vpred:
             # v-prediction-Modelle (NoobAI V-Pred): Zero-Terminal-SNR, "trailing"-Zeitschritte
@@ -1200,11 +1205,16 @@ class Engine:
         if is_chat(job):
             from .chat import jobs
             return jobs.run(self, job)
-        if p.get("mode") == "load" and p.get("llm"):  # Rechtsklick auf die Anzeige oben, zuletzt lief das Sprachmodell
-            from .chat import jobs
-            job["message"] = "Lade das Sprachmodell …"
-            self.state = "lädt Modell"
-            jobs._load(p["llm"], lambda: bool(job["cancel"]))
+        if p.get("mode") == "load" and p.get("other"):  # Rechtsklick auf die Anzeige oben: Sprach- oder Video-Modell
+            kind, mid = p["other"].split(":", 1)
+            job["message"], self.state = "Lade Modell …", "lädt Modell"
+            if kind == "llm":
+                from .chat import jobs
+                jobs._load(mid, lambda: bool(job["cancel"]))
+            else:
+                self._chat_llm("stop")
+                from . import video
+                video.preload(self, job, mid)
             job["message"] = "Modell geladen"
             return
         self._chat_llm("stop")  # das Sprachmodell des Chats macht Platz

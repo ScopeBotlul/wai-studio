@@ -1226,7 +1226,7 @@ def select_checkpoint(body: dict):
     name = body.get("name")
     if not name or not models.find_checkpoint(name):
         raise HTTPException(404, "Checkpoint nicht gefunden")
-    save_config({"checkpoint": name, "last_llm": ""})
+    save_config({"checkpoint": name, "last_model": ""})
     return {"ok": True}
 
 
@@ -1421,14 +1421,15 @@ def cancel_all():
 @app.post("/api/model/load")
 def model_load(body: dict | None = None):
     """Modell schon jetzt in den Grafikspeicher laden (über die Warteschlange – nie parallel zu einem Auftrag): das aktive Bild-Modell,
-    mit {"llm": true} das zuletzt benutzte Sprachmodell des Chats."""
+    mit {"last": true} das zuletzt benutzte Sprach- oder Video-Modell."""
     p = {"mode": "load", "batch": 1}
-    if body and body.get("llm"):
+    if body and body.get("last"):
         from .chat import packages
-        mid = load_config().get("last_llm")
-        if mid not in packages.PACKAGES or not packages.installed("runtime") or not packages.installed(mid):
-            raise HTTPException(400, "Das Sprachmodell ist nicht installiert (Update-Center → Chat).")
-        p["llm"] = mid
+        key = str(load_config().get("last_model") or "")
+        kind, _, mid = key.partition(":")
+        if not (kind == "llm" and mid in packages.PACKAGES and packages.installed("runtime") and packages.installed(mid) or kind == "video" and mid in video_mod.MODELS and video_mod.installed(mid)):
+            raise HTTPException(400, "Dieses Modell ist nicht (mehr) installiert.")
+        p["other"] = key
     return {"job_id": ENGINE.submit(p)}
 
 
