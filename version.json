@@ -1,7 +1,8 @@
 {
-  "version": "1.10.4",
+  "version": "1.10.5",
   "name": "WAI Studio",
   "changes": [
+    "Chat: Jeder Chat lässt sich löschen, auch der mit einer einzelnen Figur: Rechtsklick auf den Chat in der Liste → „Chat löschen“. Mit derselben Figur kann man danach über „✚ Neu“ von vorn anfangen",
     "Taskleiste: Ist WAI Studio angeheftet, liegt das Fenster jetzt auf diesem Symbol und belegt keinen zweiten Platz mehr. Es heißt dort auch „WAI Studio“ statt „Python“",
     "Leiste oben: Auch das Video-Modell und das Fotomodell vom Chat werden jetzt angezeigt, und das Video-Modell lässt sich dort per Rechtsklick laden",
     "Leiste oben: Dort steht immer das zuletzt benutzte Modell, grün, solange es geladen ist. Ein anderes Bild-Modell aktiviert man unter Update-Center → Modelle"

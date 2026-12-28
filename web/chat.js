@@ -15,6 +15,13 @@ const CHAT = {
     const want = this.key || localStorage.getItem('wai-chat') || '', ok = c => !this.broken.has(c.key), next = d.chats.find(c => ok(c) && !c.lab) || d.chats.find(ok);
     if (d.worlds.some(w => want.startsWith(w.id + '.'))) this.select(want);  // auch Szenen, die in keiner Liste stehen. Gibt es den Chat nicht mehr, merkt es poll()
     else if (next) this.select(next.key);
+    else this.nobody();
+  },
+  /* Kein Chat (mehr) da */
+  nobody() {
+    INSIGHT.close(); clearTimeout(this.timer); this.gen++;
+    this.key = null; this.view = null; this.msgs = []; this.pending = []; this.reply = null;
+    $('#ch-main').classList.add('empty');
   },
   async list() {
     try { this.data = await api('/api/chat/all'); } catch (e) { if (activeTab() === 'chat' && !$('#ch-main')) $('#chat-root').innerHTML = `<div class="card ch-setup">${esc(e.message)}</div>`; return; }
@@ -61,6 +68,7 @@ const CHAT = {
   frame() {
     $('#chat-root').innerHTML = `<aside class="ch-list" id="ch-list"></aside>
       <div class="ch-main" id="ch-main">
+        <div class="ch-empty hint">Hier ist gerade kein Chat offen. Mit „✚ Neu“ links fängst du einen an.</div>
         <div class="ch-head" id="ch-head"></div>
         <div class="ch-find hidden" id="ch-find"><input placeholder="In diesem Chat suchen …" data-noac autocomplete="off"><button class="btn small" title="Schließen">✕</button><div id="ch-hits"></div></div>
         <div class="ch-mitte"><div class="ch-log" id="ch-log"></div><button class="btn small ch-down hidden" id="ch-down"></button></div>
@@ -139,8 +147,13 @@ const CHAT = {
       + (tales.length ? '' : '<div class="hint ch-none">Erlebe Geschichten mit Figuren: Abenteuer, Krimi, Grusel, Komödie, Romantik.</div>') + LAB.list(this.data.chats, item) + '<div class="ch-foot hint">Alle Figuren sind erfunden. Alles bleibt auf diesem PC.</div>';
     $('#lab-door', el).onclick = () => LAB.worlds(); $('#ch-new', el).onclick = () => STORY.create(); $('#ch-more', el).onclick = () => GROUP.create();
     $$('.ch-item', el).forEach(b => b.onclick = () => { INSIGHT.close(); if (b.dataset.k !== this.key) this.select(b.dataset.k); $('#ch-in').focus(); });
+    $$('.ch-item', el).forEach(b => b.oncontextmenu = e => {
+      e.preventDefault(); const k = b.dataset.k, c = this.data.chats.find(c => c.key === k); if (!c) return;
+      CtxMenu.open(e.clientX, e.clientY, [c.title, { label: '💬 Öffnen', act: () => b.onclick() }, { label: '🗑 Chat löschen …', danger: true, act: () => this.wipe(k) }]);
+    });
   },
   select(k) {
+    $('#ch-main').classList.remove('empty');
     if (this.key !== k) INSIGHT.close();
     const other = this.key !== k;
     if (this.key !== k) { this.view = null; this.msgs = []; this.reply = null; this.seenId = null; $('#ch-log').innerHTML = ''; $('#ch-log')._html = ''; this.find(false); this.bar(); }
@@ -393,7 +406,7 @@ const CHAT = {
     if (this.view.mode === 'rollenspiel') return this.pop(ev, LAB.add(STORY.menu()));
     if (GROUP.on(this.view)) return this.pop(ev, LAB.add(GROUP.menu()));
     const w = this.data.chats.find(c => c.key === this.key)?.world;
-    this.pop(ev, LAB.add(['Figur', { label: '⚙ Einstellungen …', act: () => this.options() }, ...PHOTO.menu(this.view), INSIGHT.item(), REFLECT.item(), { label: '↺ Von vorn beginnen …', danger: true, act: async () => {
+    this.pop(ev, LAB.add(['Figur', { label: '⚙ Einstellungen …', act: () => this.options() }, ...PHOTO.menu(this.view), INSIGHT.item(), REFLECT.item(), { label: '🗑 Chat löschen …', danger: true, act: () => this.wipe(this.key) }, { label: '↺ Von vorn beginnen …', danger: true, act: async () => {
       if (!await ask('Von vorn beginnen? Alle Figuren vergessen euch. Der alte Chat wird abgelegt und bleibt auf diesem PC gespeichert.', { ok: 'Von vorn beginnen', danger: true })) return;
       this.leave(w, false);
     } }, { label: '🗑 Alles endgültig löschen …', danger: true, act: async () => {
@@ -401,9 +414,15 @@ const CHAT = {
       this.leave(w, true);
     } }]));
   },
-  /* Geschichte oder Gruppe endgültig löschen */
-  async dropChat(k, later) {
-    try { if (!(await del(`/api/chat/c/${k}`)).done) toast(later); } catch (e) { return toast(e.message, 'err'); }
+  /* Einen Chat endgültig löschen: Einzelchat, Gruppe oder Geschichte */
+  async wipe(k) {
+    const c = this.data.chats.find(c => c.key === k); if (!c) return;
+    const n = c.names[0], crowd = this.data.chats.some(x => x.world === c.world && x.kind === 'gruppe' && x.names.includes(n));
+    const text = c.mode === 'rollenspiel' ? `Die Geschichte „${c.title}“ endgültig löschen, auch aus den Sicherungen?`
+      : c.kind === 'gruppe' ? `Die Gruppe „${c.title}“ endgültig löschen, auch aus den Sicherungen? Die Einzelchats bleiben.`
+        : `Den Chat mit ${n} endgültig löschen, auch aus den Sicherungen? ${n} vergisst, was ihr dort geschrieben habt. ${crowd ? 'Eure Gruppen bleiben.' : 'Über „✚ Neu“ könnt ihr später von vorn anfangen.'}`;
+    if (!await ask(text + (c.lab ? ' Dein echter Chat bleibt, wie er ist.' : '') + ' Das lässt sich nicht zurücknehmen.', { ok: 'Endgültig löschen', danger: true })) return;
+    try { toast((await del(`/api/chat/c/${k}`)).done ? 'Der Chat ist gelöscht.' : 'Der Chat ist gelöscht. Seine Sicherungen verschwinden, sobald sie niemand mehr festhält.', 'ok'); } catch (e) { return toast(e.message, 'err'); }
     if (this.key === k) this.key = null;
     await this.forget(k); this.open();
   },

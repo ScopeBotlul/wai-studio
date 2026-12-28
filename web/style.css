@@ -1170,6 +1170,9 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .ch-group { display: flex; align-items: center; justify-content: space-between; margin: 12px 8px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .ch-none { padding: 2px 8px; }
 .ch-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ch-empty { display: none; margin: auto; padding: 20px; text-align: center; }
+.ch-main.empty > * { display: none; }
+.ch-main.empty > .ch-empty { display: block; }
 .ch-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); min-height: 57px; }
 .ch-find { background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 16px;
   display: grid; grid-template-columns: 1fr auto; gap: 8px; }

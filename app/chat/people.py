@@ -226,6 +226,10 @@ def friends(c) -> list[dict]:
 
 def join(c, pid: int) -> int:
     """Jemand aus dem Umfeld schreibt ab jetzt selbst mit: eigene Karte, eigenes Wissen, eigener Chat. Rückgabe: Nummer des Chats."""
+    r = c.execute("SELECT card FROM person WHERE id = ? AND kind = 'figur' AND archived = 0", (pid,)).fetchone()
+    if r and not c.execute("SELECT 1 FROM chat ch JOIN chat_member m ON m.chat = ch.id WHERE m.person = ? AND ch.kind = 'einzel' AND ch.archived = 0", (pid,)).fetchone():
+        ref = json.loads(r["card"]).get("vorlage")
+        return _chat(c, pid, asset(ref) if ref else {})  # Der Chat wurde gelöscht, die Figur gibt es noch
     f = next((f for f in friends(c) if f["id"] == pid), None)
     if f is None:
         raise ValueError("Diese Person schreibt schon mit, oder es gibt sie nicht mehr.")
@@ -248,8 +252,12 @@ def join(c, pid: int) -> int:
         db.insert(c, "perception", event=e, person=pid, source="selbst", text=text, w_at=n)
     db.insert(c, "relation", a=pid, b=i["id"], stage="fremd", trust=30, w_since=ev["w_at"] if ev else n, w_changed=n)
     db.insert(c, "knowledge", owner=f["host"], about=i["id"], kind="fakt", slot="freunde", text=fill(t["anfang"]["mara"], i["tok"]), via="vorlage", w_at=n)
+    return _chat(c, pid, t)
+
+
+def _chat(c, pid: int, t: dict) -> int:
     chat = db.insert(c, "chat", kind="einzel", settings={"initiative": t["meldet"]} if t.get("meldet") else {}, created=int(clock.real()))
-    for p in (i["id"], pid):
+    for p in (me(c)["id"], pid):
         db.insert(c, "chat_member", chat=chat, person=p)
     return chat
 
