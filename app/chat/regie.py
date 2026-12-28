@@ -32,6 +32,25 @@ LISTS = {"ausschnitt": SHOT, "blick": GAZE, "miene": FACE, "haltung": POSE, "han
 # Fällt auf einem Bild auf, auch wenn es niemand bestellt hat
 AROUND = {"cat": "Katze", "dog": "Hund", "window": "Fenster", "rain": "Regen", "snow": "Schnee", "night_sky": "Nachthimmel", "potted_plant": "Topfpflanze", "flower": "Blumen", "tree": "Bäume", "book": "Buch", "bookshelf": "Bücherregal", "laptop": "Laptop", "monitor": "Bildschirm",
           "television": "Fernseher", "cup": "Tasse", "mug": "Tasse", "food": "Essen", "cake": "Kuchen", "umbrella": "Regenschirm", "bicycle": "Fahrrad", "car": "Auto", "bag": "Tasche", "headphones": "Kopfhörer", "guitar": "Gitarre", "lamp": "Lampe", "blanket": "Decke", "stuffed_toy": "Kuscheltier"}
+# Die Orte aus studio._PLACE in den Worten der Bildseite, von Hand: Wort für Wort übersetzt würde aus der Eingangshalle ein Becken und aus dem Fahrersitz ein Auto von außen
+SPOT = {
+    "entrance hall of a public indoor pool with large windows, sports bag over the shoulder": "indoors, hallway, window, duffel bag",
+    "pottery studio, shelves with clay pots": "indoors, workshop, shelf, vase", "park path with trees": "outdoors, park, path, tree",
+    "country road, a racing bicycle beside the person": "outdoors, road, bicycle, field", "front seat of an ambulance vehicle": "car interior, seatbelt, sitting",
+    "break room of an ambulance station": "indoors, table, chair, locker", "bright physiotherapy practice, exercise balls and a shelf in the background": "indoors, exercise ball, shelf",
+    "waiting room with chairs and magazines": "indoors, chair, sitting, magazine (object)", "hair salon, chair in front of a mirror": "indoors, hair salon, chair, mirror",
+    "public library between bookshelves": "indoors, library, bookshelf", "behind the counter of a bakery, bread rolls": "indoors, bakery, counter, bread",
+    "cosy pub, blurred background": "indoors, bar (place), table, blurry background", "car repair shop, small old car in the background": "indoors, garage, car, tools",
+    "driver seat of a small parked car": "car interior, seatbelt, sitting", "supermarket aisle, shopping basket": "indoors, supermarket, shelf, shopping basket",
+    "office desk with a monitor and paper folders": "indoors, office, desk, monitor", "park bench near an office building": "outdoors, bench, tree, building",
+    "small cafe table with lunch": "indoors, cafe, table, food", "city street with parked bicycles": "outdoors, street, city, bicycle",
+    "pavement in front of an office building": "outdoors, street, building", "pedestrian street in a small town": "outdoors, street, town, shop",
+    "small balcony with potted plants": "outdoors, balcony, potted plant", "park path with trees and a bench": "outdoors, park, tree, bench",
+    "living room of a family house, wooden table": "indoors, living room, wooden table", "small kitchen, pot on the stove": "indoors, kitchen, stove, pot",
+    "living room with a laundry basket full of folded sweaters": "indoors, living room, laundry basket", "break room at work, coffee machine": "indoors, table, chair, coffee maker",
+    "small kitchen table with a coffee mug": "indoors, kitchen, table", "hallway of a flat next to a bicycle": "indoors, hallway, bicycle",
+    "living room with a ukulele": "indoors, living room, ukulele", "desk at home with a laptop": "indoors, desk, laptop, sitting",
+    "cosy room corner with a cushion, wrapped in a thick blanket": "indoors, blanket, pillow", "living room, sitting on a sofa": "indoors, living room, couch, sitting"}
 GOOD = "masterpiece, best quality, amazing quality, very aesthetic, absurdres, general"
 SEEN = 0.35      # ab diesem Wert ist etwas zu sehen
 ENOUGH = 0.7     # so viel vom Bestellten genügt
@@ -171,15 +190,21 @@ def _join(*parts: str) -> str:
     return ", ".join(out)
 
 
+def _place(o: dict) -> list[str]:
+    """Wo es ist. Steht die Haltung schon in der Regie, gilt sie: nicht zugleich gehen und sitzen."""
+    spot = [(s, s) for s in SPOT[o["ort"]].split(", ")] if o["ort"] in SPOT else tags(o["ort"], 6)
+    return [s for s, t in spot if not ("haltung" in (o.get("regie") or {}) and re.match(r"(?:sitting|standing|walking|lying|leaning)", t or s))][:5]
+
+
 def photo(fig: dict, o: dict) -> str:
     """Auftrag für ein Foto einer gezeichneten Figur: wer, Miene und Haltung, Dinge, Kleidung, Ort, Licht, Güte. So ordnet auch die Bildseite."""
     r = o["regie"]
-    return _join(studio._who(fig, False, True), *_says(r, "ausschnitt", "blick", "miene", "haltung", "hand"), *(s for s, _ in _thing(o)), studio.DRESSED, o["kleid"], *(s for s, _ in tags(o["ort"], 5)), o["licht"], GOOD)
+    return _join(studio._who(fig, False, True), *_says(r, "ausschnitt", "blick", "miene", "haltung", "hand"), *(s for s, _ in _thing(o)), studio.DRESSED, o["kleid"], *_place(o), o["licht"], GOOD)
 
 
 def thing(o: dict) -> str:
     """Nur ein Ding, kein Mensch."""
-    place = [s for s, _ in tags(", ".join(p for p in o["ort"].split(", ") if not re.search(r"person|shoulder|wrapped|sitting", p)), 3)]
+    place = [p for p in _place(o) if p not in ("sitting", "seatbelt", "duffel bag")][:3]
     return _join("no humans, still life, close-up", *(s for s, _ in tags(o["szene"], 4)), *place, o["licht"], GOOD)
 
 
@@ -207,7 +232,7 @@ def looks(fig: dict, r: dict | None = None) -> list[tuple]:
 
 def want(fig: dict | None, o: dict) -> list[tuple]:
     """[(Worte im Auftrag, Merkmale (eins genügt), Gewicht)]: das Aussehen, die Regie und die Dinge."""
-    r = o.get("regie") or {}
+    r = {} if o.get("motiv") == "sache" else o.get("regie") or {}  # Ein Ding hat keine Miene
     out = looks(fig, r) if fig else []
     weigh = {"miene": 1.2, "haltung": 0.6, "hand": 0.8, "ausschnitt": 0.4, "blick": 0.4}
     for k in weigh:
