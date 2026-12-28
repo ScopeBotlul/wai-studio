@@ -3,7 +3,8 @@
   "name": "WAI Studio",
   "changes": [
     "Chat, eigene Figuren: Auswahl zwischen Anime und Realistisch. Jede Figur wird mit dem passenden Bild-Modell gemalt",
-    "Chat, eigene Figuren: Das Aussehen lässt sich jetzt zusammenstellen – Körperbau, Größe, Brust, Hintern, Hautton, Haarfarbe, Haarlänge, Frisur, Augen, Kleidung, Extras und mehr. „Zufällig“ würfelt ein Aussehen",
+    "Chat, eigene Figuren: neuer großer Editor mit Reitern und Karten zum Durchscrollen – Gesicht, Haare, Augen, Körperbau, Brust, Hintern, Kleidung, Extras und mehr. „Zufällig“ würfelt ein Aussehen, „Vorschau malen“ zeigt die Figur, bevor man sie speichert",
+    "Chat, Anime-Figuren: Fotos passen jetzt zum Gespräch. Miene, Haltung, Blick und Gegenstände kommen aus dem Chat, das fertige Bild wird mit dem Auftrag verglichen, und die Figur weiß, was wirklich darauf ist",
     "Chat: Auch bei den mitgelieferten Figuren lässt sich der Bildstil umstellen (⋮ → Profilbild)",
     "Chat: Passt das Profilbild nach einer Änderung nicht mehr zum Aussehen, bietet WAI Studio neue Vorschläge an",
     "Chat: Ein Fotowunsch in einer Gruppe führt nicht mehr zu einer Fehlermeldung, und ein versprochenes Foto geht nicht mehr verloren, wenn man gleich weiterschreibt",

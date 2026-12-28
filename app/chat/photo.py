@@ -1097,7 +1097,7 @@ def _paint_faces(w, mark, o, s, halt, fig, _ref) -> bool:
         img = s.paint(prompt, studio.negative(s.photo), studio.SIZE["portrait"], seed + n, halt)
         if (r := look.check(img, s.photo, 1))["ok"]:
             img = _refined(s, (r["note"], img, seed + n), prompt, halt)[1] if full and n % 2 else img
-            (good if not looks or regie.fit(looks, r.get("tags") or {})[0] >= regie.ENOUGH else spare).append(img)  # falsche Haarfarbe, keine Brille: nur, wenn sonst zu wenige da sind
+            (good if not looks or not r.get("tags") or regie.fit(looks, r["tags"])[0] >= regie.ENOUGH else spare).append(img)  # falsche Haarfarbe, keine Brille: nur, wenn sonst zu wenige da sind
         if len(good) == FACES:
             break
     good += spare[:FACES - len(good)]

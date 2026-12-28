@@ -14,7 +14,7 @@ import time
 
 from ..engine import ENGINE
 from ..jobqueue import NORMAL
-from . import chats, jobs, llm, look, maker, packages, photo, shape, studio, turn
+from . import chats, jobs, llm, look, maker, packages, photo, regie, shape, studio, turn
 
 TRIES, KEEP = 6, 15 * 60  # höchstens so viele Versuche; so lange (Sekunden) wartet ein fertiges Bild auf die Seite
 BAD = "Die weiteren Einzelheiten passen nicht zu einem Bild. Beschreib das Aussehen bitte anders."
@@ -92,14 +92,27 @@ def _paint(s, d: dict, halt):
     fig = {"card": {k: f[k] for k in ("geschlecht", "bau", "aussehen")}, "tok": {"alter": f["alter"]}}
     full, seed = studio.finds_faces() and shape.body(f["bau"]), secrets.randbelow(2 ** 31 - 100)
     s.model_like(None)
+    looks, spare = [] if s.photo else regie.looks(fig), None
     for n in range(TRIES):
         d["step"] = "Malt die Vorschau …" if n == 0 else f"Malt noch einmal, Versuch {n + 1} von {TRIES} …"
         wide = full and n < TRIES - 2  # Klappt es bis zu den Knien nicht, zuletzt nur der Kopf
         prompt = studio.portrait_prompt(fig, s.photo, n, None, wide)
         img = s.paint(prompt, studio.negative(s.photo), studio.SIZE["portrait"], seed + n, halt)
         if (r := look.check(img, s.photo, 1))["ok"]:
+            hit = regie.fit(looks, r["tags"])[0] if r.get("tags") else 1.0
+            if hit < regie.ENOUGH and n < 3:  # angezogen und erwachsen, aber etwa die falsche Haarfarbe: aufheben und noch einmal
+                if spare is None or hit > spare[0]:
+                    spare = hit, r["note"], img, seed + n, prompt, wide
+                continue
+            if spare and spare[0] > hit:
+                break
             return photo._refined(s, (r["note"], img, seed + n), prompt, halt)[1] if wide else img
-    return None
+        if spare and n >= 3:
+            break
+    if spare is None:
+        return None
+    _, note, img, seed_, prompt, wide = spare
+    return photo._refined(s, (note, img, seed_), prompt, halt)[1] if wide else img
 
 
 def _data(img) -> str:
