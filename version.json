@@ -1,7 +1,10 @@
 {
-  "version": "1.11.0",
+  "version": "1.11.1",
   "name": "WAI Studio",
   "changes": [
+    "Chat, Figuren-Editor: Auf den Karten sind jetzt gemalte Bilder statt einfacher Zeichnungen, für Anime und Realistisch, Frau und Mann. Wo man gemalt keinen Unterschied sieht (z. B. Größe, Hintern und Gesichtsform), bleiben die Zeichnungen",
+    "Chat, Anime-Figuren: Olivfarbene Haut wird nicht mehr grün gemalt, Kupferrot sieht anders aus als Rot, und „ohne Bart“ soll keine Stoppeln mehr haben",
+    "Chat, realistische Figuren: Dunkle Haut wird auch dunkel gemalt",
     "Chat, eigene Figuren: Auswahl zwischen Anime und Realistisch. Jede Figur wird mit dem passenden Bild-Modell gemalt",
     "Chat, eigene Figuren: neuer großer Editor mit Reitern und Karten zum Anklicken – Gesicht, Haare, Augen, Körperbau, Brust, Hintern, Kleidung, Extras und mehr. „Zufällig“ würfelt ein Aussehen, „Vorschau malen“ zeigt die Figur, bevor man sie speichert",
     "Chat: Emojis wie im Messenger. 😊 neben dem Eingabefeld öffnet die Auswahl mit Suche, an jede Nachricht einer Figur lässt sich ein Emoji heften (am Handy: Nachricht antippen), und einzelne Emojis werden groß gezeigt",
