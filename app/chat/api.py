@@ -51,6 +51,15 @@ def chat_send(k: str, body: dict = Body(...)):
     return _call(chats.send, k, body.get("text", ""), body.get("uuid", ""), reply if isinstance(reply, int) else None)
 
 
+@shared.post("/c/{k}/react")
+def chat_react(k: str, body: dict = Body(...)):
+    """Emoji an einer Nachricht (id): mark setzt es, ohne mark verschwindet es."""
+    if not isinstance(body.get("id"), int):
+        raise HTTPException(400, "Nummer fehlt")
+    _call(chats.react, k, body["id"], body["mark"] if body.get("mark") else None)
+    return {"ok": True}
+
+
 @shared.post("/c/{k}/typing")
 def chat_typing(k: str):
     _call(chats.typing, k)
@@ -114,9 +123,9 @@ def chat_jump(k: str, body: dict = Body(...)):
 
 @shared.post("/c/{k}/options")
 def chat_options(k: str, body: dict = Body(...)):
-    """Wie oft sie von sich aus schreibt (initiative), Kontakt pausieren (pause)."""
-    a, b = body.get("initiative"), body.get("pause")
-    _call(chats.set_options, k, a if isinstance(a, str) else None, b if isinstance(b, bool) else None)
+    """Wie oft sie von sich aus schreibt (initiative), Kontakt pausieren (pause), wie oft mit Emojis (emojis)."""
+    a, b, e = body.get("initiative"), body.get("pause"), body.get("emojis")
+    _call(chats.set_options, k, a if isinstance(a, str) else None, b if isinstance(b, bool) else None, e if isinstance(e, str) else None)
     return {"ok": True}
 
 

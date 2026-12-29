@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import care, check, clock, db, people, photo, world
+from . import care, check, clock, db, emoji, people, photo, world
 
 HISTORY = 7000       # so viele Tokens (geschätzt) darf der Verlauf haben
 SERIOUS = 3 * 3600   # so lange bleibt ein ernster Satz des Nutzers für die Figur ernst
@@ -31,7 +31,7 @@ def _examples(card: dict, stage: str, head: str) -> str:
     groups = ex.get(stage) or ex.get({"eng": "vertraut"}.get(stage, "fremd")) or []
     if not groups:
         return ""
-    return "\n\n".join([head] + ["\n".join(("Er: " + " / ".join(x["texte"])) if x["wer"] == "er" else "Du: " + json.dumps(x["texte"], ensure_ascii=False) for x in g)
+    return "\n\n".join([head] + ["\n".join(("Er: " + " / ".join(x["texte"])) if x["wer"] == "er" else "Du: " + json.dumps([check.marked(t) for t in x["texte"]], ensure_ascii=False) for x in g)
                                  for g in groups])
 
 
@@ -49,6 +49,8 @@ def rules(fig: dict) -> list[str]:
             t = r["text"]
         if t:
             out.append(t)
+        if i == "menge" and fig.get("emojis"):
+            out.append(a["emojis"][fig["emojis"]])
     out[-1:-1] = [f"Für deinen Ton hast du dir vorgenommen, ohne es je zu erwähnen: {t}" for t in fig.get("ton", ())]  # vor der Grenze, die bleibt das Letzte
     return out
 
@@ -131,12 +133,22 @@ def alone(c, who: int, chat: int, n: float) -> list[str]:
 def to_turns(ms: list[dict], me: dict, fig_id: int, n: float | None = None, who: dict[int, str] | None = None) -> tuple[list, list[int]]:
     """Nachrichten → Züge ("ich", Text) | ("sie", [Texte]) | ("zeit", Marke); dazu die Nummern der verwendeten Nachrichten.
     who: In Gruppen steht vor allem, was nicht von ihr selbst ist, der Name."""
-    out, used, last_t, last_turn = [], [], None, None
+    out, used, last_t, last_turn, notes = [], [], None, None, []
+
+    def flush():
+        """Reaktionen stehen hinter der ganzen Antwort, nicht mitten darin."""
+        out.extend(("zeit", t) for t in notes)
+        notes.clear()
     for m in ms:
+        if notes and not (m["sender"] == fig_id and last_turn is not None and last_turn == m["turn"]):
+            flush()
+            last_turn = None
         if is_meeting(m) or photo.is_photo(m):
             out.append(("zeit", photo.note(m, fig_id) or _met_line(m, fig_id, me["name"], bool(who))))
             used.append(m["id"])
             last_t, last_turn = m["w_at"], None
+            if photo.is_photo(m):
+                notes += emoji.lines(m, "", me, fig_id, who or {})
             continue
         if m["kind"] not in ("text", "gelesen"):
             continue
@@ -156,10 +168,12 @@ def to_turns(ms: list[dict], me: dict, fig_id: int, n: float | None = None, who:
             out.append(("sie", []))
             last_turn = None
         elif last_turn is not None and last_turn == m["turn"]:
-            out[-1][1].append(t)
+            out[-1][1].append(check.marked(t))
         else:
-            out.append(("sie", [t]))
+            out.append(("sie", [check.marked(t)]))  # Von früher fehlen Fragezeichen, und sie ahmt sich selbst nach
             last_turn = m["turn"]
+        notes += emoji.lines(m, m["text"], me, fig_id, who or {}) if usable(m["extra"]) else []
+    flush()
     if n is not None and last_t is not None and (gap := clock.gap(last_t, n)):
         out.append(("zeit", gap))
     return out, used
@@ -375,7 +389,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     ch, me = c.execute("SELECT * FROM chat WHERE id = ?", (chat,)).fetchone(), people.me(c)
     fig, n = people.figure(c, who), at or clock.now(c)
     rel = people.relation(c, who, me["id"])
-    fig["tok"] = fig["tok"] | {"seit": clock.since(rel["w_since"] or n, n)}
+    fig["tok"], fig["emojis"] = fig["tok"] | {"seit": clock.since(rel["w_since"] or n, n)}, emoji.level(c, fig)
     cut = c.execute(f"SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND {db.SUMMARY}", (chat,)).fetchone()[0]
     ms = [m for m in _fit(rows(c, chat, cut)) if m["kind"] in ("text", "gelesen") or is_meeting(m) or photo.is_photo(m)]
     turns, used = to_turns(ms, me, who, n)
@@ -423,7 +437,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
             "may_be_silent": bool(own) and own["key"] == "nachtrag" or bool(new) and not serious and not check.is_question(query) and len(hers) >= 3 and [] not in hers[-SILENT:],
             "fresh": [m["id"] for m in after if m["kind"] == "text" and "schutz" not in m["extra"]],
             "check_ids": [m["id"] for m in ms if m["sender"] == me["id"] and m["extra"].get("schutz") == "prüfen"], "care": care.open_ids(ms, me["id"]),
-            "last_mine": mine[-1]["id"] if mine else 0, "last": query, "asks": query, "cue": "", "group": None, "names": {me["id"]: me["name"], who: fig["name"]}}
+            "last_mine": mine[-1]["id"] if mine else 0, "last": query, "asks": query, "cue": "", "ernst": bool(serious), "group": None, "names": {me["id"]: me["name"], who: fig["name"]}}
 
 
 def tail(x: dict, hint: str) -> str:

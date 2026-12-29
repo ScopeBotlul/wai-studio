@@ -16,7 +16,7 @@ import uuid as uuidlib
 from .. import config, notify, nvml
 from ..engine import ENGINE, is_chat
 from ..jobqueue import LOW
-from . import care, clock, db, digest, export, group, guard, jobs, lab, llm, meet, mind, packages, people, photo, scene, turn, world
+from . import care, clock, db, digest, emoji, export, group, guard, jobs, lab, llm, meet, mind, packages, people, photo, scene, turn, world
 
 SETTLE = 1.2          # so lange nach der letzten Nachricht wartet die Antwort
 SETTLE_TYPING = 2.5   # … wenn der Nutzer gerade weiterschreibt
@@ -176,6 +176,20 @@ def send(k: str, text: str, uid: str, reply: int | None = None) -> dict:
     _stop_job(before)
     changed(w.id, chat)
     return {"id": mid, "neu": True}
+
+
+def react(k: str, mid: int, mark: str | None):
+    """Der Nutzer heftet ein Emoji an eine Nachricht oder nimmt es wieder weg. Darauf antwortet niemand, aber sie sieht es."""
+    if mark is not None and not emoji.fine(mark):
+        raise ValueError("Dieses Emoji geht hier nicht.")
+    w, chat = find(k)
+    with w.write() as c:
+        me, now = people.me(c)["id"], clock.real()
+        r = c.execute(f"SELECT id FROM message WHERE id = ? AND chat = ? AND deleted IS NULL AND kind IN ('text', 'bild') AND sender IS NOT NULL AND sender != ? AND {SHOWN}", (mid, chat, me, now, now)).fetchone()
+        if r is None or scene.is_tale(w, c, chat):
+            raise ValueError("Auf diese Nachricht kann man nicht reagieren.")
+        emoji.put(c, mid, me, mark)
+    changed(w.id, chat)
 
 
 def _left(c, chat: int, me: int, n: float) -> bool:
@@ -603,10 +617,14 @@ def _announce(w: db.World) -> float:
     return wait
 
 
-def set_options(k: str, initiative: str | None = None, pause: bool | None = None):
-    """Wie oft sie von sich aus schreibt; Kontakt pausieren oder wieder aufnehmen."""
+def set_options(k: str, initiative: str | None = None, pause: bool | None = None, emojis: str | None = None):
+    """Wie oft sie von sich aus schreibt und wie oft mit Emojis; Kontakt pausieren oder wieder aufnehmen."""
     w, chat = find(k)
     with w.write() as c:
+        if emojis is not None:
+            if emojis not in emoji.LEVELS:
+                raise ValueError("Unbekannte Einstellung")
+            c.execute("UPDATE chat SET settings = json_set(settings, '$.emojis', ?) WHERE id = ?", (emojis, chat))
         if initiative is not None:
             if initiative not in world.LEVELS:
                 raise ValueError("Unbekannte Einstellung")
@@ -777,6 +795,8 @@ def _message(r, me: int, replies: dict, wid: str = "") -> dict:
         d["blocked"] = True
     if x.get("geändert"):
         d["edited"] = True
+    if marks := emoji.of(x):
+        d["react"] = [{"mark": e, "me": i == me, "who": i} for i, e in marks.items()]
     if mt := x.get("treffen"):
         d["meet"] = {"how": mt["art"], "title": mt["kurz"], "when": clock.label(mt["zeit"]), "scene": key(wid, mt["szene"]) if mt.get("szene") else None}
     return d
@@ -821,7 +841,7 @@ def view(k: str, tag: str = "", before: int | None = None, around: int | None = 
             out["meet"] = {"home": key(w.id, mt["chat"]), "when": clock.label(mt["zeit"]), "ended": bool(mt.get("ende"))}
         if w.kind == "test":
             out["lab"] = lab.info(w)
-        out |= {"mode": "rollenspiel" if tale else "alltag", "group": ch["kind"] == "gruppe", "title": ch["title"]}
+        out |= {"mode": "rollenspiel" if tale else "alltag", "group": ch["kind"] == "gruppe", "title": ch["title"]} | ({} if tale or ch["kind"] == "gruppe" else {"emojis": emoji.level(c, fig)})
         worry = next((r["id"] for r in reversed(rs) if r["sender"] == me["id"] and care.box(json.loads(r["extra"]))), 0)  # einmal, unter der letzten Nachricht, die danach klingt
         if tale or out["group"]:
             gone = [i for i in mind.names(c, chat) if i not in there and i != me["id"]]  # wer nicht mehr dabei ist, behält an seinen Nachrichten den Namen

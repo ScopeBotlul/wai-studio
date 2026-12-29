@@ -6,6 +6,8 @@ from __future__ import annotations
 import re
 from difflib import SequenceMatcher
 
+from . import emoji
+
 _MARKS = '"„“”'
 _DOTS = re.compile(r"^[\s.…]+$")
 _STOCK = re.compile(r"^(?:und )?(?:du|dir|bei dir|selbst|und du|und selbst|was ist mit dir|wie gehts dir)\s*\?+$", re.I)
@@ -37,6 +39,38 @@ _BROKEN = re.compile(r"\bschlafst\b|\bdie hat dich doch nicht mehr alle\b|[\[\]{
 _QUEST = re.compile(r"^(?:und |ja |ok |na |oder )?(?:(?:was|wie|wo|wer|wann|warum|wieso|woher|wohin|womit|welche[rsn]?)\s+(?:\w+\s+)?(?:hast|bist|willst|kannst|musst|machst|meinst|kommst|gehst|"
                     r"krieg|mach|soll|hab|bin|hat|ist|war|wars|gehts|heißt|kostet|soll|willste|haste|biste)\b)", re.I)  # „kannst du vergessen“ ist keine Frage
 _NO_QUEST = re.compile(r"^(?:und |ja |ok |na |oder )?(?:was|wie|wo|wer|wann|warum|wohin) (?:du|er|sie|es|ihr|wir|ich|man) |^wer \w+ ist$|^wer hat, |\begal\b|^(?:und |ja |na )?(?:was|wie|wer) (?:hab|bin|hat|ist|war) (?:ich|der|die|das)\b", re.I)  # „was hab ich gelacht“, „wann ist mir egal“
+
+# Fragen ohne Fragezeichen. Lieber eine übersehen als eine Aussage verdrehen: „kannst du vergessen“ und „hast du recht“ sind keine
+_LEAD = re.compile(r"^(?:(?:und|ja|jaa+|na|nee|ok|okay|aber|also|äh|hm+|oh|ach|hey|he|sag mal|echt|wow|(?:ha){2,}|boah|moment|warte|mal ehrlich|ernsthaft)[, ]+)+", re.I)
+_ASKS = re.compile(r"^(?:(?:was|wie|wo|wer|wann|warum|wieso|weshalb|woher|wohin|womit|wofür|worüber|wie ?viele?|welche[rsnm]?)(?: [\wäöüß]+){0,2}? (?!du\b)[a-zäöüß]+(?:st|ßt|zt) du\b|"
+                   r"(?:was|wie|wo|wer|wann|warum|wieso|woher|wohin) (?:\w+ )?(?:ist|sind|war|hat|geht|gehts|macht|läuft|heißt|kommt|kostet|passiert|wars) (?:das|der|die|es|er|sie|dein\w*|denn|da|bei dir|dir|so|los|jetzt|mit)\b|"
+                   r"(?:hast|bist|willst|kommst|magst|gehst|meinst|glaubst|machst|kennst|weißt|findest|fährst|schläfst|arbeitest|kochst|spielst|schaust|guckst|isst|trinkst|hörst|liest|bleibst|denkst|freust|vermisst|brauchst|hattest|warst|würdest|hättest|wärst) du\b|"
+                   r"(?:kannst|könntest|darf|soll|kann) (?:du|ich) (?:mir|mich|dir|dich|mal|morgen|heute|bitte|kurz|auch|noch|vorbei\w*|was|dann)\b|"
+                   r"(?:sollen|wollen|können|treffen) wir\b|(?:ist|war|hat|geht|wird) (?:das|es|er|sie|dir|bei dir|dein\w*|alles)\b(?! (?:mir|egal))|gibts? (?:es |bei dir |da |das |noch |was |heute )|"
+                   r"seit wann\b|echt jetzt$|und (?:du|dir|bei dir|selbst|jetzt|dann)$)", re.I)
+_STATES = re.compile(r"\b(?:vergessen|knicken|abhaken|egal|recht|selber|selbst schuld|schuld|verdient|gut gemacht|haste? davon|ja|halt|eben|eh|nicht glauben|was gelacht)\b|, (?:dann|so|musst|kannst|sag|komm|geh|ruf|nimm)\b|\bdann (?:musst|kannst|sag|komm|geh|ruf|nimm)\b|^(?:\w+ )?weißt du,|^(?:kann|darf) ich\b.*\bnicht\b", re.I)
+_TAG = re.compile(r"(?:^|,| )\s*(?:oder|oder nicht|oder was|oder etwa nicht|stimmts|meinst du|findest du nicht|weißt du noch)$", re.I)
+
+
+def _asks(s: str) -> bool:
+    core = _LEAD.sub("", s) if not re.match(r"^(?:und (?:du|dir|bei dir|selbst|jetzt|dann)|echt jetzt)$", s, re.I) else s
+    if len(s.split()) > 1 and _TAG.search(s):
+        return True
+    if len(s) >= 110 or _NO_QUEST.search(core) and not re.match(r"^wer (?:hat|war) (?:das|die|den) \w+", core, re.I) or re.match(r"^(?:was|wie) (?:ist|war) (?:das|der|die) \w+$", core, re.I):
+        return False
+    return bool(_ASKS.match(core) or _QUEST.match(core)) and not _STATES.search(core)
+
+
+def marked(t: str) -> str:
+    """Hinter eine Frage gehört ein Fragezeichen, auch mitten in der Nachricht und vor einem Emoji."""
+    tail = emoji.TAIL.search(t)
+    body, tail = (t[:tail.start()], t[tail.start():]) if tail else (t, "")
+    out = []
+    for s in re.split(r"(?<=[.!?…])(\s+)", body):
+        plain = s[:-1] if re.search(r"[a-zäöüß0-9]\.$", s, re.I) else s
+        out.append(plain + "?" if re.search(r"[a-zäöüß0-9]$", plain, re.I) and _asks(plain) else s)
+    return "".join(out) + tail
+
 
 # Fragen des Nutzers nach sich selbst: Was die Figur nicht weiß, darf sie nicht behaupten.
 _ASKED = {"beruf": re.compile(r"\b(?:als was|was)\b.{0,12}\b(?:arbeite ich|ich arbeite|ich beruflich|mach ich beruflich)\b|\b(?:was|wie) (?:ist|war|heißt) (?:noch ?mal )?mein(?:e[nm])? (?:beruf|job)\b|"
@@ -109,10 +143,13 @@ def label(names, t: str) -> re.Match | None:
     return re.search(rf"^[*\[\s„\"]*(?:{'|'.join(re.escape(n) for n in names if n)})[*\]]*\s*:\**(?:\s+|$)", t, re.I | re.M)
 
 
-def tidy(msgs: list[str], loose: bool = False, name: str = "") -> list[str]:
+def tidy(msgs: list[str], loose: bool = False, name: str = "", emojis: int | None = None) -> list[str]:
     """Kleinigkeiten ohne neuen Versuch bereinigen. loose: Die Figur schreibt klein und ohne Punkt am Ende. Was groß
-    anfängt, bleibt aber, wie es ist: Mit ganzen, korrekten Sätzen zeigt sie, dass sie sauer ist."""
+    anfängt, bleibt aber, wie es ist: Mit ganzen, korrekten Sätzen zeigt sie, dass sie sauer ist.
+    emojis: höchstens so viele (None: wie sie sind)."""
     out = []
+    if emojis is not None:
+        msgs = emoji.limit(msgs, emojis)
     for m in msgs:
         m = re.sub(r"\s+", " ", m).strip().rstrip(",;")
         if name and (k := label({name, name.split()[0]}, m)):  # ihr eigener Name davor
@@ -128,8 +165,7 @@ def tidy(msgs: list[str], loose: bool = False, name: str = "") -> list[str]:
         out.append(m)
     while len(out) > 1 and _STOCK.match(out[-1]) and not ("geht" in out[-1].lower() and _FEELS.search(out[-2])):
         out.pop()
-    return [m + "?" if re.search(r"[a-zäöüß]$", m, re.I) and _QUEST.match(m) and len(m) < 90 and not _NO_QUEST.search(m)
-            and not re.match(r"^(?:was|wie) (?:ist|war) (?:das|der|die) \w+$", m, re.I) else m for m in out]
+    return [marked(m) for m in out]
 
 
 def asked(last: str) -> list[str]:

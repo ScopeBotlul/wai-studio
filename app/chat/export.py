@@ -25,7 +25,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from ..engine import ENGINE, is_chat
-from . import clock, db, group, guard, jobs, llm, meet, mind, people, photo, scene, shape, studio, world
+from . import clock, db, emoji, group, guard, jobs, llm, meet, mind, people, photo, scene, shape, studio, world
 
 FORMAT = 1
 KINDS = {"alltag": "Alltag", "rollenspiel": "Rollenspiel"}
@@ -624,6 +624,8 @@ class _Reader:
         s, keep = _dict(x["settings"]), {}
         if s.get("initiative") in world.LEVELS:
             keep["initiative"] = s["initiative"]
+        if s.get("emojis") in emoji.LEVELS:
+            keep["emojis"] = s["emojis"]
         if s.get("länge") in ("kurz", "mittel", "lang"):
             keep["länge"] = s["länge"]
         for k in ("szene", "rolle"):
@@ -661,6 +663,8 @@ class _Reader:
                 new[k] = old[k]
         if old.get("geändert"):
             new["geändert"] = 1
+        if marks := {str(i): e for i, e in emoji.of(old).items() if i in self.people}:
+            new["reaktion"] = marks
         if type(old.get("fassung")) is int and 0 < old["fassung"] < 1000:
             new["fassung"] = old["fassung"]
         if x["kind"] == "hinweis" and old.get("foto") == "weg":

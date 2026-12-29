@@ -37,7 +37,7 @@ SPOT = {
     "entrance hall of a public indoor pool with large windows, sports bag over the shoulder": "indoors, hallway, window, duffel bag",
     "pottery studio, shelves with clay pots": "indoors, workshop, shelf, vase", "park path with trees": "outdoors, park, path, tree",
     "country road, a racing bicycle beside the person": "outdoors, road, bicycle, field", "front seat of an ambulance vehicle": "car interior, seatbelt, sitting",
-    "break room of an ambulance station": "indoors, table, chair, locker", "bright physiotherapy practice, exercise balls and a shelf in the background": "indoors, exercise ball, shelf",
+    "break room of an ambulance station": "indoors, table, chair, locker", "bright physiotherapy practice, exercise balls and a shelf in the background": "indoors, exercise ball, shelf", "physiotherapy practice, exercise balls and a shelf in the background": "indoors, exercise ball, shelf",
     "waiting room with chairs and magazines": "indoors, chair, sitting, magazine (object)", "hair salon, chair in front of a mirror": "indoors, hair salon, chair, mirror",
     "public library between bookshelves": "indoors, library, bookshelf", "behind the counter of a bakery, bread rolls": "indoors, bakery, counter, bread",
     "cosy pub, blurred background": "indoors, bar (place), table, blurry background", "car repair shop, small old car in the background": "indoors, garage, car, tools",
@@ -199,13 +199,13 @@ def _place(o: dict) -> list[str]:
 def photo(fig: dict, o: dict) -> str:
     """Auftrag für ein Foto einer gezeichneten Figur: wer, Miene und Haltung, Dinge, Kleidung, Ort, Licht, Güte. So ordnet auch die Bildseite."""
     r = o["regie"]
-    return _join(studio._who(fig, False, True), *_says(r, "ausschnitt", "blick", "miene", "haltung", "hand"), *(s for s, _ in _thing(o)), studio.DRESSED, o["kleid"], *_place(o), o["licht"], GOOD)
+    return _join(studio._who(fig, False, True), *_says(r, "ausschnitt", "blick", "miene", "haltung", "hand"), *(s for s, _ in _thing(o)), studio.DRESSED, o["kleid"], *_place(o), studio.glow(o["licht"]), GOOD)
 
 
 def thing(o: dict) -> str:
     """Nur ein Ding, kein Mensch."""
     place = [p for p in _place(o) if p not in ("sitting", "seatbelt", "duffel bag")][:3]
-    return _join("no humans, still life, close-up", *(s for s, _ in tags(o["szene"], 4)), *place, o["licht"], GOOD)
+    return _join("no humans, still life, close-up", *(s for s, _ in tags(o["szene"], 4)), *place, studio.glow(o["licht"]), GOOD)
 
 
 def tale(fig: dict, o: dict, shine: str, day: bool = False) -> str:

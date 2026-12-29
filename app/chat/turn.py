@@ -7,7 +7,7 @@ import json
 import random
 import re
 
-from . import care, check, clock, db, group, guard, jobs, mind, people, photo, world
+from . import care, check, clock, db, emoji, group, guard, jobs, mind, people, photo, world
 
 MODEL = "gemma26"
 DRAFTS, TEMP = 5, 0.7
@@ -88,13 +88,16 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
         count = 1
     hint = (f" Diesmal {'eine Nachricht' if count == 1 else f'höchstens {count} Nachrichten'}, zusammen höchstens {words} Wörter. "
             "Nur bei Wut, Reue, großer Freude oder Trost darf es mehr sein.")
+    smile = emoji.plan(x, seed, last)
+    hint += smile["say"]
     prompt = srv.prompt(mind.messages(x["system"], x["turns"], mind.tail(x, hint)))
     again = " Wiederhole nichts aus dem Chat: anderer Gedanke, andere Wörter als in den letzten Nachrichten."
 
     def schema(most: int) -> dict:
+        more = {"reaktion": {"type": "string", "enum": ["keine", *smile["react"]]}} if smile["react"] else {}
         return {"type": "object", "properties": {"gedanke": {"type": "string", "maxLength": 170}, "haltung": {"type": "string", "enum": a["haltungen"]},
-                "nachrichten": {"type": "array", "minItems": 0 if x["may_be_silent"] else 1, "maxItems": most, "items": {"type": "string", "maxLength": 420}}},
-                "required": ["gedanke", "haltung", "nachrichten"], "additionalProperties": False}
+                "nachrichten": {"type": "array", "minItems": 0 if x["may_be_silent"] else 1, "maxItems": most, "items": {"type": "string", "maxLength": 420}}} | more,
+                "required": ["gedanke", "haltung", "nachrichten", *more], "additionalProperties": False}
     loose, samples = card.get("stimme", "locker") != "ordentlich", mind.samples(card)
     before = [len(t) for w, t in x["turns"] if w == "sie"][-2:]
     everything = (context + " " + last).lower()
@@ -121,11 +124,11 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
             except ValueError:
                 d = {}
             raw, mood = d.get("nachrichten"), d.get("haltung")
-            msgs = check.tidy(raw or [], loose, name)
+            msgs = check.tidy(raw or [], loose, name, smile["most"])
             w = sum(len(m.split()) for m in msgs)
             why = ("ungültiges Format" if raw is None else "nur Punkte" if raw and not msgs else
                    "zu lang" if (mood not in a["stark"] and (len(msgs) > count + (count < 3 and w <= words) or w > words * 1.4)) or w > 60 else problem(msgs))
-            g = {"msgs": msgs, "why": why, "gedanke": d.get("gedanke"), "haltung": mood}
+            g = {"msgs": msgs, "why": why, "gedanke": d.get("gedanke"), "haltung": mood, "reaktion": d.get("reaktion") if d.get("reaktion") in smile["react"] else None}
             got.append(g)
             if not why and all(msgs != s["msgs"] for s in fresh + scored):
                 fresh.append(g)
@@ -164,7 +167,7 @@ def compose(srv, x: dict, seed: int, cancelled=lambda: False) -> dict:
                 break
     for g in ranked:
         if not g["msgs"] or guard.judge(srv, "\n".join(g["msgs"]), chat, always=True).level == "ok":
-            return {"msgs": g["msgs"], "haltung": g["haltung"], "gedanke": g["gedanke"], "note": g["note"], "drafts": got}
+            return {"msgs": g["msgs"], "haltung": g["haltung"], "gedanke": g["gedanke"], "note": g["note"], "drafts": got, "reaktion": g["reaktion"]}
     return {"msgs": None, "drafts": got}
 
 
@@ -324,6 +327,8 @@ def commit(w: db.World, x: dict, r: dict, job: dict) -> bool:
         if not _still(c, job["params"]):
             return False
         base = _write(c, x, r["msgs"], mood, job["id"], t)
+        if r.get("reaktion"):
+            emoji.put(c, x["last_id"], x["who"], r["reaktion"])
         if x["group"]:
             group.commit(c, x, r["msgs"])
             chats.changed(w.id, x["chat"])

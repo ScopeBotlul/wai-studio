@@ -175,7 +175,7 @@ _throttle = _Throttle()
 # ------------------------------------------------------------------ Webserver fürs Handy
 api = FastAPI(title="WAI Studio Handy", docs_url=None, redoc_url=None, openapi_url=None)
 _PAGE = {"/": "mobile/index.html", "/app.js": "mobile/app.js", "/style.css": "mobile/style.css",
-         "/chat.js": "mobile/chat.js", "/chat.css": "mobile/chat.css",
+         "/emoji.js": "emoji.js", "/chat.js": "mobile/chat.js", "/chat.css": "mobile/chat.css",
          "/theme.js": "theme.js", "/prompt.js": "prompt.js",  # dieselben Dateien wie am PC
          "/manifest.json": "mobile/manifest.json", "/sw.js": "mobile/sw.js", "/icon.png": "icon-512.png",
          "/icon-192.png": "mobile/icon-192.png", "/icon-mask.png": "mobile/icon-mask.png", "/touch.png": "mobile/touch.png"}

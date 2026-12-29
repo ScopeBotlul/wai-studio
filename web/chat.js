@@ -75,7 +75,7 @@ const CHAT = {
         <div class="ch-bar hidden" id="ch-bar"></div>
         <div class="ch-reply hidden" id="ch-reply"></div>
         <div class="ch-bar st-cast hidden" id="ch-cast"></div>
-        <div class="ch-write"><textarea id="ch-in" rows="1" placeholder="Nachricht" data-noac spellcheck="true" lang="de"></textarea><button class="btn hidden" id="ch-photo" title="Um ein Foto bitten">📷</button><button class="btn primary" id="ch-send" title="Senden (Enter)">➤</button></div>
+        <div class="ch-write"><button class="btn" id="ch-emo" title="Emoji einfügen">😊</button><textarea id="ch-in" rows="1" placeholder="Nachricht" data-noac spellcheck="true" lang="de"></textarea><button class="btn hidden" id="ch-photo" title="Um ein Foto bitten">📷</button><button class="btn primary" id="ch-send" title="Senden (Enter)">➤</button></div>
       </div>`;
     const inp = $('#ch-in'), log = $('#ch-log');
     const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(160, inp.scrollHeight + 2) + 'px'; };
@@ -96,6 +96,7 @@ const CHAT = {
       high = h;
     }).observe(log);
     $('#ch-send').onclick = () => { this.send(); inp.focus(); };
+    $('#ch-emo').onclick = e => EMOJI.open(e.currentTarget, x => { if (x) EMOJI.type(inp, x); else inp.focus(); }, true);
     log.onscroll = () => {
       if (log.scrollTop < 120 && this.view?.more && !this.loading) this.older();
       if (this.atEnd()) { $('#ch-down').classList.add('hidden'); this.seen(); }
@@ -104,6 +105,8 @@ const CHAT = {
       const b = e.target.closest('[data-a]'); if (!b) return;
       const id = +b.closest('[data-id]')?.dataset.id, m = this.msgs.find(x => x.id === id);
       if (b.dataset.a === 'reply' && m) { this.setReply(m); inp.focus(); }
+      if (b.dataset.a === 'smile' && m) EMOJI.react(b, m.react?.find(r => r.me)?.mark, x => this.mark(m, x));
+      if (b.dataset.a === 'mark' && m && !m.me) this.mark(m, b.dataset.e);
       if (b.dataset.a === 'copy' && m) navigator.clipboard.writeText(m.text).then(() => toast('Kopiert', 'ok'), () => toast('Kopieren ging nicht', 'err'));
       if (b.dataset.a === 'reflect' && m) REFLECT.begin(m.id);
       if (b.dataset.a === 'del' && m) this.remove(m);
@@ -264,8 +267,8 @@ const CHAT = {
       if (m.kind === 'hinweis') { h += `<div class="ch-mid"><span>${esc(m.text)}</span></div>`; prev = null; continue; }
       if (m.kind === 'gelesen') { h += '<div class="ch-mid ch-read">gelesen</div>'; prev = null; continue; }
       const joined = prev && prev.who === m.who && m.at - prev.at < 180, face = group && !m.me; prev = m;
-      const pic = m.kind === 'bild', acts = pic ? '<span class="ch-acts"><button data-a="del" title="Foto löschen">🗑</button></span>' : `<span class="ch-acts"><button data-a="reply" title="Antworten">↩</button><button data-a="copy" title="Kopieren">⧉</button><button data-a="reflect" title="In Ruhe prüfen">⚖</button>${LAB.button(m, v)}<button data-a="del" title="Löschen">🗑</button></span>`;
-      h += `<div class="ch-row ${m.me ? 'me' : ''} ${joined ? 'joined' : ''}" data-id="${m.id}">${face ? joined ? '<span class="ch-av ch-gap"></span>' : this.avatar(this.by(m), GROUP.person(m.who)?.picture) : ''}<div class="ch-b ${pic ? 'ch-pic' : ''}">${face && !joined ? `<div class="ch-who" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}</div>` : ''}${m.reply ? `<div class="ch-q" data-a="goto" data-to="${m.reply.id}">${m.reply.id ? `<b>${esc(this.by(m.reply))}</b> ` : ''}${esc(m.reply.text)}</div>` : ''}${pic ? PHOTO.photo(m) : text(m.text)}<span class="ch-time">${time(m.at)}${m.me ? ` <i class="${m.id <= v.seen ? 'on' : ''}" title="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${TICK}${m.id <= v.seen ? TICK : ''}</i>` : ''}</span></div>${acts}</div>` + this.worry(m.help);
+      const pic = m.kind === 'bild', smile = m.me || v.meet?.ended ? '' : '<button data-a="smile" title="Mit einem Emoji reagieren">☺</button>', acts = pic ? `<span class="ch-acts">${smile}<button data-a="del" title="Foto löschen">🗑</button></span>` : `<span class="ch-acts">${smile}<button data-a="reply" title="Antworten">↩</button><button data-a="copy" title="Kopieren">⧉</button><button data-a="reflect" title="In Ruhe prüfen">⚖</button>${LAB.button(m, v)}<button data-a="del" title="Löschen">🗑</button></span>`;
+      h += `<div class="ch-row ${m.me ? 'me' : ''} ${joined ? 'joined' : ''} ${m.react ? 'marked' : ''}" data-id="${m.id}">${face ? joined ? '<span class="ch-av ch-gap"></span>' : this.avatar(this.by(m), GROUP.person(m.who)?.picture) : ''}<div class="ch-b ${pic ? 'ch-pic' : ''} ${!pic && !m.reply && EMOJI.big(m.text) ? 'jumbo' : ''}">${face && !joined ? `<div class="ch-who" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}</div>` : ''}${m.reply ? `<div class="ch-q" data-a="goto" data-to="${m.reply.id}">${m.reply.id ? `<b>${esc(this.by(m.reply))}</b> ` : ''}${esc(m.reply.text)}</div>` : ''}${pic ? PHOTO.photo(m) : text(m.text)}<span class="ch-time">${time(m.at)}${m.me ? ` <i class="${m.id <= v.seen ? 'on' : ''}" title="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${TICK}${m.id <= v.seen ? TICK : ''}</i>` : ''}</span>${EMOJI.chips(m, r => this.by(r), 'ch-marks')}</div>${acts}</div>` + this.worry(m.help);
       if (m.help) prev = null;
     }
     for (const p of this.pending) h += `<div class="ch-row me"><div class="ch-b wait">${text(p.text)}<span class="ch-time">${p.error ? '' : 'wird gesendet …'}</span></div></div>`
@@ -347,6 +350,8 @@ const CHAT = {
     if (this.view) this.view.tag = ''; this.poll(true);
     return ok;
   },
+  /* Reaktion setzen. Dieselbe noch einmal nimmt sie weg */
+  mark(m, e) { this.act('react', { id: m.id, mark: m.react?.some(r => r.me && r.mark === e) ? '' : e }); },
   async remove(m) {
     const yes = await ask(m.kind === 'bild' ? 'Dieses Foto löschen? Zehn Minuten lang geht noch „Rückgängig“, danach ist auch die Datei weg.' : m.meet ? 'Diesen Eintrag löschen? Dann hat es das Treffen nie gegeben, und niemand erinnert sich daran.' : `Diese Nachricht löschen?${m.me && this.view.mode !== 'rollenspiel' ? GROUP.on(this.view) ? ' Die anderen wissen dann auch nicht mehr, was darin stand.' : ` ${this.view.person.name} weiß dann auch nicht mehr, was darin stand.` : ''}`, { ok: 'Löschen', danger: true });
     $('#ch-in').focus(); if (yes) this.act('remove', { ids: [m.id] });
@@ -385,7 +390,8 @@ const CHAT = {
       ${v.lab ? '' : `<div class="srow"><span><b>Wann</b><span class="hint">Schreiben braucht die Grafikkarte. Beim Spielen kommt nur, was vorher schon geschrieben war oder noch Platz findet. Gilt für alle Figuren.</span></span>
         <select id="ch-o-when">${opt([['frei', 'Nur, wenn der PC frei ist'], ['immer', 'Immer, auch beim Spielen']], v.when)}</select></div>`}
       <label class="srow"><span><b>Pause</b><span class="hint">${who === 'die Gruppe' ? 'Hier schreibt erst wieder jemand' : esc(who) + ' schreibt erst wieder'}, wenn du schreibst. Das passiert auch, wenn du „lass mich in Ruhe“ schreibst.</span></span>
-        <input type="checkbox" class="tgl" id="ch-o-pause"${v.paused ? ' checked' : ''}></label>${PHOTO.option(v)}
+        <input type="checkbox" class="tgl" id="ch-o-pause"${v.paused ? ' checked' : ''}></label>${v.emojis ? `<div class="srow"><span><b>Emojis</b><span class="hint">Wie oft ${esc(who)} welche benutzt und damit auf deine Nachrichten reagiert. Bei Kummer und Streit fallen sie weg.</span></span>
+        <select id="ch-o-emo">${opt([['nie', 'Nie'], ['selten', 'Selten'], ['manchmal', 'Manchmal'], ['oft', 'Oft']], v.emojis)}</select></div>` : ''}${PHOTO.option(v)}
       <p class="hint">${v.lab ? 'Das gilt nur in dieser Testwelt. Hier schreibt nur jemand von sich aus, solange du da bist, und Mitteilungen gibt es keine.' : 'WAI Studio muss dafür laufen, zum Beispiel neben der Uhr. Meldungen stellst du unter Einstellungen → Benachrichtigungen ein.'}</p>`;
   },
   options() {
@@ -396,6 +402,7 @@ const CHAT = {
     REFLECT.tones(el);
     PHOTO.bind(el);
     $('#ch-o-often', el).onchange = e => this.act('options', { initiative: e.target.value });
+    const emo = $('#ch-o-emo', el); if (emo) emo.onchange = e => this.act('options', { emojis: e.target.value });
     $('#ch-o-pause', el).onchange = e => this.act('options', { pause: e.target.checked });
     const when = $('#ch-o-when', el);  // fehlt in der Testwelt: Es gilt für den echten Chat mit
     if (when) when.onchange = async e => { try { await post('/api/chat/when', { when: e.target.value }); this.view.tag = ''; this.poll(true); } catch (x) { toast(x.message, 'err'); } };

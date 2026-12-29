@@ -315,9 +315,9 @@ const Chat = {
         continue;
       }
       const joined = prev && prev.who === m.who && m.at - prev.at < 180, face = group && !m.me; prev = m;
-      h += `<div class="c-row${m.me ? ' me' : ''}${joined ? ' joined' : ''}" data-id="${m.id}">${face ? joined ? '<span class="c-av gap"></span>' : this.face(this.by(m), this.person(m.who).picture) : ''}<div class="c-b${m.kind === 'bild' ? ' shot' : ''}">${face && !joined ? `<div class="c-name" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}</div>` : ''}${
+      h += `<div class="c-row${m.me ? ' me' : ''}${joined ? ' joined' : ''}${m.react ? ' marked' : ''}" data-id="${m.id}">${face ? joined ? '<span class="c-av gap"></span>' : this.face(this.by(m), this.person(m.who).picture) : ''}<div class="c-b${m.kind === 'bild' ? ' shot' : ''}${m.kind === 'text' && !m.reply && EMOJI.big(m.text) ? ' jumbo' : ''}">${face && !joined ? `<div class="c-name" style="--av:${this.hue(this.by(m))}">${esc(this.by(m))}</div>` : ''}${
         m.reply ? `<div class="c-q" data-a="goto" data-to="${m.reply.id}">${m.reply.id ? `<b>${esc(this.by(m.reply))}</b> ` : ''}${esc(m.reply.text)}</div>` : ''}${pic}${lines(m.text)}<span class="c-time">${new Date(m.at * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}${
-        m.me ? `<i class="${m.id <= v.seen ? 'on' : ''}" aria-label="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${this.TICK}${m.id <= v.seen ? this.TICK : ''}</i>` : ''}</span></div></div>` + this.worry(m.help);
+        m.me ? `<i class="${m.id <= v.seen ? 'on' : ''}" aria-label="${m.id <= v.seen ? 'Gelesen' : 'Zugestellt'}">${this.TICK}${m.id <= v.seen ? this.TICK : ''}</i>` : ''}</span>${EMOJI.chips(m, r => this.by(r), 'c-marks')}</div></div>` + this.worry(m.help);
       if (m.help) prev = null;
     }
     for (const p of out) h += `<div class="c-row me${tale ? ' tale' : p === out[0] ? '' : ' joined'}"><div class="c-b wait">${tale ? this.story(p.text) : lines(p.text)}<span class="c-time">${p.error ? '' : this.lost ? 'wartet auf Verbindung' : 'wird gesendet …'}</span></div></div>`
@@ -446,6 +446,7 @@ const Chat = {
     if (!b) { if (m && !String(getSelection())) this.actions(m); return; }
     const a = b.dataset.a, p = this.out.find(x => x.uuid === b.dataset.u);
     if (a === 'goto') this.jumpTo(+b.dataset.to);
+    if (a === 'mark' && m) { if (m.me) this.actions(m); else this.mark(m, b.dataset.e); }
     if (a === 'scene') this.open(b.dataset.k);
     if (a === 'pic' && m) this.pic(m);
     if (a === 'first') { if (this.v.group) this.watch({ n: 2 }); else this.act('first'); }
@@ -464,8 +465,16 @@ const Chat = {
     if (m.kind === 'text' && !this.tale()) items.push(['↩ Antworten', () => { this.setReply(m); $('#c-in').focus(); }]);
     if (m.text && navigator.clipboard) items.push(['⧉ Kopieren', () => navigator.clipboard.writeText(m.text).then(() => toast('Kopiert'), () => toast('Kopieren ging nicht', true))]);
     if (!ended) items.push(['🗑 Löschen', () => this.remove(m), 'danger']);
-    if (items.length) this.menu(m.text.length > 90 ? m.text.slice(0, 90) + ' …' : m.text || 'Foto', items);
+    if (!items.length) return;
+    this.menu(m.text.length > 90 ? m.text.slice(0, 90) + ' …' : m.text || 'Foto', items);
+    if (m.me || ended || this.tale() || !['text', 'bild'].includes(m.kind)) return;
+    const now = m.react?.find(r => r.me)?.mark, row = document.createElement('div'); row.className = 'c-quick';
+    row.innerHTML = [...new Set([...(now ? [now] : []), ...EMOJI.QUICK, '😍', '🥰', '😊', '😅', '😭', '😡', '🤔', '🙄', '😎', '🔥', '🎉', '👏', '💪', '🤗'])].map(e => `<button data-e="${esc(e)}" class="${e === now ? 'on' : ''}" aria-label="Mit ${esc(e)} reagieren">${esc(e)}</button>`).join('');
+    row.onclick = e => { const b = e.target.closest('button'); if (b) { this.shut(); this.mark(m, b.dataset.e); } };
+    $('#c-menu > div').prepend(row);
   },
+  /* Reaktion setzen. Dieselbe noch einmal nimmt sie weg */
+  mark(m, e) { this.act('react', { id: m.id, mark: m.react?.some(r => r.me && r.mark === e) ? '' : e }); },
   async remove(m) {
     const more = !m.me || this.tale() ? '' : this.v.group ? ' Die anderen wissen dann auch nicht mehr, was darin stand.' : ` ${this.v.person.name} weiß dann auch nicht mehr, was darin stand.`;
     if (!await this.sure(m.kind === 'bild' ? 'Dieses Foto löschen? Zehn Minuten lang geht noch „Rückgängig“, danach ist auch die Datei weg.'

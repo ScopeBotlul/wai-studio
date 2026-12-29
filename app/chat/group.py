@@ -8,7 +8,7 @@ from __future__ import annotations
 import random
 import re
 
-from . import care, check, clock, db, mind, people, photo, scene, world
+from . import care, check, clock, db, emoji, mind, people, photo, scene, world
 
 MOST = 5            # so viele Figuren höchstens
 HISTORY = 3500      # Tokens Verlauf: Bei jedem Wechsel liest das Modell alles neu
@@ -68,7 +68,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
     figs = {i: people.figure(c, i) for i in people.members(c, chat)}
     fig, n = figs[who], at or clock.now(c)
     rel = people.relation(c, who, me["id"])
-    fig["tok"] = fig["tok"] | {"seit": clock.since(rel["w_since"] or n, n)}
+    fig["tok"], fig["emojis"] = fig["tok"] | {"seit": clock.since(rel["w_since"] or n, n)}, emoji.level(c, fig)
     since = c.execute("SELECT joined FROM chat_member WHERE chat = ? AND person = ?", (chat, who)).fetchone()[0]
     cut = max(since, c.execute(f"SELECT COALESCE(MAX(last), 0) FROM summary WHERE chat = ? AND {db.SUMMARY}", (chat,)).fetchone()[0])
     ms = [m for m in mind._fit(mind.rows(c, chat, cut), HISTORY) if m["kind"] == "text" or mind.is_meeting(m) or photo.is_photo(m)]
@@ -118,7 +118,7 @@ def look(c, chat: int, who: int, own: dict | None = None, at: float | None = Non
             "may_be_silent": bool(since_his) and not to_her and not own,  # Es hat schon jemand geantwortet: Dann muss sie nicht
             "fresh": [m["id"] for m in ms if m["sender"] == me["id"] and "schutz" not in m["extra"]],
             "check_ids": [m["id"] for m in ms if m["sender"] == me["id"] and m["extra"].get("schutz") == "prüfen"], "last_mine": mine[-1]["id"] if mine else 0, "care": care.open_ids(ms, me["id"]),
-            "names": names, "cue": cue, "group": {"names": [f["name"] for f in others], "title": ch["title"], "answered": bool(since_his), "all": listing([me["name"], *(f["name"] for f in figs.values())]),
+            "names": names, "cue": cue, "ernst": bool(serious), "group": {"names": [f["name"] for f in others], "title": ch["title"], "answered": bool(since_his), "all": listing([me["name"], *(f["name"] for f in figs.values())]),
                                                   "private": [f["text"] for f in private if f["text"] not in answer] + [f["text"] for f in mind.open_threads(c, who, me["id"]) if f["via"] != f"gruppe:{chat}"]
                                                              + mind.alone(c, who, chat, n)}}
 

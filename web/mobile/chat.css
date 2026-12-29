@@ -56,6 +56,12 @@ body.out #chat, body.boot #chat { display: none; }
 .c-row:active > .c-b:not(.c-dots) { opacity: .75; }
 .c-row.hit .c-b, .c-meet.hit { outline: 2px solid var(--accent); }
 .c-b.wait { opacity: .65; }
+/* Emojis */
+.c-b.jumbo { font-size: 42px; line-height: 1.15; } .jumbo .c-time { font-size: 11.5px; line-height: 1.38; margin-top: 28px; } .jumbo .c-name { font-size: 14px; line-height: 1.38; }
+.c-b { position: relative; } .c-row.marked { margin-bottom: 16px; }
+.c-marks { position: absolute; bottom: -17px; left: 10px; display: flex; gap: 4px; line-height: 1; } .c-row.me .c-marks { left: auto; right: 10px; }
+.c-marks button { display: flex; align-items: center; gap: 3px; margin: 0; padding: 4px 7px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); color: var(--text); font-size: 14px; } .c-marks button.on { border-color: var(--accent); } .c-marks small { color: var(--muted); font-size: 12px; }
+.c-menu div > .c-quick { display: flex; gap: 6px; margin: 0 -14px 10px; padding: 2px 14px 4px; overflow-x: auto; scrollbar-width: none; } .c-menu .c-quick > button:not(.btn) { flex: none; width: 48px; min-height: 48px; margin: 0; padding: 0; border-radius: 50%; font-size: 25px; text-align: center; } .c-menu .c-quick > button.on { background: var(--accent-soft); outline: 2px solid var(--accent); }
 .c-name { font-size: 13px; font-weight: 600; margin-bottom: 1px; color: hsl(var(--av) 62% 70%); }
 :root[data-base=light] .c-name { color: hsl(var(--av) 60% 34%); }
 .c-name small { color: var(--muted); font-weight: 400; }

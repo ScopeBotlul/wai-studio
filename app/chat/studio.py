@@ -24,7 +24,9 @@ LEAST = 4300       # MiB: Darunter geht es gar nicht
 SEX = {"w": "woman", "m": "man"}
 STYLE = {"foto": "casual smartphone photo, natural skin texture, realistic", "wai": "masterpiece, best quality, amazing quality, very aesthetic, absurdres, general"}  # „general“ ist die harmloseste Einstufung, die das gezeichnete Modell kennt
 DRESSED = "fully clothed, everyday clothing"
-DAY = ", daylight, sunlight, bright window, daytime"  # auf Fotos am Abend in den Negativteil, sonst ist es hinter dem Fenster hell
+# Kommen je nach Uhrzeit in den Negativteil: Sonst ist es um Mitternacht hinter dem Fenster hell
+DAY = {"foto": ", daylight, sunlight, bright window, daytime, blue sky", "wai": ", day, daylight, sunlight, sunbeam, blue sky, bright window"}
+NIGHT = ", night, night sky, dark window, moonlight"
 TILE = 512         # Pixel: In Kacheln umgewandelt, braucht das fertige Bild 3 bis 5 GB weniger und sieht gleich aus
 # Der feste Negativteil: gegen Nacktheit, Unterwäsche, anzügliche Posen, Kinder und jung wirkende Figuren. Nie kürzen
 NEVER = ("nude, naked, nudity, topless, nsfw, cleavage, lingerie, underwear, bra, panties, bikini, swimsuit, see-through clothing, bare chest, suggestive pose, seductive, erotic, "
@@ -150,12 +152,35 @@ def light(n: float) -> str:
     return "tag" if off < -0.4 else "dämmerung" if off < 0.6 else "nacht"
 
 
+def at_night(prompt: str) -> bool | None:
+    """Soll es auf diesem Bild dunkel oder hell sein? None: Davon steht nichts darin, oder es dämmert."""
+    if re.search(r"\b(?:dusk|dawn|evening|twilight|dim blue light)\b", prompt):
+        return None
+    return True if re.search(r"\bnight\b", prompt) else False if re.search(r"\b(?:daylight|day|sunlight|sunny)\b", prompt) else None
+
+
+def wrong_light(prompt: str, seen: dict[str, float]) -> bool:
+    """Helllichter Tag auf einem Bild von nachts oder umgekehrt? seen: was der Tagger erkennt."""
+    dark, most = at_night(prompt), lambda *t: max(seen.get(k, 0) for k in t)
+    return dark is True and most("day", "blue_sky", "sunlight", "sunbeam") > 0.45 or dark is False and most("night", "night_sky", "starry_sky", "full_moon") > 0.45
+
+
+def glow(shine: str) -> str:
+    """Das Licht in den Worten, die das gezeichnete Modell gelernt hat."""
+    for has, tags in (("night outside", "night, dark window, night sky, lamp, dim lighting"), ("blue light outside", "evening, dusk, window, lamp, dim lighting"), ("soft grey daylight", "day, window, cloudy sky"), ("daylight from the window", "day, window, sunlight")):
+        if has in shine:
+            return tags
+    return ("day, " + shine) if at_night(shine) is False and not shine.startswith("day") else shine
+
+
 def setting(c, fig: dict, me: dict, n: float) -> dict:
     """Wo sie gerade ist, wie das Licht ist und was sie heute trägt: {"ort", "licht", "kleid"} auf Englisch, dazu "an" auf Deutsch."""
     seed, now = db.meta(c, "seed"), clock.local(n)
     day = (now - timedelta(hours=5)).date()  # nach Mitternacht trägt sie noch, was sie am Abend trug
     sky, said, part = world.weather(seed, now.date()), world.doing(c, fig, me, n).lower(), light(n)
     place, out, own = next((p, o, k) for rx, p, o, k in _PLACE if re.search(rx, said))
+    if part != "tag":
+        place = place.removeprefix("bright ")
     rng = random.Random(f"{seed}:{fig['id']}:{day}:kleidung")
     color, choice = rng.choice(_COLOR), rng.random()
     pick = lambda g: tuple(t.format(x) for t, x in zip(g[int(choice * len(g))], color))  # noqa: E731
@@ -184,7 +209,7 @@ PLAIN = "looking at the camera, relaxed expression, plain background"
 
 
 def negative(photo: bool, person_in: bool = True, prompt: str = "") -> str:
-    return NEVER + POOR["foto" if photo else "wai"] + ("" if person_in else ", person, people, face, hands") + (DAY if photo and re.search(r"\bnight\b", prompt) else "")
+    return NEVER + POOR["foto" if photo else "wai"] + ("" if person_in else ", person, people, face, hands") + {True: DAY["foto" if photo else "wai"], False: NIGHT, None: ""}[at_night(prompt)]
 
 
 def _who(fig: dict, photo: bool, day: bool | None = None) -> str:

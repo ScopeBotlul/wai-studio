@@ -58,7 +58,7 @@ const ask = (text, ok, kind = 'danger') => new Promise(done => {
 /* Über HTTPS öffnet sich die App auch ohne PC: der Service-Worker (sw.js) liefert dann die Oberfläche, die beim letzten
    Besuch gespeichert wurde. Off zeigt darüber, woran es liegt, sucht weiter und macht von allein auf.
    Ist WAI Studio aus, der PC aber an, antwortet Tailscale selbst mit 502 (ohne Inhalt) – ohne Tailscale sieht beides gleich aus. */
-const SHELL = ['/', '/style.css', '/chat.css', '/theme.js', '/prompt.js', '/chat.js', '/app.js', '/icon.png'], OFF = [502, 503, 504];
+const SHELL = ['/', '/style.css', '/chat.css', '/theme.js', '/prompt.js', '/emoji.js', '/chat.js', '/app.js', '/icon.png'], OFF = [502, 503, 504];
 const CACHED = document.currentScript.src.endsWith('?off');  // diese Seite kommt aus dem Speicher
 const booted = () => !/boot|out/.test(document.body.className);
 const Off = {

@@ -1199,6 +1199,18 @@ body.file-drag:has(.bo-wrap.bo-drag)::before { display: none; }  /* im Tag-Impor
 .ch-b .ch-q { cursor: pointer; }
 .ch-q b { color: var(--text); }
 .ch-acts { display: flex; opacity: 0; transition: opacity .12s; }
+/* Emojis */
+.ch-b.jumbo { font-size: 40px; line-height: 1.15; } .jumbo .ch-time { font-size: 10.5px; line-height: 1.42; margin-top: 26px; } .jumbo .ch-who { font-size: 12.5px; }
+.ch-b { position: relative; } .ch-row.marked { margin-bottom: 14px; }
+.ch-marks { position: absolute; bottom: -15px; left: 9px; display: flex; gap: 3px; font-size: 13px; line-height: 1; } .ch-row.me .ch-marks { left: auto; right: 9px; }
+.ch-marks button { all: unset; cursor: pointer; display: flex; align-items: center; gap: 3px; padding: 3px 6px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); } .ch-marks button.on { border-color: var(--accent); }
+.ch-row.me .ch-marks button { cursor: default; } .ch-marks small { color: var(--muted); font-size: 11px; }
+.emo { position: fixed; z-index: 9500; width: 344px; padding: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: 0 12px 34px #0007; }
+.emo input { width: 100%; margin-bottom: 6px; } .emo button { all: unset; box-sizing: border-box; cursor: pointer; text-align: center; border-radius: 8px; }
+.emo nav { display: flex; padding-bottom: 5px; margin-bottom: 4px; border-bottom: 1px solid var(--line); } .emo nav button { flex: 1; padding: 4px 0; font-size: 17px; filter: grayscale(.6); }
+.emo-all { height: 252px; overflow-y: auto; } .emo-all small { display: block; padding: 6px 4px 3px; font-size: 11px; font-weight: 600; color: var(--muted); } .emo-all div { display: grid; grid-template-columns: repeat(8, 1fr); } .emo-all button { font-size: 23px; line-height: 38px; height: 38px; }
+.emo button:hover, .emo button:focus-visible, .emo button.on { background: color-mix(in srgb, var(--accent) 26%, transparent); filter: none; }
+.emo-quick { width: auto; display: flex; gap: 2px; padding: 4px 6px; border-radius: 24px; } .emo-quick button { width: 36px; line-height: 36px; font-size: 21px; border-radius: 50%; }
 .ch-row:hover .ch-acts, .ch-acts:focus-within { opacity: 1; }
 .ch-acts button { all: unset; cursor: pointer; padding: 3px 6px; border-radius: 6px; color: var(--muted); font-size: 13px; }
 .ch-acts button:hover, .ch-acts button:focus-visible { background: var(--panel2); color: var(--text); }

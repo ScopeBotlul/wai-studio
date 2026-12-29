@@ -1002,19 +1002,21 @@ def _back(before: tuple, job: dict):
 
 def _best(s, prompt: str, size: tuple, seed: int, halt, people_: int = 1, want: list | None = None):
     """Zwei malen, prüfen, das bessere nehmen. Ging keins durch, noch einmal bis zu zwei. want (regie.want): Was bestellt war, zählt mit; fehlt beiden zu viel,
-    gibt es bis zu zwei weitere Versuche, in denen das Fehlende betont ist. → (Note, Bild, Startwert, was der Tagger sieht) oder None"""
-    neg, best, had, lost = studio.negative(s.photo, people_ > 0, prompt), None, 0.0, []
+    gibt es bis zu zwei weitere Versuche, in denen das Fehlende betont ist. Ebenso, wenn es nachts hell oder am Tag dunkel ist. → (Note, Bild, Startwert, was der Tagger sieht) oder None"""
+    neg, best, had, lost, off = studio.negative(s.photo, people_ > 0, prompt), None, 0.0, [], False
     for n in range(4):
-        if n >= 2 and best and (not want or had >= regie.ENOUGH):
+        if n >= 2 and best and not off and (not want or had >= regie.ENOUGH):
             break
         img = s.paint(regie.louder(prompt, lost) if n >= 2 and lost else prompt, neg, size, seed + n, halt, like=people_ > 0)
         r = look.check(img, s.photo, people_)
         if not r["ok"]:
             continue
         there, gone_ = regie.fit(want, r.get("tags") or {}) if want else (1.0, [])
-        note = r["note"] + 1.5 * (1 - there)
+        odd = studio.wrong_light(prompt, r.get("tags") or {})
+        gone_ = gone_ + [p for p in prompt.split(", ") if odd and studio.at_night(p) is not None]
+        note = r["note"] + 1.5 * (1 - there) + 2 * odd
         if best is None or note < best[0]:
-            best, had, lost = (note, img, seed + n, r.get("tags") or {}), there, gone_
+            best, had, lost, off = (note, img, seed + n, r.get("tags") or {}), there, gone_, odd
     return best
 
 
